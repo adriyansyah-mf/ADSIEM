@@ -409,7 +409,8 @@ async def heartbeat(
     malware_version = await malware_hashes.agent_version(db, agent)
     web_version = await web_blocks.agent_version(db, agent)
     ip_version = await ip_blocks.agent_version(db, agent)
-    policy_version = (await agent_policy.effective(db, agent.group_id))["version"] if agent.approved else ""
+    policy_version = agent_policy.agent_effective(
+        await agent_policy.effective(db, agent.group_id), getattr(agent, "update_ring", None))["version"] if agent.approved else ""
     # Agents hand these versions to their stores only when config_hash changes
     # (heartbeat.Loop → onConfig): every version must be part of the hash, or a
     # new block, hash set or policy reaches a running agent only on restart.

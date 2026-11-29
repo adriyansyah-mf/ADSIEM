@@ -7,6 +7,8 @@ import { emitToast } from '@/hooks/useToast'
 import MlFalsePositives from '@/components/MlFalsePositives'
 import type { AgentConfig } from '@/types'
 import { AgentConfigEditor, pruneAgentConfig } from './policies/AgentConfigEditor'
+import PolicyRollout, { type StagedPolicy } from './policies/PolicyRollout'
+import { useAuthStore } from '@/stores/auth'
 
 type Scope = 'prevention' | 'malware' | 'yara' | 'ransomware' | 'script' | 'ml' | 'ioa' | 'alerts'
 type Kind = 'path_prefix' | 'image' | 'sha256' | 'command_line'
@@ -49,7 +51,7 @@ interface GroupRow {
   updated_at: string | null
 }
 
-interface PolicyOut { group: string; applies: string; own_policy: boolean; settings: Settings; version: string }
+interface PolicyOut { group: string; applies: string; own_policy: boolean; settings: Settings; version: string; staged?: StagedPolicy | null }
 
 const SCOPES: { value: Scope; label: string }[] = [
   { value: 'prevention', label: 'Prevention rules' },
@@ -99,6 +101,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
   })
   const [s, setS] = useState<Settings | null>(null)
   const [error, setError] = useState('')
+  const canEdit = useAuthStore(state => state.hasRole('admin'))
   useEffect(() => { if (data) setS(data.settings) }, [data])
   const save = useMutation({
     mutationFn: (body: Settings) => api.put(`/api/policies/${encodeURIComponent(group)}`, body).then(r => r.data),
@@ -146,6 +149,8 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
         </div>
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
+      <PolicyRollout group={group} staged={data.staged ?? null} canEdit={canEdit}
+        draft={() => ({ ...s, agent_config: pruneAgentConfig(s.agent_config, true) })} />
 
       <section className="grid gap-3 md:grid-cols-2">
         <Toggle label="Execution prevention" on={s.prevention_enabled} onChange={v => set({ prevention_enabled: v })}

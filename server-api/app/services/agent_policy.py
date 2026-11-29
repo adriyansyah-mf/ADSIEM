@@ -224,13 +224,33 @@ async def effective(db: AsyncSession, group_id: str | None) -> dict:
         row, source = await db.get(AgentPolicy, DEFAULT_GROUP), DEFAULT_GROUP
     if row is None:
         source = "built-in"
-    settings = PolicySettings.model_validate(row.settings if row else {}).model_dump()
     fps = await ml_false_positives(db)
-    version = version_of({**settings, "ml_false_positives": fps} if fps else settings)
-    out = {"group": source, "settings": settings, "version": version,
-           "config_version": config_version_of(settings["agent_config"]), "ml_false_positives": fps}
+    out = _resolved(source, row.settings if row else {}, fps)
+    out["staged"] = None
+    if row is not None and row.staged_settings is not None and row.staged_ring is not None:
+        out["staged"] = {"ring": row.staged_ring, "by": row.staged_by,
+                         "at": row.staged_at.isoformat() if row.staged_at else None,
+                         **_resolved(source, row.staged_settings, fps)}
     _cache[group_id] = (now, out)
     return out
+
+
+def _resolved(source: str, raw: dict, fps: list[str]) -> dict:
+    settings = PolicySettings.model_validate(raw or {}).model_dump()
+    version = version_of({**settings, "ml_false_positives": fps} if fps else settings)
+    return {"group": source, "settings": settings, "version": version,
+            "config_version": config_version_of(settings["agent_config"]), "ml_false_positives": fps}
+
+
+def agent_effective(eff: dict, update_ring: int | None) -> dict:
+    """The policy one agent runs: the group's staged change when the agent's
+    update ring (0 canary, 1 early, 2 everyone; agents/AgentUpdatesPage) is
+    in the stage, otherwise the group's policy."""
+    staged = eff.get("staged")
+    ring = 2 if update_ring is None else update_ring
+    if staged and ring <= staged["ring"]:
+        return staged
+    return eff
 
 
 def for_agent(eff: dict) -> dict:
