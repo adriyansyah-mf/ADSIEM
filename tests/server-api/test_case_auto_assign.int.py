@@ -128,7 +128,7 @@ async def test_an_analyst_away_gets_nothing_until_back(team):
     team.act_as("budi")
     r = await team.client.put("/api/case-assignment/me", json={"available": False})
     assert r.status_code == 200 and r.json() == {"available": False}
-    assert any(a[1] == "availability_updated" for a in team.audits)
+    assert any("availability_updated" in a for a in team.audits)  # audit_log(db, actor, action, ...)
     assert (await _new_case(team, "budi away"))["assignee_id"] == u["ana"]
 
     await team.client.put("/api/case-assignment/me", json={"available": True})
