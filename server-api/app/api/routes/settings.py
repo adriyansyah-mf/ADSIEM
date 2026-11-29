@@ -37,6 +37,7 @@ async def list_settings(
 _SEVERITIES = ("info", "low", "medium", "high", "critical")
 # whole-number settings and their range (services/investigation_debate.py: MAX_AGENTS, MAX_ROUNDS)
 _NUMBER_RANGES = {"investigation_debate_agents": (0, 6), "investigation_debate_rounds": (1, 3)}
+_BOOLEAN_KEYS = ("case_auto_assign",)
 
 
 @router.put("/api/settings/{key}", response_model=SettingOut)
@@ -54,6 +55,10 @@ async def update_setting(
         body.value = (body.value or "").strip().lower()
         if body.value not in _SEVERITIES:
             raise HTTPException(status_code=422, detail=f"ai_min_severity must be one of {', '.join(_SEVERITIES)}")
+    if key in _BOOLEAN_KEYS:
+        body.value = (body.value or "").strip().lower()
+        if body.value not in ("true", "false"):
+            raise HTTPException(status_code=422, detail=f"{key} must be true or false")
     if key in _NUMBER_RANGES:
         low, high = _NUMBER_RANGES[key]
         body.value = (body.value or "").strip()

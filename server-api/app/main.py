@@ -37,6 +37,7 @@ from app.api.routes.ip_blocks import router as ip_blocks_router, agent_router as
 from app.api.routes.entity_risk import router as entity_risk_router
 from app.api.routes.lateral import router as lateral_router
 from app.api.routes.policies import router as policies_router, agent_router as policies_agent_router
+from app.api.routes.case_assignment import router as case_assignment_router
 from app.api.routes.enrollment_tokens import router as enrollment_tokens_router
 from app.api.routes.audit_logs import router as audit_logs_router
 from app.api.routes.incident_reports import router as incident_reports_router
@@ -95,6 +96,7 @@ _DEFAULT_SETTINGS = [
     ("ueba_alerts_enabled", "false",                    False, "Raise an alert (and through AI triage, a case) for UEBA anomalies (true/false). Off: anomalies and entity risk scores are still recorded on the UEBA page"),
     ("ai_min_severity",    "high",                      False, "Minimum alert severity investigated by the AI analyst (info/low/medium/high/critical); lower alerts get status below_threshold"),
     ("bruteforce_digest_enabled", "true",               False, "Collect failed-only brute force from public IPs into one AI case per day instead of a case per attacker IP (true/false)"),
+    ("case_auto_assign",   "false",                     False, "Assign every new case to the available analyst of its group with the fewest open cases (true/false)"),
     ("searxng_url",        "http://searxng:8080",        False, "Internal URL of SearXNG instance used for threat intel search"),
     ("virustotal_api_key", "",                          True,  "VirusTotal API key — free tier: 500 req/day (virustotal.com)"),
     ("malwarebazaar_enabled", "false",                  False, "Allow AI case investigations to send observed file hashes to MalwareBazaar (true/false). Metadata only: no file uploads or sample downloads"),
@@ -541,6 +543,20 @@ async def _migrate_policy_staging() -> None:
             ADD COLUMN IF NOT EXISTS staged_at TIMESTAMPTZ
         """))
 
+async def _migrate_user_availability() -> None:
+    """users.available (case auto-assignment, worker/case_assign.py). ALTER only
+    when the column is missing: users is read by every request, and an ALTER
+    takes an exclusive lock even when IF NOT EXISTS makes it a no-op."""
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        exists = (await conn.execute(text(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'available'"
+        ))).first()
+        if not exists:
+            await conn.execute(text(
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS available BOOLEAN NOT NULL DEFAULT true"))
+
 async def _migrate_drop_alerts_event_fk() -> None:
     """Drop the legacy alerts.event_id -> events(id) foreign key.
 
@@ -637,6 +653,7 @@ async def lifespan(app: FastAPI):
         await _migrate_rule_source_columns()
         await _migrate_drop_alerts_event_fk()
         await _migrate_policy_staging()
+        await _migrate_user_availability()
         await _migrate_investigation_ledger_columns()
         await _migrate_hunt_workflow_columns()
         from app.services.knowledge_schema import migrate_knowledge
@@ -707,7 +724,7 @@ for router in [
     reports_router, assistant_router, mitre_router, ws_router, stream_router, elastic_router,
     investigations_router, investigation_chat_router, yara_drafts_router, knowledge_router, evidence_router,
     iocs_router, ai_skills_router, retro_hunts_router, intel_router, rule_quality_router, incident_reports_router,
-    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, policies_router, policies_agent_router, agent_updates_router,
+    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router,
 ]:
     app.include_router(router)
 from app.api.routes.vulnerabilities import router as vulnerabilities_router  # noqa: E402

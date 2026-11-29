@@ -14,6 +14,7 @@ import { useCases } from '@/hooks/useCases'
 import { useWorkspaceFilters } from '@/hooks/useWorkspaceFilters'
 import { useAuthStore } from '@/stores/auth'
 import { CaseQuickActions } from '@/components/CaseQuickActions'
+import CaseAssignmentPanel, { useCaseAssignment } from '@/components/CaseAssignmentPanel'
 import type { CaseSummary } from '@/types'
 
 export default function CasesPage() {
@@ -24,6 +25,8 @@ export default function CasesPage() {
   const { params, update } = filters
   const canManage = useAuthStore(state => state.hasRole('analyst'))
   const userId = useAuthStore(state => state.user?.id)
+  const assignment = useCaseAssignment(canManage)
+  const analystName = (id: string) => assignment.data?.analysts.find(a => a.user_id === id)?.username
   useEffect(() => { setPage(1) }, [params])
   const value = (key: string) => params.get(key) ?? ''
   const query = useCases(page, {
@@ -39,7 +42,7 @@ export default function CasesPage() {
       {row.created_by_ai && <span className="control-cluster table-secondary mt-1"><Bot size={12} /> AI-created case</span>}
     </div> },
     { key: 'status', header: 'Status', render: row => <StatusBadge status={row.status} /> },
-    { key: 'assignee_id', header: 'Assigned to', render: row => row.assignee_id === userId ? 'You' : row.assignee_id ? <span className="font-mono text-xs break-all">{row.assignee_id}</span> : <span className="text-muted-foreground">Unassigned</span> },
+    { key: 'assignee_id', header: 'Assigned to', render: row => row.assignee_id === userId ? 'You' : row.assignee_id ? (analystName(row.assignee_id) ?? <span className="font-mono text-xs break-all">{row.assignee_id}</span>) : <span className="text-muted-foreground">Unassigned</span> },
     { key: 'created_at', header: 'Created', render: row => <time dateTime={row.created_at} className="whitespace-nowrap">{format(new Date(row.created_at), 'dd MMM, HH:mm')}</time> },
     { key: 'updated_at', header: 'Last activity', render: row => <time dateTime={row.updated_at}>{format(new Date(row.updated_at), 'dd MMM, HH:mm')}</time> },
     { key: 'group_id', header: 'Group', hiddenByDefault: true, render: row => row.group_id },
@@ -54,6 +57,7 @@ export default function CasesPage() {
       </>} />
     {creating && <NewCaseDialog onClose={() => setCreating(false)} />}
     <div className="cv-body cv-body--wide workspace">
+    {canManage && <CaseAssignmentPanel />}
     <section className="panel" aria-label="Case filters">
       <div className="filter-bar">
         <label className="field"><span>Search cases</span><input className="ui-input" value={filters.searchInput} placeholder="Search title or description…" onChange={event => filters.setSearchInput(event.target.value)} /></label>

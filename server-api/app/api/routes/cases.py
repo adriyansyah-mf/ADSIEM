@@ -20,6 +20,7 @@ from app.api.routes.case_evidence import router as evidence_router
 from app.api.routes.case_tasks import router as tasks_router
 from app.api.routes.case_graph import router as graph_router
 from worker.soar.case_outbox import CaseEvent, enqueue_case_event
+from worker import case_assign
 import redis.asyncio as aioredis
 
 router = APIRouter(tags=["cases"])
@@ -189,6 +190,8 @@ async def create_case(
                      + (f", host {alert.hostname}" if alert.hostname else "") + ")."
                      + (f" {len(extras)} more alerts from the same attack are linked." if extras else "")),
         ))
+    # no assignee in the request: case_auto_assign may pick one (worker/case_assign.py)
+    await case_assign.assign(db, case, CaseNote)
     await db.commit()
     case = await fetch_scoped(db, Case, case.id, None, detail="Case not found")
     background.add_task(audit_log, db, current_user.id, "case_created", "case", str(case.id))

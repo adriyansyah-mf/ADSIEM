@@ -28,6 +28,7 @@ class UserMe(BaseModel):
     role: str
     group_id: str
     mfa_enabled: bool = False
+    available: bool = True  # takes auto-assigned cases (worker/case_assign.py)
     model_config = {"from_attributes": True}
 
 # ─── Users ───────────────────────────────────────────────────────
@@ -65,6 +66,7 @@ class UserUpdate(BaseModel):
     role_id: int | None = None
     group_id: str | None = None
     is_active: bool | None = None
+    available: bool | None = None
 
     @field_validator("group_id")
     @classmethod
@@ -78,6 +80,7 @@ class UserOut(BaseModel):
     role: str
     group_id: str
     is_active: bool
+    available: bool = True
     created_at: datetime
     model_config = {"from_attributes": True}
 
