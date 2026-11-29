@@ -18,6 +18,7 @@ const SETTING_LABELS: Record<string, string> = {
   investigation_debate_rounds: 'AI Investigation Review Panel: Rounds',
   investigation_debate_model: 'AI Investigation Review Panel: Model',
   bruteforce_digest_enabled: 'Brute-Force Daily Digest',
+  case_auto_assign: 'Case Auto-Assign',
   case_ioc_exclusions: 'Case Grouping: Excluded IOCs',
   case_ioc_window_days: 'Case Grouping Window (days)',
   case_host_campaign_days: 'Case Grouping: Host-Only Case Age (days)',
@@ -65,6 +66,7 @@ const SETTING_HINTS: Record<string, string> = {
   investigation_debate_rounds: 'Debate rounds. From the second round each reviewer answers the others\' positions; the panel stops early once everyone agrees',
   investigation_debate_model: 'Model for the reviewers (no tools, one call each per round). A cheaper model keeps the panel affordable. Empty = the AI Investigation Model',
   bruteforce_digest_enabled: 'Collect failed-only brute force from public IPs into one AI case per day (true / false)',
+  case_auto_assign: 'Give every new case (AI, SOAR or opened by hand without an assignee) to the analyst of its group with the fewest open cases (open, in review, escalated). Only analysts marked available on the Cases page are picked; with nobody available the case stays unassigned',
   case_ioc_exclusions: 'IPs, CIDRs and domains that never tie alerts into one campaign case: your own public IPs, proxies, shared SaaS. Public DNS resolvers and big update/CDN domains are excluded already',
   case_ioc_window_days: 'A case keeps collecting alerts with the same IOCs (from any host) while not resolved and active within this many days',
   case_host_campaign_days: 'Alerts with no attacker IOC (a process, service or driver on one host) join that host\'s open AI case only if it was opened within this many days. After that a new case starts, linked to the old one, so one case does not keep collecting a host\'s alerts forever',
@@ -112,6 +114,7 @@ const CHOICE_KEYS: Readonly<Record<string, readonly string[]>> = {
   ai_min_severity: ['info', 'low', 'medium', 'high', 'critical'],
   investigation_debate_agents: ['0', '1', '2', '3', '4', '5', '6'],
   investigation_debate_rounds: ['1', '2', '3'],
+  case_auto_assign: ['false', 'true'],
 }
 // settings where an empty value means something (none auto-approved)
 const EMPTY_OK_KEYS = new Set(['ai_command_autoapprove', 'case_ioc_exclusions', 'malware_hash_block_groups'])

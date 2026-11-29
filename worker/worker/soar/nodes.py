@@ -19,6 +19,7 @@ from sqlalchemy import select, update
 from worker.database import AsyncSessionLocal
 from worker.models import Agent, AgentTask, Alert, AlertNote, AlertSuppression, Case, CaseNote
 from worker.soar.case_outbox import CaseEvent, enqueue_case_event
+from worker import case_assign
 from worker.soar.case_nodes import run_case_node
 from worker.soar.conditions import matches
 from worker.soar.template import lookup
@@ -249,6 +250,7 @@ async def run_case(node: dict, params: dict, ctx: dict) -> NodeResult:
             db.add(case)
             await db.flush()
             await enqueue_case_event(db, CaseEvent(case.id, case.group_id, "case.created", case.alert_id))
+            await case_assign.assign(db, case, CaseNote)
             await db.commit()
             return NodeResult("main", {"case_id": str(case.id), "created": True})
 

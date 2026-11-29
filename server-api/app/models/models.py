@@ -46,6 +46,8 @@ class User(Base):
     is_active     = Column(Boolean, nullable=False, default=True)
     mfa_secret    = Column(Text, nullable=True)
     mfa_enabled   = Column(Boolean, nullable=False, server_default='false')
+    # takes new cases when case_auto_assign is on (worker/case_assign.py); off while away
+    available     = Column(Boolean, nullable=False, default=True, server_default='true')
     created_at    = Column(DateTime(timezone=True), default=now_utc)
     updated_at    = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
     role          = relationship("Role", back_populates="users")

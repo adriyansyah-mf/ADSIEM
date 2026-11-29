@@ -39,6 +39,7 @@ from worker.rag import retrieve_similar_cases, retrieve_sop_context, retrieve_fe
 from worker.knowledge import retrieve_for_alert
 from worker.soar_engine import run_soar_playbooks
 from worker.soar.case_outbox import CaseEvent, enqueue_case_event
+from worker import case_assign
 
 log = structlog.get_logger()
 
@@ -612,6 +613,7 @@ async def _add_to_bruteforce_digest(
             db.add(case)
             await db.flush()
             await enqueue_case_event(db, CaseEvent(case.id, case.group_id, "case.created", case.alert_id))
+            await case_assign.assign(db, case, CaseNote)
         ioc = dict(case.ioc_data or {})
         sources = dict(ioc.get("sources") or {})
         first_time = source_ip not in sources
@@ -801,6 +803,7 @@ async def _create_case_from_verdict(
                 db.add(CaseNote(case_id=uuid.UUID(r["case_id"]), author_id=None, is_ai_generated=True, content=(
                     f"**New related case** on the same IP/host: [{prefix} {title}](/cases/{case.id}) "
                     f"({new_label})")))
+        await case_assign.assign(db, case, CaseNote)
         await db.commit()
         log.info("case_created_by_ai_l1",
                  case_id=str(case.id),

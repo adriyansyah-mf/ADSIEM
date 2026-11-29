@@ -182,6 +182,7 @@ async def me(current_user: Annotated[User, Depends(get_current_user)]):
         role=current_user.role.name,
         group_id=current_user.group_id,
         mfa_enabled=current_user.mfa_enabled or False,
+        available=current_user.available is not False,
     )
 
 
