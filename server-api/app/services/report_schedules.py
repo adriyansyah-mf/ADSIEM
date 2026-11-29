@@ -108,13 +108,14 @@ async def run_schedule(db, schedule: ReportSchedule, now: datetime) -> ReportRun
     """Generate the report a run at `now` is due, recording the outcome on the
     schedule. Commits. Errors are kept on the schedule, not raised."""
     date_from, date_to = period_for(schedule.cadence, now, schedule.tz)
+    schedule_id = schedule.id  # the rollback below expires the instance
     try:
         run = await build_report(db, schedule.group_id, date_from, date_to, schedule.tz, schedule.language,
                                  schedule.use_ai, f"Schedule · {schedule.name}")
     except Exception as exc:  # noqa: BLE001 — a failing report must not stop the scheduler
         await db.rollback()
-        log.warning("report_schedule_failed", schedule=str(schedule.id), error=str(exc))
-        await db.execute(update(ReportSchedule).where(ReportSchedule.id == schedule.id)
+        log.warning("report_schedule_failed", schedule=str(schedule_id), error=str(exc))
+        await db.execute(update(ReportSchedule).where(ReportSchedule.id == schedule_id)
                          .values(last_run_at=now, last_error=str(exc)[:1000]))
         await db.commit()
         await db.refresh(schedule)
