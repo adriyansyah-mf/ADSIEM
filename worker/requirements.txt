@@ -12,3 +12,4 @@ fastembed>=0.9.1
 pgvector>=0.5.1
 geoip2>=5.4.0
 langgraph==1.2.24
+tzdata>=2024.1

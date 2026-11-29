@@ -2,8 +2,8 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    BigInteger, Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary,
-    String, Text, ARRAY, UniqueConstraint, CheckConstraint, Index, Sequence, text
+    BigInteger, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, SmallInteger,
+    String, Text, Time, ARRAY, UniqueConstraint, CheckConstraint, Index, Sequence, text
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
@@ -1021,6 +1021,34 @@ class ShiftHandover(Base):
     escalations  = Column(Integer, nullable=False, default=0)
     created_by   = Column(UUID(as_uuid=True))
     created_at   = Column(DateTime(timezone=True), default=now_utc)
+
+class ShiftDefinition(Base):
+    """A named shift of a group: start/end are wall-clock times in the platform's
+    shift_timezone; an end at or before the start runs past midnight."""
+    __tablename__ = "shift_definitions"
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id   = Column(String(100), nullable=False, index=True)
+    name       = Column(String(50), nullable=False)
+    start_time = Column(Time, nullable=False)
+    end_time   = Column(Time, nullable=False)
+    position   = Column(Integer, nullable=False, default=0, server_default="0")
+    __table_args__ = (UniqueConstraint("group_id", "name", name="uq_shift_definitions_group_name"),)
+
+class ShiftAssignment(Base):
+    """Roster row: a user works a shift every `weekday` (0 = Monday), or on one
+    `on_date`. An on_date row replaces the user's weekly shift that day; a null
+    shift_id there means the day off."""
+    __tablename__ = "shift_assignments"
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id   = Column(String(100), nullable=False, index=True)
+    user_id    = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    shift_id   = Column(UUID(as_uuid=True), ForeignKey("shift_definitions.id", ondelete="CASCADE"))
+    weekday    = Column(SmallInteger)
+    on_date    = Column(Date)
+    __table_args__ = (
+        CheckConstraint("(weekday IS NULL) <> (on_date IS NULL)", name="ck_shift_assignments_one_kind"),
+        CheckConstraint("weekday IS NULL OR (weekday BETWEEN 0 AND 6 AND shift_id IS NOT NULL)", name="ck_shift_assignments_weekday"),
+    )
 
 class HuntSchedule(Base):
     __tablename__ = "hunt_schedules"

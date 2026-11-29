@@ -35,7 +35,11 @@ export const NAVIGATION: readonly { readonly label: string | null; readonly item
   { label: 'Triage', items: [
     { key: 'alerts', label: 'Alerts', icon: Bell, badge: 'alerts', pages: [{ to: '/alerts', label: 'Alerts' }] },
     { key: 'cases', label: 'Cases', icon: FolderOpen, badge: 'cases', pages: [{ to: '/cases', label: 'Cases' }] },
-    { key: 'handover', label: 'Shift handover', icon: ClipboardList, pages: [{ to: '/handover', label: 'Shift handover' }] },
+    { key: 'handover', label: 'Shifts', icon: ClipboardList, pages: [
+      { to: '/handover', label: 'Shift handover' },
+      { to: '/shifts/roster', label: 'Roster' },
+      { to: '/shifts/hours', label: 'Shift hours', minRole: 'admin' },
+    ] },
   ] },
   { label: 'Investigate', items: [
     { key: 'search', label: 'Search', icon: Search, pages: [

@@ -3,7 +3,7 @@
 to the available analyst of its group who has the fewest open cases.
 
 An analyst is an active user with `available` set (they turn it off while
-away) whose role is superadmin or has cases:manage, in the case's group. Open
+away), and on shift when the group has a shift roster (shifts.py), whose role is superadmin or has cases:manage, in the case's group. Open
 means open, in_review or escalated. A tie goes to the analyst whose newest open
 case is oldest (no open case first), then by username.
 
@@ -14,6 +14,7 @@ being created: on any database error the case stays unassigned."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +22,8 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from worker import shifts
 
 log = structlog.get_logger()
 
@@ -46,6 +49,11 @@ class Analyst:
     username: str
     available: bool
     open_cases: int
+    on_shift: bool = True  # False only for a group with a shift roster that does not have them on now
+
+    @property
+    def eligible(self) -> bool:
+        return self.available and self.on_shift
 
 
 async def enabled(db: AsyncSession) -> bool:
@@ -54,11 +62,14 @@ async def enabled(db: AsyncSession) -> bool:
     return str(value or "").strip().lower() == "true"
 
 
-async def workload(db: AsyncSession, group_id: str) -> list[Analyst]:
-    """The group's analysts (available or not), fewest open cases first."""
+async def workload(db: AsyncSession, group_id: str, now: datetime | None = None) -> list[Analyst]:
+    """The group's analysts (available or not, on shift or not), fewest open
+    cases first. With a shift roster, on_shift says who it puts on now."""
     rows = (await db.execute(text(_WORKLOAD + " ORDER BY open_cases, last_case_at NULLS FIRST, u.username"),
                              {"group": group_id})).all()
-    return [Analyst(r.id, r.username, bool(r.available), int(r.open_cases)) for r in rows]
+    on_now = await shifts.on_shift_ids(db, group_id, now)
+    return [Analyst(r.id, r.username, bool(r.available), int(r.open_cases), on_now is None or r.id in on_now)
+            for r in rows]
 
 
 async def pick(db: AsyncSession, group_id: str) -> Analyst | None:
@@ -68,13 +79,13 @@ async def pick(db: AsyncSession, group_id: str) -> Analyst | None:
     if not await enabled(db):
         return None
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{SETTING}:{group_id}"})
-    return next((a for a in await workload(db, group_id) if a.available), None)
+    return next((a for a in await workload(db, group_id) if a.eligible), None)
 
 
 def note_text(a: Analyst) -> str:
     load = "no other open cases" if a.open_cases == 0 else (
         f"{a.open_cases} other open case{'s' if a.open_cases != 1 else ''}")
-    return (f"Auto-assigned to **{a.username}**: the available analyst with the fewest open cases "
+    return (f"Auto-assigned to **{a.username}**: the available, on-shift analyst with the fewest open cases "
             f"({load}).")
 
 

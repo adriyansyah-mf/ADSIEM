@@ -31,14 +31,14 @@ async def assignment(db: Database, current_user: Analyst,
         raise HTTPException(status_code=404, detail="Group not found")
     group_id = group or scope or current_user.group_id
     analysts = await case_assign.workload(db, group_id)
-    next_up = next((a for a in analysts if a.available), None)
+    next_up = next((a for a in analysts if a.eligible), None)
     return {
         "enabled": await case_assign.enabled(db),
         "group_id": group_id,
         "available": bool(current_user.available),
         "next_user_id": str(next_up.user_id) if next_up else None,
         "analysts": [{"user_id": str(a.user_id), "username": a.username, "available": a.available,
-                      "open_cases": a.open_cases} for a in analysts],
+                      "on_shift": a.on_shift, "open_cases": a.open_cases} for a in analysts],
     }
 
 

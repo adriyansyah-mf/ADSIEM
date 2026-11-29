@@ -16,6 +16,7 @@
 !worker/worker/vuln_priority.py
 !worker/worker/exclusion_match.py
 !worker/worker/case_assign.py
+!worker/worker/shifts.py
 !worker/worker/soar/__init__.py
 !worker/worker/soar/graph.py
 !worker/worker/soar/template.py
