@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Literal, Optional
+import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -10,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import fetch_scoped, get_current_user, get_scoped_group, require_permission
 from app.models.models import Alert, Case, SoarAction, SoarPlaybook, SoarRun, SoarRunStep, User
+from app.services import content_versions
+from app.services.audit import audit_log
 from worker.soar.curl import CurlParseError, parse_curl
 from worker.soar.graph import (
     ALERT_STATUSES, BLOCK_IOC_OPS, BODY_TYPES, CASE_OPS, EVENTS, FILE_SCAN_KINDS, HTTP_METHODS, HUNT_IOC_TYPES,
@@ -225,6 +228,9 @@ async def create_playbook(
         trigger_event=trigger_event(graph) if graph else None,
     )
     db.add(pb)
+    if graph is not None:
+        await db.flush()
+        await content_versions.record(db, "playbook", pb.id, content_versions.graph_text(graph), current_user, summary="Created")
     await db.commit()
     await db.refresh(pb)
     return _pb_out(pb, [])
@@ -251,14 +257,63 @@ async def save_graph(
 ):
     """Save the workflow graph. A legacy playbook becomes a workflow and loses its linear actions."""
     pb = await fetch_scoped(db, SoarPlaybook, playbook_id, group_filter, detail="Playbook not found")
-    graph = _validated(body.graph)
+    await _apply_graph(db, pb, _validated(body.graph), current_user)
+    await db.commit()
+    await db.refresh(pb)
+    return _pb_out(pb, [])
+
+
+async def _apply_graph(db: AsyncSession, pb: SoarPlaybook, graph: dict, user: User, summary: str | None = None) -> None:
+    """Make `graph` the playbook's workflow and keep it in the version history."""
+    previous = content_versions.graph_text(pb.graph) if pb.graph is not None else None
     pb.graph = graph
     pb.trigger_event = trigger_event(graph)
     pb.trigger_conditions = {k: v for k, v in trigger_node(graph)["params"].items() if k in ("match", "conditions")}
     for a in await _actions(db, pb):
         await db.delete(a)
+    await content_versions.record(db, "playbook", pb.id, content_versions.graph_text(graph), user,
+                                  summary=summary, previous=previous)
+
+
+@router.get("/playbooks/{playbook_id}/versions")
+async def playbook_versions(
+    playbook_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    group_filter: Optional[str] = Depends(get_scoped_group),
+):
+    """Saved versions of the workflow graph, newest first (graph JSON as stable text)."""
+    pb = await fetch_scoped(db, SoarPlaybook, playbook_id, group_filter, detail="Playbook not found")
+    rows = await content_versions.history(db, "playbook", pb.id)
+    current = content_versions.graph_text(pb.graph) if pb.graph is not None else None
+    items = [{**content_versions.out(row), "current": row.content == current} for row in rows]
+    if current is not None and (not rows or rows[0].content != current):
+        items.insert(0, {"version": (rows[0].version + 1) if rows else 1, "content": current, "summary": "Current",
+                         "author": None, "created_at": None, "current": True})
+    return {"versions": items}
+
+
+@router.post("/playbooks/{playbook_id}/versions/{version}/restore")
+async def restore_playbook_version(
+    playbook_id: uuid.UUID,
+    version: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(Manage),
+    group_filter: Optional[str] = Depends(get_scoped_group),
+):
+    """Save an earlier graph as the newest version. It is validated again: a
+    node type removed since then makes the restore fail instead of half-working."""
+    pb = await fetch_scoped(db, SoarPlaybook, playbook_id, group_filter, detail="Playbook not found")
+    entry = await content_versions.get(db, "playbook", pb.id, version)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    if pb.graph is not None and entry.content == content_versions.graph_text(pb.graph):
+        raise HTTPException(status_code=409, detail="This version is already the current workflow")
+    await _apply_graph(db, pb, _validated(json.loads(entry.content)), current_user, summary=f"Restored version {version}")
     await db.commit()
     await db.refresh(pb)
+    await audit_log(db, current_user.id, "playbook_restored", "soar_playbook", str(pb.id), {"version": version},
+                    group_id=pb.group_id)
     return _pb_out(pb, [])
 
 

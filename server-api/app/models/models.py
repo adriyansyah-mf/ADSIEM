@@ -1128,6 +1128,26 @@ class AiFeedback(Base):
     created_by      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at      = Column(DateTime(timezone=True), default=now_utc)
 
+class ContentVersion(Base):
+    """A saved version of a detection rule's YAML or a playbook's workflow graph
+    (services/content_versions.py), so an edit can be compared and undone."""
+    __tablename__ = "content_versions"
+    __table_args__ = (
+        UniqueConstraint("resource_type", "resource_id", "version", name="ux_content_versions_version"),
+        Index("ix_content_versions_resource", "resource_type", "resource_id", "version"),
+    )
+    id            = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    resource_type = Column(String(20), nullable=False)  # rule | playbook
+    resource_id   = Column(UUID(as_uuid=True), nullable=False)
+    version       = Column(Integer, nullable=False)
+    content       = Column(Text, nullable=False)
+    summary       = Column(String(255))
+    # no foreign key: the name is what the history shows, and a deleted
+    # user's versions must stay (an audit trail, like audit_logs.actor_id)
+    author_id     = Column(UUID(as_uuid=True))
+    author_name   = Column(String(255))
+    created_at    = Column(DateTime(timezone=True), default=now_utc)
+
 class SoarPlaybook(Base):
     __tablename__ = "soar_playbooks"
     id                 = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { CanvasHeader, CanvasPage, Chip, Empty } from '@/components/canvas/Canvas'
 import YamlEditor from '@/components/YamlEditor'
@@ -8,6 +8,7 @@ import {
   useRules, useRuleStats, useCreateRule, useUpdateRule, useDeleteRule, useTestRule, useBulkRules, type RuleFilters,
 } from '@/hooks/useRules'
 import SigmaHQImportModal from '@/components/SigmaHQImportModal'
+import VersionHistoryDialog from '@/components/VersionHistoryDialog'
 import { Search } from 'lucide-react'
 import type { Rule, RuleTestResult } from '@/types'
 
@@ -405,6 +406,8 @@ export default function RulesPage() {
   const [importing, setImporting] = useState(params.get('import') === '1')
   const [yamlContent, setYamlContent] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [historyOf, setHistoryOf] = useState<Rule | null>(null)
+  const qc = useQueryClient()
 
   // /rules?new=1&query=… comes from "Save as rule" on Search and "Promote to detection rule" on Hunts.
   useEffect(() => {
@@ -541,6 +544,7 @@ export default function RulesPage() {
               <button type="button" className="cv-btn cv-btn--primary" onClick={() => { setEditing(selected); setYamlContent(selected.content) }}>Edit and test</button>
               <button type="button" className="cv-btn" onClick={() => updateRule.mutate({ id: selected.id, data: { is_enabled: !selected.is_enabled } })}>{selected.is_enabled ? 'Disable' : 'Enable'}</button>
               <Link className="cv-btn" to={`/alerts?view=all&q=${encodeURIComponent(selected.title)}`}>Alerts</Link>
+              <button type="button" className="cv-btn" onClick={() => setHistoryOf(selected)}>History</button>
               <button type="button" className="cv-btn cv-btn--danger" onClick={() => { if (window.confirm(`Delete rule “${selected.title}”?`)) deleteRule.mutate(selected.id) }}>Delete</button>
             </div>
           </> : <Empty>Select a rule to see its definition.</Empty>}
@@ -563,6 +567,16 @@ export default function RulesPage() {
         />
       )}
       {importing && <SigmaHQImportModal onClose={() => setImporting(false)} />}
+      {historyOf && (
+        <VersionHistoryDialog<Rule>
+          title={`History · ${historyOf.title}`}
+          listUrl={`/api/rules/${historyOf.id}/versions`}
+          restoreUrl={version => `/api/rules/${historyOf.id}/versions/${version}/restore`}
+          canRestore
+          onRestored={() => { void qc.invalidateQueries({ queryKey: ['rules'] }) }}
+          onClose={() => setHistoryOf(null)}
+        />
+      )}
     </CanvasPage>
   )
 }

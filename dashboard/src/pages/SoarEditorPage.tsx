@@ -5,7 +5,9 @@ import {
 } from '@xyflow/react'
 import type { Connection, Edge, IsValidConnection } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { AlertTriangle, ArrowLeft, CheckCircle2, Play, Save, ShieldCheck, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCircle2, History, Play, Save, ShieldCheck, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import VersionHistoryDialog from '@/components/VersionHistoryDialog'
 import { formatDistanceToNow } from 'date-fns'
 import {
   apiErrors, useCancelRun, useDecideRun, usePlaybook, usePlaybookRuns, useRun, useRunPlaybook, useSaveGraph,
@@ -243,6 +245,8 @@ function Editor({ playbook, catalog }: { playbook: Playbook; catalog: Catalog })
   const [runAlert, setRunAlert] = useState('')
   const [runCase, setRunCase] = useState('')
   const [showRun, setShowRun] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const qc = useQueryClient()
   const runId = params.get('run')
   const run = useRun(runId)
 
@@ -309,6 +313,15 @@ function Editor({ playbook, catalog }: { playbook: Playbook; catalog: Catalog })
     onError: e => setErrors(apiErrors(e)),
   })
 
+  const restored = (pb: Playbook) => {
+    qc.setQueryData(['soar', 'playbook', pb.id], pb)
+    void qc.invalidateQueries({ queryKey: ['soar', 'playbooks'] })
+    setNodes(pb.graph.nodes.map(n => toFlowNode(n, canEdit)))
+    setEdges(pb.graph.edges.map(e => toFlowEdge(e)))
+    setSaved(pb.graph); setLegacy(false); setErrors([]); setSelected(null)
+    emitToast('Version restored', 'success')
+  }
+
   const openRun = (id: string | null) => {
     const next = new URLSearchParams(params)
     if (id) next.set('run', id); else next.delete('run')
@@ -348,6 +361,7 @@ function Editor({ playbook, catalog }: { playbook: Playbook; catalog: Catalog })
               onSuccess: r => { setErrors(r.errors); if (r.ok) emitToast('Workflow is valid', 'success') },
               onError: e => setErrors(apiErrors(e)),
             })}><ShieldCheck size={13} /> Validate</button>
+          <button style={S.ghost} onClick={() => setShowHistory(true)}><History size={13} /> History</button>
           {canEdit && (
             <>
               <button style={S.ghost} onClick={() => setShowRun(v => !v)}><Play size={13} /> Run</button>
@@ -368,6 +382,17 @@ function Editor({ playbook, catalog }: { playbook: Playbook; catalog: Catalog })
           )}
         </div>
       </div>
+
+      {showHistory && (
+        <VersionHistoryDialog<Playbook>
+          title={`History · ${playbook.name}`}
+          listUrl={`/api/soar/playbooks/${playbook.id}/versions`}
+          restoreUrl={version => `/api/soar/playbooks/${playbook.id}/versions/${version}/restore`}
+          canRestore={canEdit && !dirty}
+          onRestored={restored}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
 
       {legacy && (
         <div style={{ padding: '8px 16px', fontSize: 12, background: '#F2D45C14', color: 'var(--accent-yellow)', borderBottom: '1px solid var(--border)' }}>

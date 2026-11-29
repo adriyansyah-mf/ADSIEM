@@ -14,7 +14,7 @@ from app.schemas.schemas import (
     PaginatedResponse, RuleCreate, RuleListItem, RuleOut, RuleTestRequest, RuleTestResponse, RuleUpdate,
     SigmaHQImportRequest, SigmaHQImportResult,
 )
-from app.services import sigmahq
+from app.services import content_versions, sigmahq
 from app.services.audit import audit_log
 from app.services.rule_content import (
     collected, compile_errors, content_hash, known_log_types, logsource_of, rule_metadata,
@@ -93,6 +93,9 @@ async def create_rule(
     # title/level/tags come from the YAML so the list matches what the engine runs
     rule = Rule(**{**body.model_dump(), **rule_metadata(body.content)})
     db.add(rule)
+    await db.flush()
+    await content_versions.record(db, "rule", rule.id, rule.content, current_user, version=rule.version or 1,
+                                  summary="Created")
     await db.commit()
     await db.refresh(rule)
     background.add_task(audit_log, db, current_user.id, "rule_created", "rule", str(rule.id))
@@ -184,20 +187,70 @@ async def update_rule(
     group_filter: Annotated[str | None, Depends(get_scoped_group)],
 ):
     rule = await fetch_scoped(db, Rule, rule_id, group_filter, detail="Rule not found")
-    updates = body.model_dump(exclude_none=True)
+    await _apply_update(db, rule, body.model_dump(exclude_none=True), current_user)
+    await db.commit()
+    await db.refresh(rule)
+    background.add_task(audit_log, db, current_user.id, "rule_updated", "rule", str(rule_id))
+    return RuleOut.model_validate(rule)
+
+
+async def _apply_update(db: AsyncSession, rule: Rule, updates: dict, user: User, summary: str | None = None) -> None:
+    """Apply an edit to `rule`; a changed YAML bumps the version and is kept in its history."""
+    previous, previous_version = rule.content, rule.version
+    changed = "content" in updates and updates["content"] != rule.content
     if "content" in updates:
         _validate_rule_yaml(updates["content"])
         updates = {**updates, **rule_metadata(updates["content"])}
-        updates["version"] = rule.version + 1
+        if changed:
+            updates["version"] = rule.version + 1
         # Editing the YAML's level is a deliberate choice of level: it replaces a
         # rule quality override, which would otherwise keep alerts at the old one.
         if updates["level"] != rule.level:
             updates["level_override"] = None
     for field, value in updates.items():
         setattr(rule, field, value)
+    if changed:
+        await content_versions.record(db, "rule", rule.id, rule.content, user, version=rule.version,
+                                      summary=summary, previous=previous, previous_version=previous_version)
+
+
+@router.get("/{rule_id}/versions")
+async def rule_versions(
+    rule_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[User, Depends(require_permission("logs:read"))],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+):
+    """The rule's saved versions, newest first. A rule that was never edited
+    since history began shows its current content as the only version."""
+    rule = await fetch_scoped(db, Rule, rule_id, group_filter, detail="Rule not found")
+    rows = await content_versions.history(db, "rule", rule.id)
+    items = [content_versions.out(row, current=rule.version) for row in rows]
+    if not rows or rows[0].content != rule.content:
+        items.insert(0, {"version": rule.version, "content": rule.content, "summary": "Current", "author": None,
+                         "created_at": rule.updated_at.isoformat() if rule.updated_at else None, "current": True})
+    return {"current_version": rule.version, "versions": items}
+
+
+@router.post("/{rule_id}/versions/{version}/restore", response_model=RuleOut)
+async def restore_rule_version(
+    rule_id: UUID, version: int,
+    background: BackgroundTasks,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_permission("rules:update"))],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+):
+    """Save an earlier version's YAML as the rule's newest version."""
+    rule = await fetch_scoped(db, Rule, rule_id, group_filter, detail="Rule not found")
+    entry = await content_versions.get(db, "rule", rule.id, version)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    if entry.content == rule.content:
+        raise HTTPException(status_code=409, detail="This version is already the current content")
+    await _apply_update(db, rule, {"content": entry.content}, current_user, summary=f"Restored version {version}")
     await db.commit()
     await db.refresh(rule)
-    background.add_task(audit_log, db, current_user.id, "rule_updated", "rule", str(rule_id))
+    background.add_task(audit_log, db, current_user.id, "rule_restored", "rule", str(rule_id), {"version": version})
     return RuleOut.model_validate(rule)
 
 @router.delete("/{rule_id}", status_code=204)
