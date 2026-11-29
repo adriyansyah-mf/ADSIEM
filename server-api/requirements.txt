@@ -26,3 +26,4 @@ geoip2==5.4.0
 langgraph==1.2.24
 fastembed>=0.9.1
 nh3==0.3.8
+tzdata>=2024.1

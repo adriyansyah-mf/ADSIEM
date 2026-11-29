@@ -42,6 +42,8 @@ const IncidentReportPage = lazy(() => import('@/pages/IncidentReportPage'))
 const SopPage = lazy(() => import('@/pages/SopPage'))
 const KnowledgePage = lazy(() => import('@/pages/KnowledgePage'))
 const HandoverPage = lazy(() => import('@/pages/HandoverPage'))
+const ShiftRosterPage = lazy(() => import('@/pages/ShiftRosterPage'))
+const ShiftHoursPage = lazy(() => import('@/pages/ShiftHoursPage'))
 const LiveResponsePage = lazy(() => import('@/pages/LiveResponsePage'))
 const YaraPage = lazy(() => import('@/pages/YaraPage'))
 const AiSkillsPage = lazy(() => import('@/pages/AiSkillsPage'))
@@ -105,6 +107,8 @@ export default function App() {
             <Route path="/sop" element={<SopPage />} />
             <Route path="/knowledge" element={<KnowledgePage />} />
             <Route path="/handover" element={<HandoverPage />} />
+            <Route path="/shifts/roster" element={<ShiftRosterPage />} />
+            <Route path="/shifts/hours" element={<ShiftHoursPage />} />
             <Route path="/mitre-heatmap" element={<MitreHeatmapPage />} />
             <Route path="/live-response" element={<LiveResponsePage />} />
             <Route path="/artifacts" element={<Navigate to="/live-response" replace />} />

@@ -38,6 +38,7 @@ from app.api.routes.entity_risk import router as entity_risk_router
 from app.api.routes.lateral import router as lateral_router
 from app.api.routes.policies import router as policies_router, agent_router as policies_agent_router
 from app.api.routes.case_assignment import router as case_assignment_router
+from app.api.routes.shifts import router as shifts_router
 from app.api.routes.enrollment_tokens import router as enrollment_tokens_router
 from app.api.routes.audit_logs import router as audit_logs_router
 from app.api.routes.incident_reports import router as incident_reports_router
@@ -724,7 +725,7 @@ for router in [
     reports_router, assistant_router, mitre_router, ws_router, stream_router, elastic_router,
     investigations_router, investigation_chat_router, yara_drafts_router, knowledge_router, evidence_router,
     iocs_router, ai_skills_router, retro_hunts_router, intel_router, rule_quality_router, incident_reports_router,
-    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router,
+    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, policies_router, policies_agent_router, case_assignment_router, shifts_router, agent_updates_router,
 ]:
     app.include_router(router)
 from app.api.routes.vulnerabilities import router as vulnerabilities_router  # noqa: E402
