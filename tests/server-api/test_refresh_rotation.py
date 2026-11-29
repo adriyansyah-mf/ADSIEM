@@ -180,3 +180,48 @@ async def test_login_during_a_redis_outage_does_not_log_the_user_out_later(api):
         redis.down = False
         resp = await c.post("/api/auth/refresh")           # accepted once, replaced by a tracked token
         assert resp.status_code == 200 and "jti" in decode_token(resp.cookies["refresh_token"])
+
+
+async def test_without_keep_signed_in_the_cookie_is_a_short_session_one(api):
+    from app.core.config import settings
+    from app.core.security import decode_token
+
+    app, redis, _ = api
+    async with _client(app) as c:
+        resp = await c.post("/api/auth/login", json={"username": "ana", "password": "pw"})
+        cookie = resp.headers["set-cookie"]
+        assert "max-age" not in cookie.lower() and "expires" not in cookie.lower()  # dropped when the browser closes
+        assert decode_token(resp.cookies["refresh_token"])["rem"] is False
+        assert list(redis.ttl.values()) == [settings.REFRESH_SESSION_HOURS * 3600]
+        rotated = await c.post("/api/auth/refresh")                                  # rotation keeps the choice
+        assert decode_token(rotated.cookies["refresh_token"])["rem"] is False
+        assert "max-age" not in rotated.headers["set-cookie"].lower()
+
+
+async def test_keep_signed_in_sets_a_persistent_cookie(api):
+    from app.core.config import settings
+    from app.core.security import decode_token
+
+    app, _, _ = api
+    async with _client(app) as c:
+        resp = await c.post("/api/auth/login", json={"username": "ana", "password": "pw", "remember": True})
+        assert f"Max-Age={settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400}" in resp.headers["set-cookie"]
+        assert decode_token(resp.cookies["refresh_token"])["rem"] is True
+        rotated = await c.post("/api/auth/refresh")
+        assert decode_token(rotated.cookies["refresh_token"])["rem"] is True
+        assert "Max-Age" in rotated.headers["set-cookie"]
+
+
+async def test_tokens_from_before_keep_signed_in_stay_persistent(api):
+    import jwt
+    from app.core.config import settings
+    from app.core.security import decode_token
+    from datetime import datetime, timedelta, timezone
+
+    app, _, user = api
+    old = jwt.encode({"sub": str(user.id), "type": "refresh", "exp": datetime.now(timezone.utc) + timedelta(days=1)},
+                     settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)     # no rem claim
+    async with _client(app) as c:
+        c.cookies.set("refresh_token", old)
+        resp = await c.post("/api/auth/refresh")
+        assert resp.status_code == 200 and decode_token(resp.cookies["refresh_token"])["rem"] is True

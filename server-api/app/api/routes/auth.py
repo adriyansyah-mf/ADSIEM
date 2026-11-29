@@ -21,7 +21,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
 from app.core.security import (
-    create_access_token, create_refresh_token, decode_token, verify_password
+    create_access_token, create_refresh_token, decode_token, refresh_lifetime, verify_password
 )
 from app.models.models import Role, User
 from app.schemas.schemas import LoginRequest, TokenResponse, UserMe
@@ -40,9 +40,13 @@ REFRESH_KEY = "siem:rt:{}"
 REUSE_GRACE = 30
 
 
-async def _issue_refresh(response: Response, redis: aioredis.Redis, user_id: str) -> None:
+async def _issue_refresh(response: Response, redis: aioredis.Redis, user_id: str, remember: bool) -> None:
+    """remember ("Keep me signed in"): a cookie that outlives the browser, for
+    REFRESH_TOKEN_EXPIRE_DAYS. Otherwise a session cookie, which the browser
+    drops when it closes, and a token that stops working after
+    REFRESH_SESSION_HOURS even if the browser stays open."""
     jti: str | None = uuid.uuid4().hex
-    ttl = settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400
+    ttl = int(refresh_lifetime(remember).total_seconds())
     try:
         await redis.set(REFRESH_KEY.format(jti), user_id, ex=ttl)
     except Exception as exc:  # noqa: BLE001
@@ -50,8 +54,8 @@ async def _issue_refresh(response: Response, redis: aioredis.Redis, user_id: str
         # token without one, which the next refresh accepts and replaces
         log.warning("refresh_token_store_failed", error=str(exc))
         jti = None
-    response.set_cookie("refresh_token", create_refresh_token(user_id, jti), httponly=True, samesite="lax",
-                        secure=settings.REFRESH_COOKIE_SECURE, max_age=ttl)
+    response.set_cookie("refresh_token", create_refresh_token(user_id, jti, remember), httponly=True, samesite="lax",
+                        secure=settings.REFRESH_COOKIE_SECURE, max_age=ttl if remember else None)
 
 @router.post("/login", response_model=TokenResponse)
 @limiter.limit("5/minute")
@@ -89,9 +93,9 @@ async def login(
             raise HTTPException(status_code=401, detail="Invalid MFA code")
 
     access_token = create_access_token(str(user.id))
-    await _issue_refresh(response, redis, str(user.id))
+    await _issue_refresh(response, redis, str(user.id), body.remember)
     background.add_task(audit_log, db, user.id, "login_success", "user", str(user.id),
-                        {"mfa": bool(user.mfa_enabled and user.mfa_secret)})
+                        {"mfa": bool(user.mfa_enabled and user.mfa_secret), "remember": body.remember})
     return TokenResponse(access_token=access_token)
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -142,7 +146,8 @@ async def refresh(
             except Exception as exc:  # noqa: BLE001
                 log.warning("refresh_token_rotate_failed", error=str(exc))
     if rotate:
-        await _issue_refresh(response, redis, str(user.id))
+        # tokens from before "Keep me signed in" were all persistent
+        await _issue_refresh(response, redis, str(user.id), bool(payload.get("rem", True)))
     return TokenResponse(access_token=create_access_token(str(user.id)))
 
 

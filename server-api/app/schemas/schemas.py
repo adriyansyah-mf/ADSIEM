@@ -14,6 +14,7 @@ class LoginRequest(BaseModel):
     username: str
     password: str
     mfa_code: Optional[str] = None
+    remember: bool = False  # "Keep me signed in": a persistent refresh cookie instead of a session one
 
 class TokenResponse(BaseModel):
     access_token: str
