@@ -1,22 +1,24 @@
 # server-api/app/api/routes/reports.py
 """Period summary (services/periodic_report.py): preview the numbers on the
 page, generate the PDF with an AI executive summary, and keep every generated
-PDF so it can be downloaded again."""
-import hashlib
-from datetime import date
-from typing import Annotated, Optional
+PDF so it can be downloaded again. Schedules (services/report_schedules.py)
+generate the same report on a timetable."""
+from datetime import date, datetime, timezone
+from typing import Annotated, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_scoped_group, require_permission
 from app.core.llm_client import generate_text
-from app.models.models import PlatformSetting, ReportRun, User
+from app.models.models import PlatformSetting, ReportRun, ReportSchedule, User
 from app.schemas.schemas import ReportGenerateRequest
 from app.services import periodic_report as svc
+from app.services import report_schedules as schedules
 from app.services.audit import audit_log
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -60,26 +62,12 @@ async def generate_report(
     user: Annotated[User, Depends(Perm)],
 ):
     _check_range(body.date_from, body.date_to)
-    zone = svc.zone(body.tz)
-    lang = svc.lang_code(body.language)
-    start, end = svc.window(body.date_from, body.date_to, zone)
-    stats = await svc.gather(db, group_filter, start, end, zone)
-
-    narrative = ""
-    if body.use_ai:
-        api_key = await _get_setting(db, "ninerouter_api_key", "")
-        model = await _get_setting(db, "ninerouter_model", "combo")
-        narrative = (await generate_text(api_key, model, svc.narration_prompt(stats, lang), max_tokens=2000, db=db) or "").strip()
-
-    org_name = await _get_setting(db, "org_name", "")
-    pdf = svc.render_pdf(stats, narrative, org_name, lang, user.username, zone)
-    run = ReportRun(group_id=group_filter, period_from=start, period_to=end, language=lang, stats=stats,
-                    narrative=narrative or None, pdf=pdf, pdf_sha256=hashlib.sha256(pdf).hexdigest(),
-                    created_by=user.id, created_by_name=user.username)
-    db.add(run)
+    run = await schedules.build_report(db, group_filter, body.date_from, body.date_to, body.tz, body.language,
+                                       body.use_ai, user.username, user.id, llm=generate_text)
+    pdf = run.pdf
     await db.commit()
     await audit_log(db, user.id, "periodic_report_generated", "report_run", str(run.id),
-                    {"from": body.date_from.isoformat(), "to": body.date_to.isoformat(), "ai": bool(narrative)})
+                    {"from": body.date_from.isoformat(), "to": body.date_to.isoformat(), "ai": bool(run.narrative)})
 
     filename = f"security-report-{body.date_from.isoformat()}-to-{body.date_to.isoformat()}.pdf"
     return Response(content=pdf, media_type="application/pdf", headers={
@@ -118,3 +106,138 @@ async def report_history_pdf(
     name = f"security-report-{run.period_from:%Y-%m-%d}.pdf"
     return Response(content=run.pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ─── Schedules ───────────────────────────────────────────────────
+
+Manage = require_permission("alerts:update")
+
+
+class ScheduleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    cadence: Literal["daily", "weekly", "monthly"]
+    weekday: int = Field(0, ge=0, le=6)          # weekly: 0 = Monday
+    day_of_month: int = Field(1, ge=1, le=28)    # monthly; 29-31 do not exist every month
+    hour: int = Field(7, ge=0, le=23)
+    tz: str = Field("UTC", max_length=64)
+    language: str = Field("English", max_length=40)
+    use_ai: bool = True
+    is_enabled: bool = True
+
+    @model_validator(mode="after")
+    def _known_zone(self):
+        if svc.zone(self.tz).key != self.tz and self.tz != "UTC":
+            raise ValueError(f"unknown time zone {self.tz!r}")
+        return self
+
+
+class SchedulePatch(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=120)
+    cadence: Optional[Literal["daily", "weekly", "monthly"]] = None
+    weekday: Optional[int] = Field(None, ge=0, le=6)
+    day_of_month: Optional[int] = Field(None, ge=1, le=28)
+    hour: Optional[int] = Field(None, ge=0, le=23)
+    tz: Optional[str] = Field(None, max_length=64)
+    language: Optional[str] = Field(None, max_length=40)
+    use_ai: Optional[bool] = None
+    is_enabled: Optional[bool] = None
+
+
+def _schedule_out(s: ReportSchedule) -> dict:
+    return {"id": str(s.id), "name": s.name, "cadence": s.cadence, "weekday": s.weekday,
+            "day_of_month": s.day_of_month, "hour": s.hour, "tz": s.tz, "language": s.language,
+            "use_ai": s.use_ai, "is_enabled": s.is_enabled, "group_id": s.group_id,
+            "description": schedules.describe(s.cadence, s.hour, s.weekday, s.day_of_month),
+            "next_run_at": s.next_run_at.isoformat() if s.is_enabled and s.next_run_at else None,
+            "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+            "last_report_id": str(s.last_report_id) if s.last_report_id else None,
+            "last_error": s.last_error, "created_by_name": s.created_by_name}
+
+
+def _reschedule(s: ReportSchedule) -> None:
+    s.next_run_at = schedules.next_run(s.cadence, s.hour, s.weekday, s.day_of_month, s.tz, datetime.now(timezone.utc))
+
+
+async def _scoped_schedule(db: AsyncSession, schedule_id: UUID, group_filter: str | None) -> ReportSchedule:
+    s = await db.get(ReportSchedule, schedule_id)
+    if s is None or (group_filter is not None and s.group_id != group_filter):
+        raise HTTPException(404, "Schedule not found")
+    return s
+
+
+@router.get("/schedules")
+async def list_schedules(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    _=Depends(Perm),
+):
+    q = select(ReportSchedule).order_by(ReportSchedule.created_at)
+    if group_filter is not None:
+        q = q.where(ReportSchedule.group_id == group_filter)
+    return [_schedule_out(s) for s in (await db.execute(q)).scalars().all()]
+
+
+@router.post("/schedules", status_code=201)
+async def create_schedule(
+    body: ScheduleIn,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    user: Annotated[User, Depends(Manage)],
+):
+    s = ReportSchedule(**body.model_dump(), group_id=group_filter, created_by=user.id, created_by_name=user.username)
+    _reschedule(s)
+    db.add(s)
+    await db.commit()
+    await audit_log(db, user.id, "report_schedule_created", "report_schedule", str(s.id), {"cadence": s.cadence})
+    return _schedule_out(s)
+
+
+@router.patch("/schedules/{schedule_id}")
+async def update_schedule(
+    schedule_id: UUID,
+    body: SchedulePatch,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    user: Annotated[User, Depends(Manage)],
+):
+    s = await _scoped_schedule(db, schedule_id, group_filter)
+    changes = body.model_dump(exclude_unset=True)
+    if "tz" in changes and svc.zone(changes["tz"]).key != changes["tz"] and changes["tz"] != "UTC":
+        raise HTTPException(422, f"unknown time zone {changes['tz']!r}")
+    for field, value in changes.items():
+        setattr(s, field, value)
+    _reschedule(s)  # a changed timetable, or one turned back on, counts from now
+    await db.commit()
+    await audit_log(db, user.id, "report_schedule_updated", "report_schedule", str(s.id), changes)
+    return _schedule_out(s)
+
+
+@router.delete("/schedules/{schedule_id}", status_code=204)
+async def delete_schedule(
+    schedule_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    user: Annotated[User, Depends(Manage)],
+):
+    s = await _scoped_schedule(db, schedule_id, group_filter)
+    await db.delete(s)
+    await db.commit()
+    await audit_log(db, user.id, "report_schedule_deleted", "report_schedule", str(schedule_id))
+    return Response(status_code=204)
+
+
+@router.post("/schedules/{schedule_id}/run")
+async def run_schedule_now(
+    schedule_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    user: Annotated[User, Depends(Manage)],
+):
+    """Generate the schedule's report now, for the period a run now would cover.
+    The timetable is unchanged."""
+    s = await _scoped_schedule(db, schedule_id, group_filter)
+    run = await schedules.run_schedule(db, s, datetime.now(timezone.utc))
+    if run is None:
+        raise HTTPException(502, s.last_error or "The report could not be generated")
+    await audit_log(db, user.id, "report_schedule_run", "report_schedule", str(s.id), {"report_id": str(run.id)})
+    return {**_schedule_out(s), "report_id": str(run.id)}

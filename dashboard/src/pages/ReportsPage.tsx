@@ -6,12 +6,13 @@ import { format } from 'date-fns'
 import { api } from '@/api/client'
 import { apiError, type IncidentReportSummary } from '@/components/reports/types'
 import PeriodicSummary from '@/components/reports/PeriodicSummary'
+import ReportSchedules from '@/components/reports/ReportSchedules'
 import { CanvasHeader, CanvasPage, Empty } from '@/components/canvas/Canvas'
 
 // Incident reports written from cases (archive), the periodic summary PDF,
 // and a check that a PDF copy is a real, unchanged final report.
 
-type Tab = 'incidents' | 'periodic' | 'verify'
+type Tab = 'incidents' | 'periodic' | 'schedules' | 'verify'
 
 async function downloadPdf(report: IncidentReportSummary) {
   const r = await api.get(`/api/incident-reports/${report.id}/pdf`, { responseType: 'blob' })
@@ -161,7 +162,7 @@ function VerifyReport() {
 
 export default function ReportsPage() {
   const [params] = useSearchParams()
-  const tab: Tab = (['incidents', 'periodic', 'verify'] as const).find(t => t === params.get('tab')) ?? 'incidents'
+  const tab: Tab = (['incidents', 'periodic', 'schedules', 'verify'] as const).find(t => t === params.get('tab')) ?? 'incidents'
   return (
     <CanvasPage>
       <CanvasHeader
@@ -170,6 +171,7 @@ export default function ReportsPage() {
         tabs={[
           { to: '/reports', label: 'Incident reports', active: tab === 'incidents' },
           { to: '/reports?tab=periodic', label: 'Periodic summaries', active: tab === 'periodic' },
+          { to: '/reports?tab=schedules', label: 'Schedules', active: tab === 'schedules' },
           { to: '/reports?tab=verify', label: 'Verify a report', active: tab === 'verify' },
         ]}
         actions={<>
@@ -177,7 +179,7 @@ export default function ReportsPage() {
           <Link className="cv-btn cv-btn--primary" to="/cases">New incident report</Link>
         </>}
       />
-      {tab === 'incidents' ? <IncidentArchive /> : <div className="cv-body">{tab === 'periodic' ? <PeriodicSummary /> : <VerifyReport />}</div>}
+      {tab === 'incidents' ? <IncidentArchive /> : <div className="cv-body">{tab === 'periodic' ? <PeriodicSummary /> : tab === 'schedules' ? <ReportSchedules /> : <VerifyReport />}</div>}
     </CanvasPage>
   )
 }
