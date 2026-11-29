@@ -558,6 +558,35 @@ export interface ThreatHunt {
   related_alert_ids: string[] | null
   created_at: string
   completed_at: string | null
+  hypothesis?: string | null
+  findings?: HuntFinding[] | null
+  verdict?: HuntVerdict | null
+  conclusion?: string | null
+  concluded_at?: string | null
+}
+
+export type HuntVerdict = 'confirmed' | 'benign' | 'inconclusive'
+
+export interface HuntFinding {
+  id: string
+  text: string
+  author: string
+  created_at: string
+  ref?: { type: 'alert' | 'event'; id: string }
+}
+
+export interface EntityWatch {
+  id: string
+  entity_type: 'ip' | 'hostname' | 'user' | 'hash'
+  value: string
+  reason: string | null
+  group_id: string
+  hunt_id: string | null
+  created_by_name: string | null
+  created_at: string
+  expires_at: string | null
+  alert_count: number | null
+  last_seen: string | null
 }
 
 export interface FimWatchPath {

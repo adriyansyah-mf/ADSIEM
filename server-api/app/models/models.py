@@ -765,6 +765,31 @@ class ThreatHunt(Base):
     created_by        = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at        = Column(DateTime(timezone=True), default=now_utc)
     completed_at      = Column(DateTime(timezone=True))
+    # The analyst's side of a hunt (services/hunt_workflow.py): what they set
+    # out to prove, what they noted along the way, and how it ended. The worker
+    # inserts hunts without knowing these columns, hence the server defaults.
+    hypothesis        = Column(Text)
+    findings          = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    verdict           = Column(String(20))  # confirmed | benign | inconclusive
+    conclusion        = Column(Text)
+    concluded_by      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    concluded_at      = Column(DateTime(timezone=True))
+
+class EntityWatch(Base):
+    """An entity an analyst wants to keep an eye on (an IP, host, user or hash):
+    the watchlist shows how often it shows up in alerts until it expires."""
+    __tablename__ = "entity_watchlist"
+    __table_args__ = (UniqueConstraint("group_id", "entity_type", "value", name="ux_entity_watchlist_entity"),)
+    id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id        = Column(String(100), nullable=False, default="default")
+    entity_type     = Column(String(20), nullable=False)  # ip | hostname | user | hash
+    value           = Column(Text, nullable=False)
+    reason          = Column(Text)
+    hunt_id         = Column(UUID(as_uuid=True), ForeignKey("threat_hunts.id", ondelete="SET NULL"))
+    created_by      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_by_name = Column(String(255))
+    created_at      = Column(DateTime(timezone=True), default=now_utc)
+    expires_at      = Column(DateTime(timezone=True))
 
 class RetroHunt(Base):
     """A search of the stored logs for an IOC or a rule (worker/retro_hunt.py):
