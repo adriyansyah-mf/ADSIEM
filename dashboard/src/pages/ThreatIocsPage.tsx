@@ -9,6 +9,8 @@ import { useAddMalwareHashes, useMalwareHashes } from '@/hooks/useMalwareHashes'
 import { useStartHunt } from '@/hooks/useHunts'
 import { apiError, useBlockWeb } from '@/hooks/useWebProtection'
 import { CanvasHeader, CanvasPage, Chip, Empty, KpiStrip, severityTone, type Tone } from '@/components/canvas/Canvas'
+import IntelImportDialog from '@/components/IntelImportDialog'
+import { useAuthStore } from '@/stores/auth'
 
 const TYPE_LABEL: Record<IocType, string> = {
   ip: 'IPv4', domain: 'Domain', url: 'URL', sha256: 'SHA-256', sha1: 'SHA-1', md5: 'MD5', email: 'Email',
@@ -51,6 +53,8 @@ export default function ThreatIocsPage() {
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Ioc | null>(null)
   const [copied, setCopied] = useState('')
+  const [importing, setImporting] = useState(false)
+  const canImport = useAuthStore(state => state.hasRole('analyst'))
   const { data, isLoading, isError, isFetching } = useIocs(filter)
   const last24 = useIocs({ type: '', q: '', days: 1, sort: 'last_seen', offset: 0 })
   const blockedIps = useTotal('ip-blocks', '/api/ip-blocks', { limit: 1 })
@@ -93,10 +97,11 @@ export default function ThreatIocsPage() {
         sub="Attacker indicators recorded in your alerts, with what the platform already blocks"
         tabs={TABS}
         actions={<>
-          <Link className="cv-btn" to="/malware-hashes">Import hashes</Link>
-          <Link className="cv-btn cv-btn--primary" to="/ip-blocklist">Block an indicator</Link>
+          <Link className="cv-btn" to="/ip-blocklist">Blocklists</Link>
+          {canImport && <button type="button" className="cv-btn cv-btn--primary" onClick={() => setImporting(true)}>Add indicators</button>}
         </>}
       />
+      {importing && <IntelImportDialog onClose={() => setImporting(false)} />}
       <div className="cv-split">
         <section className="cv-pane" aria-label="Indicators" style={{ padding: '20px 24px 40px' }}>
           <KpiStrip items={[

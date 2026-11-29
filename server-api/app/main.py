@@ -52,6 +52,7 @@ from app.api.routes.search import router as search_router
 from app.api.routes.reports import router as reports_router
 from app.api.routes.assistant import router as assistant_router
 from app.api.routes.retro_hunts import router as retro_hunts_router
+from app.api.routes.intel import router as intel_router
 from app.api.routes.ai_skills import router as ai_skills_router
 from app.api.routes.rule_quality import router as rule_quality_router
 from app.api.routes.mitre import router as mitre_router
@@ -673,7 +674,7 @@ for router in [
     hunt_schedules_router, sop_router, soar_router, search_router,
     reports_router, assistant_router, mitre_router, ws_router, stream_router, elastic_router,
     investigations_router, investigation_chat_router, yara_drafts_router, knowledge_router, evidence_router,
-    iocs_router, ai_skills_router, retro_hunts_router, rule_quality_router, incident_reports_router,
+    iocs_router, ai_skills_router, retro_hunts_router, intel_router, rule_quality_router, incident_reports_router,
     prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, policies_router, policies_agent_router, agent_updates_router,
 ]:
     app.include_router(router)
