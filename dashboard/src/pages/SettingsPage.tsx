@@ -31,6 +31,7 @@ const SETTING_LABELS: Record<string, string> = {
   virustotal_api_key: 'VirusTotal API Key',
   malwarebazaar_enabled: 'MalwareBazaar Hash Enrichment',
   malwarebazaar_api_key: 'MalwareBazaar Auth-Key',
+  abusech_auth_key: 'abuse.ch Auth-Key (URLhaus feed)',
   malware_feed_enabled: 'Known Malware: MalwareBazaar Feed',
   ip_feed_tor_enabled: 'IP Blocklist: Tor Exit Nodes Feed',
   malware_feed_retention_days: 'Known Malware: Feed Retention (days)',
@@ -79,6 +80,7 @@ const SETTING_HINTS: Record<string, string> = {
   virustotal_api_key: 'Free tier: 500 req/day — virustotal.com/gui/my-apikey',
   malwarebazaar_enabled: 'true / false (default off). Let AI investigations send observed file hashes to MalwareBazaar when relevant. No file upload or sample download. Check your external-intelligence policy and abuse.ch fair-use/commercial terms.',
   malwarebazaar_api_key: 'Auth-Key from auth.abuse.ch (free). Stored server-side and masked. Used to download new malware hashes for the known-malware set (only downloads) and, with MalwareBazaar Hash Enrichment on, for AI investigation lookups.',
+  abusech_auth_key: 'Auth-Key from auth.abuse.ch (free) for the URLhaus feed in Web Protection and URLhaus lookups. Leave empty to use the MalwareBazaar Auth-Key above.',
   malware_feed_enabled: 'true / false. Every 30 minutes, add MalwareBazaar\'s new samples to the hashes agents check (Malware Hashes page). Needs the Auth-Key above.',
   ip_feed_tor_enabled: 'true / false. Every 6 hours, put the Tor Project\'s exit node list on the IP Blocklist for every group: agents drop Tor traffic where the group policy\'s IP IoC blocklist is Block, and report it where it is Detect. false removes the entries.',
   malware_feed_retention_days: 'Feed hashes not seen again for this many days stop being checked (0 = keep forever). Analyst and YARA hashes never expire.',
@@ -424,7 +426,7 @@ function sectionOf(key: string): SectionKey {
   if (/^(ai_|ninerouter_|investigation_|searxng)/.test(key)) return 'ai'
   // case_ settings first: case_ioc_exclusions / case_ioc_window_days would match the intel regex (ioc_)
   if (/^case_/.test(key)) return 'detection'
-  if (/(virustotal|malwarebazaar|abuseipdb|otx|urlhaus|phishtank|feed|threat|ioc_|ti_|web_block|malware_hash)/.test(key)) return 'intel'
+  if (/(virustotal|malwarebazaar|abusech|abuseipdb|otx|urlhaus|phishtank|feed|threat|ioc_|ti_|web_block|malware_hash)/.test(key)) return 'intel'
   if (/^(retention_|es_disk|evidence_|storage)/.test(key)) return 'data'
   if (/^(case_|bruteforce|agent_|retro_hunt|alert_|rule_|ueba|sigma)/.test(key)) return 'detection'
   return 'other'
