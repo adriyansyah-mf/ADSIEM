@@ -96,7 +96,8 @@ async def _with_config_expected(db: AsyncSession, agent: Agent) -> AgentOut:
     """AgentOut with the agent config version its group's policy expects
     (agent_policy.effective caches it per group)."""
     out = AgentOut.model_validate(agent)
-    out.config_expected = (await agent_policy.effective(db, agent.group_id))["config_version"]
+    out.config_expected = agent_policy.agent_effective(
+        await agent_policy.effective(db, agent.group_id), getattr(agent, "update_ring", None))["config_version"]
     return out
 
 @router.get("/api/agents", response_model=PaginatedResponse)

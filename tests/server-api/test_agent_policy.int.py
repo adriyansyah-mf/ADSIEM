@@ -309,3 +309,79 @@ async def test_agent_api_shows_the_expected_config_version(api):
     listing = {a["name"]: a for a in (await c.get("/api/agents")).json()["items"]}
     assert listing["blue"]["config_expected"] == config_version_of(overlay)
     assert listing["red"]["config_expected"] == "" and listing["red"]["config_version"] is None
+
+
+def test_agent_effective_picks_the_stage_by_ring():
+    eff = {"version": "base", "staged": {"ring": 0, "version": "new"}}
+    assert agent_policy.agent_effective(eff, 0)["version"] == "new"
+    assert agent_policy.agent_effective(eff, 1)["version"] == "base"
+    assert agent_policy.agent_effective(eff, None)["version"] == "base"  # unset ring: everyone
+    assert agent_policy.agent_effective({**eff, "staged": {"ring": 1, "version": "new"}}, 1)["version"] == "new"
+    assert agent_policy.agent_effective({"version": "base", "staged": None}, 0)["version"] == "base"
+
+
+async def test_staged_rollout_reaches_ring_0_first_then_everyone(api):
+    from sqlalchemy import update
+    c = api.api
+    blue = {"X-Agent-Token": "blue-token"}
+    hb = {"agent_id": str(api.agents["blue"]), "hostname": "blue-host"}
+    api.user = api.make_user(role="admin", group="blue", perms=("agents:manage",))
+    v0 = (await c.post("/api/ingest/heartbeat", json=hb, headers=blue)).json()["policy_version"]
+
+    staged = await c.put("/api/policies/blue/staged", json={"settings": {"prevention_enabled": False}, "ring": 0})
+    assert staged.status_code == 200, staged.text
+    body = staged.json()
+    assert body["own_policy"] and body["settings"]["prevention_enabled"] is True  # the group still runs the old one
+    assert body["staged"]["ring"] == 0 and body["staged"]["rings"] == {"0": 0, "1": 0, "2": 1}
+    agent_policy.invalidate()
+    assert (await c.post("/api/ingest/heartbeat", json=hb, headers=blue)).json()["policy_version"] == v0  # ring 2
+
+    async with api.sessions() as db:
+        await db.execute(update(models.Agent).where(models.Agent.id == api.agents["blue"]).values(update_ring=0))
+        await db.commit()
+    agent_policy.invalidate()
+    v_staged = (await c.post("/api/ingest/heartbeat", json=hb, headers=blue)).json()["policy_version"]
+    assert v_staged != v0
+    pol = (await c.post("/api/ingest/policy", headers=blue)).json()
+    assert pol["version"] == v_staged and pol["settings"]["prevention_enabled"] is False
+
+    assert (await c.post("/api/policies/blue/staged/advance")).json()["staged"]["ring"] == 1
+    promoted = (await c.post("/api/policies/blue/staged/advance")).json()  # past ring 1: promoted
+    assert promoted["staged"] is None and promoted["settings"]["prevention_enabled"] is False
+    assert (await c.delete("/api/policies/blue/staged")).status_code == 404
+    same = await c.put("/api/policies/blue/staged", json={"settings": {"prevention_enabled": False}, "ring": 0})
+    assert same.status_code == 409
+    await c.put("/api/policies/blue/staged", json={"settings": {"yara_on_access": False}, "ring": 1})
+    discarded = (await c.delete("/api/policies/blue/staged")).json()
+    assert discarded["staged"] is None and discarded["settings"]["yara_on_access"] is True
+    assert (await c.put("/api/policies/red/staged", json={"settings": {}, "ring": 0})).status_code == 404
+    assert [a[2] for a in api.audits] == ["agent_policy_staged", "agent_policy_stage_advanced", "agent_policy_promoted",
+                                          "agent_policy_staged", "agent_policy_stage_discarded"]
+
+
+async def test_simulate_counts_the_alerts_new_exclusions_would_hide(api):
+    from datetime import datetime, timedelta, timezone
+    c = api.api
+    api.user = api.make_user(role="analyst", group="blue", perms=())
+    now = datetime.now(timezone.utc)
+    async with api.sessions() as db:
+        db.add_all([
+            models.Alert(title="Backup tool", severity="medium", group_id="blue", hostname="blue-host", created_at=now,
+                         context={"matched_fields": {"Image": "C:\\Tools\\backup.exe"}}),
+            models.Alert(title="Backup tool", severity="medium", group_id="blue", created_at=now - timedelta(days=10),
+                         context={"matched_fields": {"Image": "C:\\Tools\\backup.exe"}}),  # older than 7 days
+            models.Alert(title="Other", severity="high", group_id="blue", created_at=now,
+                         context={"matched_fields": {"Image": "C:\\evil.exe"}}),
+            models.Alert(title="Red backup", severity="medium", group_id="red", created_at=now,
+                         context={"matched_fields": {"Image": "C:\\Tools\\backup.exe"}}),
+        ])
+        await db.commit()
+    sim = await c.post("/api/policies/blue/simulate", json={
+        "prevention_enabled": False,
+        "exclusions": [{"kind": "image", "value": "backup.exe", "scopes": ["alerts"]}]})
+    assert sim.status_code == 200, sim.text
+    out = sim.json()
+    assert out["changes"] == [{"setting": "prevention_enabled", "from": True, "to": False}]
+    assert out["exclusions_added"] == 1 and out["alerts"]["hidden"] == 1 and out["alerts"]["scanned"] == 2
+    assert out["alerts"]["samples"][0]["title"] == "Backup tool" and out["rings"]["2"] == 1
+    assert (await c.post("/api/policies/blue/simulate", json={})).json()["unchanged"] is True

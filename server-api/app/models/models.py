@@ -130,6 +130,12 @@ class AgentPolicy(Base):
     revision   = Column(Integer, nullable=False, default=1)
     updated_by = Column(String(255))
     updated_at = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    # A staged change (routes/policies.py): agents whose update_ring is at most
+    # staged_ring get staged_settings; the rest keep settings until promotion.
+    staged_settings = Column(JSONB)
+    staged_ring     = Column(Integer)
+    staged_by       = Column(String(255))
+    staged_at       = Column(DateTime(timezone=True))
 
 class AgentLogSource(Base):
     __tablename__ = "agent_log_sources"

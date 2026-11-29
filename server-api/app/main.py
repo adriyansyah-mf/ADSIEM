@@ -527,6 +527,18 @@ async def _migrate_rule_source_columns() -> None:
             ON rules(source, external_id) WHERE external_id IS NOT NULL
         """))
 
+async def _migrate_policy_staging() -> None:
+    """Staged protection policy rollout (routes/policies.py)."""
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            ALTER TABLE agent_policies
+            ADD COLUMN IF NOT EXISTS staged_settings JSONB,
+            ADD COLUMN IF NOT EXISTS staged_ring INTEGER,
+            ADD COLUMN IF NOT EXISTS staged_by VARCHAR(255),
+            ADD COLUMN IF NOT EXISTS staged_at TIMESTAMPTZ
+        """))
+
 async def _migrate_drop_alerts_event_fk() -> None:
     """Drop the legacy alerts.event_id -> events(id) foreign key.
 
@@ -608,6 +620,7 @@ async def lifespan(app: FastAPI):
         await _migrate_agent_token_rotation()
         await _migrate_rule_source_columns()
         await _migrate_drop_alerts_event_fk()
+        await _migrate_policy_staging()
         await _migrate_investigation_ledger_columns()
         from app.services.knowledge_schema import migrate_knowledge
         await migrate_knowledge()
