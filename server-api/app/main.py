@@ -24,6 +24,7 @@ from app.api.routes.hygiene import router as hygiene_router
 from app.api.routes.ueba import router as ueba_router
 from app.api.routes.fim import router as fim_router
 from app.api.routes.hunts import router as hunts_router
+from app.api.routes.watchlist import router as watchlist_router
 from app.api.routes.tasks import router as tasks_router, fleet_router
 from app.api.routes.artifacts import router as artifacts_router
 from app.api.routes.flows import router as flows_router, artifact_router as flow_artifacts_router, agent_router as agent_flows_router
@@ -541,6 +542,20 @@ async def _migrate_drop_alerts_event_fk() -> None:
             "ALTER TABLE alerts DROP CONSTRAINT IF EXISTS alerts_event_id_fkey"
         ))
 
+async def _migrate_hunt_workflow_columns() -> None:
+    """Hypothesis, findings and verdict on threat hunts (services/hunt_workflow.py)."""
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            ALTER TABLE threat_hunts
+            ADD COLUMN IF NOT EXISTS hypothesis TEXT,
+            ADD COLUMN IF NOT EXISTS findings JSONB NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS verdict VARCHAR(20),
+            ADD COLUMN IF NOT EXISTS conclusion TEXT,
+            ADD COLUMN IF NOT EXISTS concluded_by UUID REFERENCES users(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS concluded_at TIMESTAMPTZ
+        """))
+
 async def _ws_redis_listener():
     """Subscribe to Redis ws:alerts channel and broadcast to WebSocket clients."""
     import asyncio
@@ -609,6 +624,7 @@ async def lifespan(app: FastAPI):
         await _migrate_rule_source_columns()
         await _migrate_drop_alerts_event_fk()
         await _migrate_investigation_ledger_columns()
+        await _migrate_hunt_workflow_columns()
         from app.services.knowledge_schema import migrate_knowledge
         await migrate_knowledge()
         # The built-in YARA pack (yara/builtin, copied into the image): new
@@ -665,7 +681,7 @@ app.add_middleware(
 for router in [
     auth.router, users.router, agents.router, ingest.router,
     logs.router, events.router, alerts.router, rules.router,
-    decoders.router, webhooks.router, system.router, cases_router, settings_router, hygiene_router, ueba_router, fim_router, hunts_router,
+    decoders.router, webhooks.router, system.router, cases_router, settings_router, hygiene_router, ueba_router, fim_router, hunts_router, watchlist_router,
     tasks_router, fleet_router, artifacts_router, yara_router, yara_capability_router,
     flows_router, flow_artifacts_router, agent_flows_router,
     enrollment_tokens_router, audit_logs_router,

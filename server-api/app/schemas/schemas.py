@@ -984,6 +984,40 @@ class ThreatHuntCreate(BaseModel):
     ioc_type: str   # ip, hostname, user, hash
     ioc_value: str
     alert_id: UUID | None = None  # if triggered from alert, auto-extract IoC
+    hypothesis: str | None = Field(default=None, max_length=4000)
+
+class ThreatHuntUpdate(BaseModel):
+    hypothesis: str | None = Field(default=None, max_length=4000)
+
+class HuntFindingCreate(BaseModel):
+    text: str = Field(max_length=4000)
+    ref_type: str | None = None  # alert | event
+    ref_id: str | None = None
+
+class HuntConclude(BaseModel):
+    verdict: str  # confirmed | benign | inconclusive
+    conclusion: str | None = Field(default=None, max_length=4000)
+
+class EntityWatchCreate(BaseModel):
+    entity_type: str  # ip | hostname | user | hash
+    value: str
+    reason: str | None = Field(default=None, max_length=1000)
+    hunt_id: UUID | None = None
+    expires_days: int | None = Field(default=None, ge=1, le=365)
+
+class EntityWatchOut(BaseModel):
+    id: UUID
+    entity_type: str
+    value: str
+    reason: str | None
+    group_id: str
+    hunt_id: UUID | None
+    created_by_name: str | None
+    created_at: datetime
+    expires_at: datetime | None
+    alert_count: int | None = None   # alerts in the last 7 days (IPs and hosts only)
+    last_seen: datetime | None = None
+    model_config = {"from_attributes": True}
 
 class ThreatHuntOut(BaseModel):
     id: UUID
@@ -1000,6 +1034,11 @@ class ThreatHuntOut(BaseModel):
     related_alert_ids: list[str] | None
     created_at: datetime
     completed_at: datetime | None
+    hypothesis: str | None = None
+    findings: list[dict[str, Any]] | None = None
+    verdict: str | None = None
+    conclusion: str | None = None
+    concluded_at: datetime | None = None
     model_config = {"from_attributes": True}
 
 # ─── FIM ─────────────────────────────────────────────────────────
