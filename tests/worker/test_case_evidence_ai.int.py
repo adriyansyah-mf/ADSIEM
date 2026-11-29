@@ -44,7 +44,7 @@ async def case_env():
     # case writes enqueue SOAR case events in the same transaction
     tables.update(Base.metadata.tables[name] for name in (
         "soar_case_events", "soar_playbooks", "soar_actions", "soar_playbook_runs", "soar_playbook_run_steps",
-        "platform_settings", "audit_logs",
+        "platform_settings", "audit_logs", "content_versions",
     ))
     while True:
         dependencies = {fk.column.table for table in tables for fk in table.foreign_keys}
