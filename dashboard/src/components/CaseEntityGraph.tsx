@@ -192,8 +192,68 @@ export default function CaseEntityGraph({ caseId }: { readonly caseId: string })
               </button>
             )}
           </div>
+          <ExpandRelated key={sel.key} caseId={caseId} entity={sel.key} canLink={canManage} />
         </aside>
       )}
     </div>
+  )
+}
+
+interface RelatedAlert { alert_id: string; title: string; severity: string; status: string; at: string; hostname: string | null; source_ip: string | null }
+interface Related { window_from: string; window_to: string; alerts: RelatedAlert[]; scanned: number; truncated: boolean }
+
+/** "Expand ±12h": alerts outside the case that involve this entity within 12
+ * hours of the case's alerts, each one a click away from joining the case. */
+function ExpandRelated({ caseId, entity, canLink }: { readonly caseId: string; readonly entity: string; readonly canLink: boolean }) {
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const related = useQuery<Related>({
+    queryKey: ['case-entity-related', caseId, entity],
+    queryFn: () => api.get(`/api/cases/${caseId}/entity-graph/related`, { params: { key: entity } }).then(r => r.data),
+    enabled: open,
+  })
+  const link = useMutation({
+    mutationFn: (alertId: string) => api.put(`/api/cases/${caseId}/alerts/${alertId}`, { status: 'linked' }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['case-entity-graph', caseId] })
+      void queryClient.invalidateQueries({ queryKey: ['case-entity-related', caseId] })
+      void queryClient.invalidateQueries({ queryKey: ['case-evidence', caseId] })
+      void queryClient.invalidateQueries({ queryKey: ['case', caseId] })
+      emitToast('Alert added to the case', 'success')
+    },
+    onError: (error: unknown) => {
+      const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      emitToast(typeof detail === 'string' ? detail : 'Could not add the alert', 'error')
+    },
+  })
+  if (!open) return <button type="button" className="eg-btn eg-btn--wide" onClick={() => setOpen(true)}>Expand ±12h</button>
+  return (
+    <section className="eg-related" aria-label="Related alerts outside the case">
+      <h4 style={{ margin: '4px 0' }}>Outside the case, ±12 h</h4>
+      {related.isPending && <p className="cw-muted">Looking for related alerts…</p>}
+      {related.isError && <p className="cw-muted">Could not look for related alerts.</p>}
+      {related.data && <>
+        <p className="cw-muted" style={{ margin: 0, fontSize: 12 }}>
+          {format(new Date(related.data.window_from), 'dd MMM HH:mm')} – {format(new Date(related.data.window_to), 'dd MMM HH:mm')}
+          {related.data.scanned > 0 && ` · events of ${related.data.scanned} alerts read`}
+          {related.data.truncated && ' · more may exist'}
+        </p>
+        {related.data.alerts.length === 0 && <p className="cw-muted">No other alerts involve this entity in the window.</p>}
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {related.data.alerts.map(alert => (
+            <li key={alert.alert_id} style={{ display: 'flex', flexDirection: 'column', gap: 2, borderTop: '1px solid #262B36', paddingTop: 6 }}>
+              <Link to={`/alerts?alert=${alert.alert_id}`} style={{ color: '#E8ECF2' }}>{alert.title}</Link>
+              <span className="eg-mono cw-muted" style={{ fontSize: 11 }}>
+                {format(new Date(alert.at), 'dd MMM HH:mm')} · {alert.severity} · {alert.hostname ?? alert.source_ip ?? '—'} · {alert.status}
+              </span>
+              {canLink && (
+                <button type="button" className="eg-btn" style={{ alignSelf: 'flex-start' }} disabled={link.isPending}
+                  onClick={() => link.mutate(alert.alert_id)}>Add to case</button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </>}
+    </section>
   )
 }

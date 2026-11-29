@@ -59,3 +59,37 @@ async def test_add_case_ioc_normalises_and_is_idempotent(case_env):
     assert "FIN-WS-07" in host.json()["ioc_data"]["affected_hosts"]
     bad = await env.client.post(f"/api/cases/{env.case.id}/iocs", json={"kind": "ip", "value": "not-an-ip"})
     assert bad.status_code == 422
+
+
+async def test_expand_finds_alerts_on_the_entity_within_12_hours_and_links_them(case_env, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.api.routes import case_graph as route
+    from app.models.models import Alert
+
+    async def no_event(_doc_id):
+        return None
+    monkeypatch.setattr(route, "es_get_log", no_event)
+    env = case_env
+    base = env.alerts[0].created_at or datetime.now(timezone.utc)
+    async with env.sessions() as db:
+        near = Alert(title="Mimikatz", severity="critical", group_id="blue", hostname="HOST0", source_ip="10.0.0.9",
+                     created_at=base + timedelta(hours=3))
+        far = Alert(title="Old scan", severity="low", group_id="blue", hostname="host0", created_at=base - timedelta(days=3))
+        other = Alert(title="Red host0", severity="low", group_id="red", hostname="host0", created_at=base)
+        db.add_all([near, far, other])
+        await db.commit()
+
+    related = await env.client.get(f"/api/cases/{env.case.id}/entity-graph/related", params={"key": "host:host0"})
+    assert related.status_code == 200, related.text
+    body = related.json()
+    assert [a["alert_id"] for a in body["alerts"]] == [str(near.id)]  # not the case's own, the old one or red's
+    assert "ip:10.0.0.9" in body["alerts"][0]["entities"]
+    by_ip = (await env.client.get(f"/api/cases/{env.case.id}/entity-graph/related", params={"key": "ip:10.0.0.9"})).json()
+    assert [a["alert_id"] for a in by_ip["alerts"]] == [str(near.id)]
+
+    linked = await env.client.put(f"/api/cases/{env.case.id}/alerts/{near.id}", json={"status": "linked"})
+    assert linked.status_code == 200, linked.text
+    again = (await env.client.get(f"/api/cases/{env.case.id}/entity-graph/related", params={"key": "host:host0"})).json()
+    assert again["alerts"] == []
+    assert (await env.client.put(f"/api/cases/{env.case.id}/alerts/{far.id}", json={"status": "detached"})).status_code == 404
+    assert (await env.client.get(f"/api/cases/{env.case.id}/entity-graph/related", params={"key": "nope"})).status_code == 422

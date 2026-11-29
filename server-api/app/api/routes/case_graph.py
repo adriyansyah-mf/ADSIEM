@@ -2,14 +2,14 @@
 file, hash, IP and domain each alert involved, in time order."""
 import asyncio
 import ipaddress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.case_evidence import evidence_for
@@ -110,6 +110,80 @@ async def add_case_ioc(case_id: UUID, body: CaseIocAdd, db: Annotated[AsyncSessi
                         content=f"**{user.username}** added `{item}` to the case from the relation graph."))
         await db.commit()
     return {"added": added, "ioc_data": ioc}
+
+
+class RelatedAlert(BaseModel):
+    alert_id: UUID
+    title: str
+    severity: str
+    status: str
+    at: datetime
+    hostname: str | None
+    source_ip: str | None
+    entities: list[str]
+
+
+class RelatedAlerts(BaseModel):
+    key: str
+    window_from: datetime
+    window_to: datetime
+    alerts: list[RelatedAlert]
+    scanned: int          # alerts whose events were read, for kinds no alert column holds
+    truncated: bool
+
+
+EXPAND_HOURS = 12
+EXPAND_LIMIT = 50
+EXPAND_SCAN = 150  # user, process, hash, domain: alerts in the window whose events are read
+
+
+@router.get("/{case_id}/entity-graph/related", response_model=RelatedAlerts)
+async def related_alerts(case_id: UUID, key: str, db: Annotated[AsyncSession, Depends(get_db)],
+                         group: Annotated[str | None, Depends(get_scoped_group)],
+                         _=Depends(get_current_user)):
+    """Alerts outside the case that involve entity `key` ("host:web-01") within
+    12 hours either side of the case's alerts. Hosts and source IPs match on the
+    alert row; other kinds are read from the events of the alerts in the window."""
+    kind, _, value = key.partition(":")
+    if not value or kind not in {"host", "ip", "user", "process", "file", "hash", "domain"}:
+        raise HTTPException(422, "key must look like host:web-01")
+    case = await fetch_scoped(db, Case, case_id, group, detail="Case not found")
+    linked = {a.id for a in (await evidence_for(case, db)).alerts if a.status == "linked"}
+    times = (await db.execute(select(Alert.created_at).where(Alert.id.in_(linked)))).scalars().all() if linked else []
+    if not times:
+        raise HTTPException(409, "The case has no linked alerts to measure the window from")
+    span = timedelta(hours=EXPAND_HOURS)
+    start, end = min(times) - span, max(times) + span
+    q = (select(Alert).where(Alert.group_id == case.group_id, Alert.created_at >= start, Alert.created_at <= end)
+         .order_by(Alert.created_at.desc()))
+    if linked:
+        q = q.where(Alert.id.notin_(linked))
+    scanned = 0
+    if kind == "host":
+        rows = (await db.execute(q.where(func.lower(Alert.hostname) == value.lower()).limit(EXPAND_LIMIT + 1))).scalars().all()
+        matches = [(a, None) for a in rows]
+    elif kind == "ip" and (await db.scalar(select(func.count()).select_from(
+            q.where(Alert.source_ip == value).subquery()))):
+        rows = (await db.execute(q.where(Alert.source_ip == value).limit(EXPAND_LIMIT + 1))).scalars().all()
+        matches = [(a, None) for a in rows]
+    else:
+        # a destination IP, a user, a process, a hash or a domain lives in the event
+        candidates = (await db.execute(q.limit(EXPAND_SCAN))).scalars().all()
+        fields = await asyncio.gather(*(_fields(a) for a in candidates))
+        scanned = len(candidates)
+        matches = []
+        for alert, data in zip(candidates, fields):
+            found = alert_entities(data, alert.hostname, alert.source_ip)
+            if (kind, value) in found.entities:
+                matches.append((alert, found))
+    out = []
+    for alert, found in matches[:EXPAND_LIMIT]:
+        found = found or alert_entities(None, alert.hostname, alert.source_ip)
+        out.append(RelatedAlert(alert_id=alert.id, title=alert.title, severity=alert.severity, status=alert.status,
+                                at=alert.created_at, hostname=alert.hostname, source_ip=alert.source_ip,
+                                entities=[f"{k}:{v}" for k, v in found.entities]))
+    return RelatedAlerts(key=key, window_from=start, window_to=end, alerts=out, scanned=scanned,
+                         truncated=len(matches) > EXPAND_LIMIT or scanned >= EXPAND_SCAN)
 
 
 @router.get("/{case_id}/entity-graph", response_model=CaseGraph)
