@@ -73,12 +73,12 @@ async def _ring_counts(db: AsyncSession, source: str, group_id: str) -> dict[str
     else:
         own = select(AgentPolicy.group_id).where(AgentPolicy.group_id != agent_policy.DEFAULT_GROUP)
         groups = select(Agent.group_id).where(Agent.group_id.notin_(own))
-    rows = (await db.execute(select(func.coalesce(Agent.update_ring, 2), func.count())
+    rows = (await db.execute(select(Agent.update_ring, func.count())
                              .where(Agent.group_id.in_(groups), Agent.approved.is_(True))
-                             .group_by(func.coalesce(Agent.update_ring, 2)))).all()
+                             .group_by(Agent.update_ring))).all()
     counts = {"0": 0, "1": 0, "2": 0}
     for ring, n in rows:
-        counts[str(min(int(ring), 2))] += n
+        counts[str(2 if ring is None else min(max(int(ring), 0), 2))] += n
     return counts
 
 
@@ -254,7 +254,7 @@ async def simulate_policy(group_id: str, body: agent_policy.PolicySettings,
     """What a changed policy would do before it is saved or staged: the
     settings it changes, the agents per ring that would get it, and the alerts
     of the last 7 days its new alert exclusions would have hidden."""
-    from worker.policy_exclusions import matches
+    from worker.exclusion_match import matches
 
     _check_scope(group_id, scope)
     eff = await agent_policy.effective(db, group_id)

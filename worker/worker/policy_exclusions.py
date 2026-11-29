@@ -4,24 +4,19 @@ services/agent_policy.py): an event a rule matched raises no alert when it
 is about an excluded program, file, hash or command line."""
 from __future__ import annotations
 
-import re
 import time
 
 import structlog
 from sqlalchemy import text
 
 from worker.database import AsyncSessionLocal
+from worker.exclusion_match import (  # noqa: F401 — re-exported for callers and tests
+    CMD_FIELDS, HASH_FIELDS, IMAGE_FIELDS, PATH_FIELDS, matches,
+)
 
 log = structlog.get_logger()
 CACHE_SECONDS = 60.0
 DEFAULT_GROUP = "default"
-
-IMAGE_FIELDS = ("Image", "process.executable", "SourceImage", "process.name")
-PATH_FIELDS = ("TargetFilename", "file.path", "ImageLoaded", "dll.path", "Image", "process.executable",
-               "SourceFilename")
-HASH_FIELDS = ("file.hash.sha256", "process.hash.sha256", "sha256", "SHA256")
-CMD_FIELDS = ("CommandLine", "process.command_line")
-_SHA_IN_HASHES = re.compile(r"SHA256=([0-9A-Fa-f]{64})")
 
 _cache: tuple[float, dict[str, list[dict]]] | None = None
 
@@ -42,33 +37,6 @@ async def _load() -> dict[str, list[dict]]:
         log.debug("policy_exclusions_unavailable", error=str(exc))
     _cache = (now, out)
     return out
-
-
-def _base(p: str) -> str:
-    return re.split(r"[\\/]", p)[-1]
-
-
-def matches(exclusion: dict, event: dict) -> bool:
-    kind, value = exclusion.get("kind"), str(exclusion.get("value") or "")
-    if not value:
-        return False
-    v = value.lower()
-    if kind == "image":
-        full = "/" in value or "\\" in value
-        for f in IMAGE_FIELDS:
-            got = str(event.get(f) or "").lower()
-            if got and (got == v if full else _base(got) == v):
-                return True
-    elif kind == "path_prefix":
-        return any(str(event.get(f) or "").lower().startswith(v) for f in PATH_FIELDS)
-    elif kind == "sha256":
-        if any(str(event.get(f) or "").lower() == v for f in HASH_FIELDS):
-            return True
-        m = _SHA_IN_HASHES.search(str(event.get("Hashes") or event.get("process.hash") or ""))
-        return bool(m and m.group(1).lower() == v)
-    elif kind == "command_line":
-        return any(v in str(event.get(f) or "").lower() for f in CMD_FIELDS)
-    return False
 
 
 async def excluded(event: dict, group_id: str | None) -> dict | None:
