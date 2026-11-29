@@ -143,7 +143,10 @@ async def test_only_analysts_on_shift_get_cases(roster_env):
     assert view["roster_active"] is True
     assert people["ana"]["on_shift"] and people["ana"]["current_shift"] == "day"
     assert not people["budi"]["on_shift"] and people["budi"]["next_shift"]["name"] == "evening"
-    panel = (await env.client.get("/api/case-assignment")).json()
+    env.act_as("ana")   # the panel needs cases:manage, which root (settings only) lacks
+    r = await env.client.get("/api/case-assignment")
+    assert r.status_code == 200, r.text
+    panel = r.json()
     assert {a["username"]: a["on_shift"] for a in panel["analysts"]} == {"ana": True, "budi": False}
     assert panel["next_user_id"] == str(env.users["ana"])
 
