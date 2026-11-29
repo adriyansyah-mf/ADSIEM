@@ -93,7 +93,9 @@ async def update_membership(case_id: UUID, alert_id: UUID, body: MembershipUpdat
     alert = await fetch_scoped(db, Alert, alert_id, case.group_id, detail="Alert not found")
     link = await db.get(CaseAlert, (case.id, alert.id))
     if link is None:
-        if alert.id != case.alert_id:
+        # an alert the case never held can be linked (the graph's "Expand ±12h"),
+        # but there is nothing to detach
+        if alert.id != case.alert_id and body.status != "linked":
             raise HTTPException(404, "Case alert not found")
         link = CaseAlert(case_id=case.id, alert_id=alert.id,
                          indicators=[f"ip:{alert.source_ip}"] if alert.source_ip else [], accounts=[])
