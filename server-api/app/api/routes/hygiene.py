@@ -2,7 +2,10 @@ from typing import Annotated
 import httpx
 import asyncio
 import json
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import select, desc, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,7 +13,8 @@ from app.core.database import get_db
 from app.core.deps import get_agent, get_current_user, require_permission, get_scoped_group
 from app.core.http_client import get_http_client
 from app.core.limiter import _real_ip
-from app.models.models import Agent, HygieneSnapshot, User
+from app.models.models import Agent, AgentTask, HygieneSnapshot, User
+from app.services import posture_cis
 from app.schemas.schemas import HygieneSnapshotIn, HygieneSnapshotOut
 
 router = APIRouter(tags=["hygiene"])
@@ -176,6 +180,58 @@ async def get_latest_snapshots(
     result = await db.execute(q)
     snaps = result.scalars().all()
     return [_snap_out(s) for s in snaps]
+
+
+async def _latest(db: AsyncSession, group_filter: str | None) -> list[HygieneSnapshot]:
+    sub = (select(HygieneSnapshot.agent_id, func.max(HygieneSnapshot.collected_at).label("max_at"))
+           .group_by(HygieneSnapshot.agent_id).subquery())
+    q = select(HygieneSnapshot).join(sub, (HygieneSnapshot.agent_id == sub.c.agent_id) &
+                                     (HygieneSnapshot.collected_at == sub.c.max_at))
+    if group_filter is not None:
+        q = q.where(HygieneSnapshot.group_id == group_filter)
+    return list((await db.execute(q)).scalars().all())
+
+
+@router.get("/api/hygiene/cis")
+async def cis_controls(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """CIS-aligned hardening controls (services/posture_cis.py) for each
+    host's latest hygiene report, and the fleet totals."""
+    hosts = [{"agent_id": str(s.agent_id), "hostname": s.hostname, "os_name": s.os_name,
+              "collected_at": s.collected_at.isoformat() if s.collected_at else None,
+              "controls": posture_cis.evaluate(s.os_name, s.issues)} for s in await _latest(db, group_filter)]
+    hosts.sort(key=lambda h: (-sum(c["status"] == "fail" for c in h["controls"]), h["hostname"] or ""))
+    return {"catalog": posture_cis.catalog(), "hosts": hosts, **posture_cis.summarise(hosts)}
+
+
+class ScanRequest(BaseModel):
+    agent_ids: list[UUID] | None = Field(None, max_length=500)  # none: every approved agent in scope
+
+
+@router.post("/api/hygiene/scan", status_code=202)
+async def scan_now(
+    body: ScanRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    current_user: Annotated[User, Depends(require_permission("agents:manage"))],
+):
+    """Ask agents for a hygiene report now instead of at their next 5-minute
+    report (task hygiene_scan). The reports arrive through /api/hygiene."""
+    q = select(Agent.id).where(Agent.approved.is_(True))
+    if group_filter is not None:
+        q = q.where(Agent.group_id == group_filter)
+    if body.agent_ids:
+        q = q.where(Agent.id.in_(body.agent_ids))
+    ids = list((await db.execute(q.limit(500))).scalars().all())
+    if body.agent_ids and len(ids) != len(set(body.agent_ids)):
+        raise HTTPException(404, "Agent not found")
+    db.add_all([AgentTask(agent_id=agent_id, task_type="hygiene_scan", params={}, created_by=current_user.id)
+                for agent_id in ids])
+    await db.commit()
+    return {"queued": len(ids), "agent_ids": [str(i) for i in ids]}
 
 
 @router.get("/api/hygiene/{agent_id}/vulns")

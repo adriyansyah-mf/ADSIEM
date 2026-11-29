@@ -12,6 +12,7 @@ import (
 	"github.com/siem-platform/agent/internal/client"
 	"github.com/siem-platform/agent/internal/config"
 	"github.com/siem-platform/agent/internal/firewall"
+	"github.com/siem-platform/agent/internal/hygiene"
 )
 
 type TaskDef struct {
@@ -271,6 +272,9 @@ func (r *Runner) execute(task TaskDef) (any, error) {
 		return r.handleRestoreFile(task.Params)
 	case "agent_integrity":
 		return r.handleAgentIntegrity()
+	case "hygiene_scan":
+		// the report itself goes to /api/hygiene like the periodic one
+		return map[string]any{"queued": hygiene.ScanNow()}, nil
 
 	default:
 		return nil, fmt.Errorf("unknown task type: %s", task.TaskType)

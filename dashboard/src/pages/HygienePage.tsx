@@ -6,6 +6,7 @@ import { api } from '@/api/client'
 import { useFimEvents } from '@/hooks/useFim'
 import { CanvasHeader, CanvasPage, Chip, Empty, Meter, SectionTitle, severityTone, type Tone } from '@/components/canvas/Canvas'
 import { useHygieneLatest, useAgentVulns } from '@/hooks/useHygiene'
+import { CisControls, ScanNowButton } from '@/components/PostureCis'
 import type { HygieneSnapshot, HygieneIssue, DiskPartition, OpenPort, InstalledPackage, VulnerablePackage, HostNetwork } from '@/types'
 
 // Same list as the agent's scoring (agent/internal/hygiene/score.go).
@@ -616,7 +617,10 @@ export default function HygienePage() {
         title="Security posture"
         sub={`Configuration checks, vulnerabilities and file integrity from ${snapshots.length} agents${latestScan ? ` · last snapshot ${format(new Date(latestScan), 'HH:mm')}` : ''}`}
         counts={{ '/hygiene': failing || null, '/vulnerabilities': byPriority.critical ?? null, '/fim': recentFim.length || null }}
-        actions={<Link className="cv-btn" to="/vulnerabilities">Scan for vulnerabilities</Link>}
+        actions={<>
+          <ScanNowButton />
+          <Link className="cv-btn" to="/vulnerabilities">Scan for vulnerabilities</Link>
+        </>}
       />
       <div className="cv-body">
         {isLoading ? <Empty>Loading posture…</Empty> : isError ? <Empty>Could not load hygiene snapshots.</Empty> : snapshots.length === 0 ? (
@@ -693,6 +697,8 @@ export default function HygienePage() {
               </div>
             </section>
           </div>
+
+          <CisControls />
 
           <SectionTitle>Hosts · {snapshots.length}</SectionTitle>
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
