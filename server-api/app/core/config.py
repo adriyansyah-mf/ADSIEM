@@ -9,7 +9,8 @@ class Settings(BaseSettings):
     JWT_SECRET: str  # required — must be set via JWT_SECRET environment variable
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7     # "Keep me signed in": a persistent cookie
+    REFRESH_SESSION_HOURS: int = 12        # otherwise: a browser-session cookie, at most this long
     AGENT_ENROLLMENT_TOKEN: str = ""
     CORS_ORIGINS: str = ""  # comma-separated allow-list; empty = same-origin only
     ALLOW_PRIVATE_WEBHOOK_TARGETS: bool = False

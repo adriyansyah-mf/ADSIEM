@@ -5,8 +5,12 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 
 // Canvas "Sign in · AD-SIEM". Only what the server supports is shown: there is
-// no single sign-on, self-service reset or remember-me yet, so those controls
-// from the mockup are left out rather than drawn as dead buttons.
+// no single sign-on or self-service reset yet, so those controls from the
+// mockup are left out rather than drawn as dead buttons.
+
+// "Keep me signed in" (LoginRequest.remember): a persistent session for the
+// server's REFRESH_TOKEN_EXPIRE_DAYS; off, the session ends with the browser.
+const REMEMBER_DAYS = 7
 
 // Demo deployment: the account shown on the sign-in page.
 const DEMO_USER = 'admin'
@@ -58,6 +62,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [mfaCode, setMfaCode] = useState('')
   const [mfaRequired, setMfaRequired] = useState(false)
+  const [remember, setRemember] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const { setAccessToken, setUser } = useAuthStore()
@@ -68,7 +73,7 @@ export default function LoginPage() {
     setError('')
     setLoading(true)
     try {
-      const body: Record<string, string> = { username, password }
+      const body: Record<string, string | boolean> = { username, password, remember }
       if (mfaRequired) body.mfa_code = mfaCode
       const { data } = await api.post('/api/auth/login', body)
       if (data.mfa_required) {
@@ -150,6 +155,10 @@ export default function LoginPage() {
                     </button>
                   </div>
                 </div>
+                <label className="login-remember" title={`Stay signed in on this browser for ${REMEMBER_DAYS} days. Leave it off on a shared computer.`}>
+                  <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                  Keep me signed in
+                </label>
               </>
             ) : (
               <div className="login-field">

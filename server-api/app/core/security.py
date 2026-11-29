@@ -26,11 +26,17 @@ def create_access_token(subject: str) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     return jwt.encode({"sub": subject, "exp": expire, "type": "access"}, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
-def create_refresh_token(subject: str, jti: str | None = None) -> str:
+def refresh_lifetime(remember: bool) -> timedelta:
+    """How long a refresh token lives: days with "Keep me signed in", hours without."""
+    return timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS) if remember else timedelta(hours=settings.REFRESH_SESSION_HOURS)
+
+
+def create_refresh_token(subject: str, jti: str | None = None, remember: bool = True) -> str:
     """jti identifies this refresh token in Redis (routes/auth.py), so it can be
-    rotated on every refresh and revoked on logout."""
-    expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    claims = {"sub": subject, "exp": expire, "type": "refresh"}
+    rotated on every refresh and revoked on logout. rem carries the sign-in's
+    "Keep me signed in" choice through every rotation."""
+    expire = datetime.now(timezone.utc) + refresh_lifetime(remember)
+    claims = {"sub": subject, "exp": expire, "type": "refresh", "rem": remember}
     if jti:
         claims["jti"] = jti
     return jwt.encode(claims, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
