@@ -66,15 +66,17 @@ async def get_policy(
 
 
 async def _ring_counts(db: AsyncSession, source: str, group_id: str) -> dict[str, int]:
-    """Agents per update ring that run the policy of `source` (the group's own,
-    or every group without one when it is the default group's)."""
-    if source == group_id and source != agent_policy.DEFAULT_GROUP:
-        groups = select(Agent.group_id).where(Agent.group_id == group_id)
-    else:
+    """Approved agents per update ring that a change to `group_id`'s policy
+    reaches: the group's own agents, and for the default group (a superadmin's,
+    the route checks scope) also every group that has no policy of its own.
+    Never another group's agents for a group-scoped caller."""
+    if group_id == agent_policy.DEFAULT_GROUP:
         own = select(AgentPolicy.group_id).where(AgentPolicy.group_id != agent_policy.DEFAULT_GROUP)
-        groups = select(Agent.group_id).where(Agent.group_id.notin_(own))
+        where = Agent.group_id.notin_(own)
+    else:
+        where = Agent.group_id == group_id
     rows = (await db.execute(select(Agent.update_ring, func.count())
-                             .where(Agent.group_id.in_(groups), Agent.approved.is_(True))
+                             .where(where, Agent.approved.is_(True))
                              .group_by(Agent.update_ring))).all()
     counts = {"0": 0, "1": 0, "2": 0}
     for ring, n in rows:
