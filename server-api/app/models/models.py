@@ -678,6 +678,29 @@ class ReportRun(Base):
     created_by_name = Column(String(255))
     created_at      = Column(DateTime(timezone=True), default=now_utc, index=True)
 
+class ReportSchedule(Base):
+    """A period summary generated on a timetable (services/report_schedules.py):
+    each run covers the period just ended and lands in the report history."""
+    __tablename__ = "report_schedules"
+    id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id        = Column(String(100), index=True)           # None: a superadmin's all-groups report
+    name            = Column(String(120), nullable=False)
+    cadence         = Column(String(10), nullable=False)        # daily | weekly | monthly
+    weekday         = Column(Integer, nullable=False, default=0)   # weekly: 0 = Monday
+    day_of_month    = Column(Integer, nullable=False, default=1)   # monthly: 1-28
+    hour            = Column(Integer, nullable=False, default=7)   # local hour of the run
+    tz              = Column(String(64), nullable=False, default="UTC")
+    language        = Column(String(40), nullable=False, default="en")
+    use_ai          = Column(Boolean, nullable=False, default=True)
+    is_enabled      = Column(Boolean, nullable=False, default=True)
+    next_run_at     = Column(DateTime(timezone=True), nullable=False, index=True)
+    last_run_at     = Column(DateTime(timezone=True))
+    last_report_id  = Column(UUID(as_uuid=True))
+    last_error      = Column(Text)
+    created_by      = Column(UUID(as_uuid=True))
+    created_by_name = Column(String(255))
+    created_at      = Column(DateTime(timezone=True), default=now_utc)
+
 class CaseNote(Base):
     __tablename__ = "case_notes"
     id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

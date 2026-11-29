@@ -635,9 +635,12 @@ async def lifespan(app: FastAPI):
     _listener_task = asyncio.create_task(_ws_redis_listener())
     # adopts investigations whose replica died or restarted (lease expired)
     _investigation_scheduler = asyncio.create_task(investigator.scheduler_loop())
+    from app.services import report_schedules
+    _report_scheduler = asyncio.create_task(report_schedules.scheduler_loop())  # one replica claims each run
     yield
     _listener_task.cancel()
     _investigation_scheduler.cancel()
+    _report_scheduler.cancel()
     await investigator.shutdown()  # hand running investigations to another replica
 
 app = FastAPI(title="SIEM Platform API", version="1.0.0", lifespan=lifespan)
