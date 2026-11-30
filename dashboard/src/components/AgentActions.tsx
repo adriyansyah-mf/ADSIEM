@@ -71,7 +71,7 @@ function UninstallTokenDialog({ agent, onClose }: { readonly agent: Agent; reado
     {query.isPending ? <QueryState kind="loading" title="Loading uninstall token…" />
       : query.isError ? <QueryState kind="error" title="Could not load the token" onRetry={() => { void query.refetch() }} />
         : <div className="space-y-4"><code className="block rounded border border-border bg-background p-3 break-all">{query.data.token}</code>
-          {([['Windows', query.data.commands.windows], ['Debian / Ubuntu', query.data.commands.debian], ['RHEL / Fedora', query.data.commands.rhel]] as const).map(([os, command]) =>
+          {([['Windows · PowerShell as Administrator', query.data.commands.windows], ['Debian / Ubuntu', query.data.commands.debian], ['RHEL / Fedora', query.data.commands.rhel]] as const).map(([os, command]) =>
             <div key={os}><h3 className="text-xs font-medium mb-2 text-muted-foreground">{os}</h3><pre className="rounded border border-border bg-background p-3 text-xs whitespace-pre-wrap break-all mb-0">{command}</pre></div>)}
         </div>}
   </WorkspaceDialog>

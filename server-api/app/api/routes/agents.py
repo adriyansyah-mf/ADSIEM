@@ -303,7 +303,7 @@ async def get_uninstall_token(
     group_filter: Annotated[str | None, Depends(get_scoped_group)],
 ):
     """The token that removing this agent's package needs (agents >= 1.8.0)."""
-    from app.services.agent_tamper import uninstall_token
+    from app.services.agent_tamper import uninstall_token, windows_uninstall_command
 
     agent = await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
     token = uninstall_token(agent.id)
@@ -312,7 +312,7 @@ async def get_uninstall_token(
     return {
         "token": token,
         "commands": {
-            "windows": f"msiexec /x siem-agent-<version>-x64.msi /qn UNINSTALL_TOKEN={token}",
+            "windows": windows_uninstall_command(token),
             "debian": f"sudo SIEM_UNINSTALL_TOKEN={token} apt remove siem-agent",
             "rhel": f"sudo SIEM_UNINSTALL_TOKEN={token} dnf remove siem-agent",
         },
