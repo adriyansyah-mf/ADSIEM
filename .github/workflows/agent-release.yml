@@ -131,10 +131,17 @@ jobs:
             echo "version=${GITHUB_REF_NAME#agent-v}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Install osslsigncode
+        run: sudo apt-get update -q && sudo apt-get install -y -q osslsigncode
+
+      # Authenticode (secrets WINDOWS_SIGNING_CERT, base64 .pfx, and
+      # WINDOWS_SIGNING_PASSWORD): Smart App Control blocks an unsigned exe.
       - name: Build Windows zip (exe + install scripts)
         env:
           VERSION: ${{ steps.version.outputs.version }}
           ARCH: amd64
+          WINDOWS_SIGNING_CERT: ${{ secrets.WINDOWS_SIGNING_CERT }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
         run: bash packaging/build-windows.sh
 
       - name: Upload artifacts
@@ -170,9 +177,13 @@ jobs:
             echo "version=${GITHUB_REF_NAME#agent-v}" >> "$GITHUB_OUTPUT"
           fi
 
+      # signs siem-agent.exe and the MSI (Authenticode) when the secrets are set
       - name: Build MSI
         working-directory: agent
         shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERT: ${{ secrets.WINDOWS_SIGNING_CERT }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
         run: ./packaging/build-msi.ps1 -Version ${{ steps.version.outputs.version }}
 
       # the release MSI must install, enroll and ship events before it's published
