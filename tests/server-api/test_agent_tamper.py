@@ -85,3 +85,15 @@ def test_interleaving_sessions_are_a_copied_token():
 
 def test_a_sequence_going_back_is_a_replay():
     assert _beats(("A", 1, 0), ("A", 2, 30), ("A", 2, 60), ("A", 3, 90)) == [None, None, "replay", None]
+
+
+def test_windows_uninstall_command_needs_no_msi_file():
+    from app.services.agent_tamper import windows_uninstall_command
+
+    cmd = windows_uninstall_command("AAAAA-BBBBB-CCCCC-DDDDD")
+    # the installed product code from the registry, not a .msi in the current folder
+    assert r"CurrentVersion\Uninstall" in cmd and "DisplayName -eq 'SIEM Agent'" in cmd
+    assert ".msi" not in cmd
+    # waits for msiexec and shows the outcome (with /qn a failure is silent)
+    assert "-Wait -PassThru" in cmd and "$r.ExitCode" in cmd
+    assert "UNINSTALL_TOKEN=AAAAA-BBBBB-CCCCC-DDDDD" in cmd

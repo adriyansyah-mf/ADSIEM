@@ -51,6 +51,25 @@ def uninstall_token_sha256(agent_id) -> str:
     return hashlib.sha256(uninstall_token(agent_id).encode()).hexdigest()
 
 
+def windows_uninstall_command(token: str) -> str:
+    """PowerShell (as Administrator) that removes the installed SIEM Agent.
+
+    `msiexec /x <file>.msi` needs that exact MSI in the current folder, and
+    with /qn a missing file fails silently; msiexec also returns before it is
+    done. So: find the installed product code in the registry, wait for
+    msiexec and print its exit code (1603 = token refused, see the log)."""
+    return (
+        "$p = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' |"
+        " Where-Object DisplayName -eq 'SIEM Agent'\n"
+        "if (-not $p) { 'SIEM Agent is not installed' } else {\n"
+        "  $log = Join-Path $env:TEMP 'siem-agent-uninstall.log'\n"
+        "  $r = Start-Process msiexec.exe -Wait -PassThru -ArgumentList"
+        f" \"/x $($p.PSChildName) /qn UNINSTALL_TOKEN={token} /l*v `\"$log`\"\"\n"
+        "  \"msiexec exit code: $($r.ExitCode) (0 = removed; log: $log)\"\n"
+        "}"
+    )
+
+
 # ─── Heartbeat continuity ────────────────────────────────────────
 # Each agent process sends a random session id and a rising sequence number.
 # A restart starts a new session — normal. Going back to the previous session
