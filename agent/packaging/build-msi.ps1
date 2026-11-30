@@ -2,8 +2,10 @@
 .SYNOPSIS
   Builds dist\packages\siem-agent-<version>-x64.msi on Windows (WiX v5 .NET tool).
   Run from agent\:  pwsh packaging\build-msi.ps1 -Version 1.5.0
+  The exe and the MSI are Authenticode-signed when WINDOWS_SIGNING_CERT is set
+  (packaging\sign-windows.ps1); -RequireSigning fails the build without it.
 #>
-param([Parameter(Mandatory)][string]$Version)
+param([Parameter(Mandatory)][string]$Version, [switch]$RequireSigning)
 $ErrorActionPreference = "Stop"
 
 if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
@@ -50,8 +52,13 @@ try {
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $viDir
 }
 
+# Signed before WiX embeds it: Smart App Control blocks an unsigned exe, both
+# the service and the MSI's uninstall token check (error 1721).
+& "$PSScriptRoot\sign-windows.ps1" "$bin\siem-agent.exe" -Required:$RequireSigning
+
 $out = "dist\packages\siem-agent-$Version-x64.msi"
 wix build packaging\windows\siem-agent.wxs -arch x64 -ext WixToolset.Util.wixext `
     -d "Version=$Version" -d "BinDir=$bin" -o $out
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+& "$PSScriptRoot\sign-windows.ps1" $out -Required:$RequireSigning
 Write-Host "built $out"

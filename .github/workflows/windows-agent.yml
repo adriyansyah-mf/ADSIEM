@@ -119,14 +119,68 @@ jobs:
       - name: Install smoke-test dependencies
         run: pip install cryptography
 
-      - name: Build MSI
+      # Authenticode path of the release (packaging/sign-windows.ps1) with a
+      # throwaway self-signed certificate this runner trusts.
+      - name: Make a test code signing certificate
+        shell: pwsh
+        run: |
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=SIEM Agent CI" -CertStoreLocation Cert:\CurrentUser\My
+          $pw = [guid]::NewGuid().ToString()
+          $pfx = "$env:RUNNER_TEMP\ci-signing.pfx"
+          Export-PfxCertificate -Cert $c -FilePath $pfx -Password (ConvertTo-SecureString $pw -AsPlainText -Force) | Out-Null
+          Export-Certificate -Cert $c -FilePath "$env:RUNNER_TEMP\ci-signing.cer" | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\ci-signing.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\ci-signing.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          "WINDOWS_SIGNING_CERT=$([Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)))" >> $env:GITHUB_ENV
+          "WINDOWS_SIGNING_PASSWORD=$pw" >> $env:GITHUB_ENV
+          Remove-Item $pfx
+
+      - name: Build signed MSI
         working-directory: agent
         shell: pwsh
-        run: ./packaging/build-msi.ps1 -Version 0.0.1
+        run: ./packaging/build-msi.ps1 -Version 0.0.1 -RequireSigning
+
+      - name: The exe and the MSI carry a valid, timestamped signature
+        working-directory: agent
+        shell: pwsh
+        run: |
+          foreach ($f in "dist\msi-bin\siem-agent.exe", "dist\packages\siem-agent-0.0.1-x64.msi") {
+            $s = Get-AuthenticodeSignature $f
+            "$f : $($s.Status) $($s.SignerCertificate.Subject) timestamp: $($s.TimeStamperCertificate.Subject)"
+            if ($s.Status -ne 'Valid') { throw "$f signature is $($s.Status)" }
+            if (-not $s.TimeStamperCertificate) { throw "$f has no timestamp" }
+          }
 
       - name: Install, enroll, ship an event, uninstall
         shell: pwsh
         run: ./tests/windows/smoke-msi.ps1 -Msi agent/dist/packages/siem-agent-0.0.1-x64.msi
+
+  # The zip's exe (packaging/build-windows.sh, osslsigncode) signed with a
+  # throwaway certificate, as the release does on Linux.
+  zip-signing:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+          cache-dependency-path: agent/go.sum
+
+      - name: Build the zip with a signed exe
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q osslsigncode zip
+          d="$RUNNER_TEMP/sign"; mkdir -p "$d"
+          openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj "/CN=SIEM Agent CI" \
+            -addext "extendedKeyUsage=codeSigning" -keyout "$d/key.pem" -out "$d/cert.pem"
+          openssl pkcs12 -export -inkey "$d/key.pem" -in "$d/cert.pem" -out "$d/ci.pfx" -passout pass:ci
+          WINDOWS_SIGNING_CERT="$(base64 -w0 "$d/ci.pfx")" WINDOWS_SIGNING_PASSWORD=ci REQUIRE_SIGNING=1 \
+            VERSION=0.0.1 ARCH=amd64 bash packaging/build-windows.sh
+          unzip -o -q dist/packages/siem-agent-windows-amd64-0.0.1.zip siem-agent.exe -d "$d"
+          osslsigncode verify -CAfile "$d/cert.pem" -TSA-CAfile /etc/ssl/certs/ca-certificates.crt -in "$d/siem-agent.exe"
 
   # The same MSI in durable evidence mode, on a fresh runner (no prior install).
   msi-smoke-durable:
