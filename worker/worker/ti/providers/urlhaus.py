@@ -1,10 +1,16 @@
 from __future__ import annotations
 from typing import Any
 import httpx
+from worker.settings_cache import get_setting
 from worker.ti.config import TIConfig
 from worker.ti.providers.base import ThreatIntelProvider
 
 _BASE = "https://urlhaus-api.abuse.ch/v1"
+
+
+async def _auth_key() -> str:
+    # Same order as the URLhaus feed in webblock_feeds: dedicated key first, then MalwareBazaar's.
+    return ((await get_setting("abusech_auth_key", "")) or (await get_setting("malwarebazaar_api_key", ""))).strip()
 
 
 class URLhausProvider(ThreatIntelProvider):
@@ -14,8 +20,10 @@ class URLhausProvider(ThreatIntelProvider):
         self._tls = cfg.http_verify_tls
 
     async def _post(self, url: str, data: dict) -> dict[str, Any]:
+        key = await _auth_key()
+        headers = {"Auth-Key": key} if key else {}
         async with httpx.AsyncClient(timeout=30.0, verify=self._tls) as c:
-            r = await c.post(url, data=data)
+            r = await c.post(url, data=data, headers=headers)
             if r.status_code in (401, 403):
                 return {"skipped": True, "reason": "unauthorized"}
             if r.status_code == 429:
