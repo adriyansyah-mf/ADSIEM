@@ -14,8 +14,7 @@
   (a newer MSI, properties optional) keep that config and its agent token;
   uninstall removes the service and binary but leaves %ProgramData%\SIEMAgent.
   Uninstalling needs the agent's uninstall token (dashboard → Agents):
-    msiexec /x {product code or the installed version's .msi} /qn UNINSTALL_TOKEN=<token>
-  (the Agents page shows a PowerShell command that finds the product code).
+    msiexec /x siem-agent-<version>-x64.msi /qn UNINSTALL_TOKEN=<token>
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
@@ -80,13 +79,8 @@
     <!-- Anti-tamper: a real uninstall (not a major upgrade removing the old
          version) needs this agent's uninstall token from the dashboard:
          msiexec /x siem-agent.msi UNINSTALL_TOKEN=<token>. Without it the
-         installed agent exits non-zero and the uninstall stops here.
-         Deferred as SYSTEM, first in the script (before the service stops):
-         run immediate, it ran as the calling user, which Application Control
-         (Smart App Control / WDAC) may not let start the agent binary
-         (error 1721, uninstall impossible), and which can't read the
-         SYSTEM/Administrators-only data dir from a non-elevated msiexec. -->
-    <CustomAction Id="VerifyUninstallToken" FileRef="AgentExe" Execute="deferred" Impersonate="no"
+         installed agent exits non-zero and the uninstall stops here. -->
+    <CustomAction Id="VerifyUninstallToken" FileRef="AgentExe" Execute="immediate"
                   Return="check" HideTarget="yes"
                   ExeCommand="-verify-uninstall -config &quot;[CommonAppDataFolder]SIEMAgent\config.yaml&quot; -token &quot;[UNINSTALL_TOKEN]&quot;" />
     <!-- Web protection removal: runs as SYSTEM on a real uninstall only (not
@@ -95,7 +89,7 @@
                   Return="ignore"
                   ExeCommand="-webblock-cleanup -config &quot;[CommonAppDataFolder]SIEMAgent\config.yaml&quot;" />
     <InstallExecuteSequence>
-      <Custom Action="VerifyUninstallToken" After="InstallInitialize"
+      <Custom Action="VerifyUninstallToken" Before="InstallInitialize"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="WebBlockCleanup" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
