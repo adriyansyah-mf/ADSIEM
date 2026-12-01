@@ -6,7 +6,6 @@ never counted, exported or deleted by normal retention."""
 from __future__ import annotations
 
 import asyncio
-import json
 from contextlib import aclosing
 from datetime import date, datetime, timedelta, timezone
 from itertools import islice
@@ -143,9 +142,9 @@ async def restore_day(root: Path, client: httpx.AsyncClient, day: date) -> int:
         while chunk := await asyncio.to_thread(_next_chunk, it, RESTORE_BULK):
             lines = []
             for r in chunk:
-                lines.append(json.dumps({"index": {"_index": es_client.LOGS_INDEX, "_id": r["_id"]}}))
-                lines.append(json.dumps({**r["_source"], "restored_at": now}, ensure_ascii=False))
-            r = await client.post("/_bulk", content=("\n".join(lines) + "\n").encode("utf-8"),
+                lines.append({"index": {"_index": es_client.LOGS_INDEX, "_id": r["_id"]}})
+                lines.append({**r["_source"], "restored_at": now})
+            r = await client.post("/_bulk", content=chain.encode_lines(lines),
                                   headers={"content-type": "application/x-ndjson"})
             r.raise_for_status()
             if r.json().get("errors"):

@@ -137,6 +137,33 @@ def test_unparseable_sum_blocks_write_and_verify_reports(tmp_path):
     assert any("logs-13.sum" in p and "unparseable" in p for p in v.problems)
 
 
+def test_lone_surrogate_is_written_and_read_back(tmp_path):
+    recs = [{"t": "a", "msg": "bad \udc80 byte", "name": "h\u00e9llo"}, {"t": "b", "msg": "caf\u00e9"}]
+    s = w(tmp_path, date(2026, 11, 13), recs)
+    assert s.records == 2 and list(chain.read(s)) == recs
+    assert chain.verify(tmp_path, "logs", hashes=True, until=date(2026, 11, 13)).problems == []
+    w(tmp_path, date(2026, 11, 14), [{"t": "c", "msg": "\u00e9t\u00e9"}])  # ordinary text stays plain UTF-8
+    assert "\u00e9t\u00e9".encode() in __import__("gzip").decompress(chain.day_sums(
+        tmp_path, "logs", date(2026, 11, 14))[0].gz.read_bytes())
+
+
+def test_encode_lines_falls_back_to_ascii_escapes():
+    assert chain.encode_lines([{"a": "\u00e9"}]) == '{"a":"\u00e9"}\n'.encode()
+    assert chain.encode_lines([{"a": "\udc80"}, {"b": "\u00e9"}]) == b'{"a":"\udc80"}\n{"b":"\u00e9"}\n'
+    assert chain.encode_lines([]) == b""
+
+
+def test_sum_naming_another_file_is_unparseable(tmp_path):
+    a = w(tmp_path, date(2026, 11, 13), [{"t": "a"}])
+    w(tmp_path, date(2026, 11, 14), [{"t": "b"}])
+    for bad in ("../../../../etc/passwd", "logs-14.ndjson.gz", ""):
+        a.path.write_text(a.path.read_text().replace(
+            next(x for x in a.path.read_text().splitlines() if x.startswith("file:")), f"file: {bad}"), newline="\n")
+        assert [s.day for s in chain.sums(tmp_path, "logs")] == [date(2026, 11, 14)]
+        v = chain.verify(tmp_path, "logs", hashes=False, until=date(2026, 11, 14))
+        assert any("logs-13.sum" in p and "unparseable" in p for p in v.problems)
+
+
 def test_sum_text_exact(tmp_path):
     a = w(tmp_path, date(2026, 11, 13), [{"t": "b"}, {"t": "a"}])
     sha = hashlib.sha256(a.gz.read_bytes()).hexdigest()

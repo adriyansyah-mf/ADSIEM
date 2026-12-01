@@ -78,6 +78,8 @@ def _parse(path: Path, chain: str) -> Sum | None:
         for line in path.read_text(encoding="utf-8").splitlines():
             k, _, v = line.partition(":")
             kv[k.strip()] = v.strip()
+        if kv["file"] != path.name[:-len(".sum")] + ".ndjson.gz":
+            raise ValueError("file does not name this .sum's own data file")
         part_s = path.stem.rsplit(".", 1)[1] if "." in path.stem else "1"
         return Sum(
             chain=chain, day=date.fromisoformat(kv["day"]), part=int(part_s), seq=int(kv["seq"]),
@@ -112,16 +114,27 @@ def day_records(root: Path, chain: str, day: date) -> int:
     return sum(s.records for s in day_sums(root, chain, day))
 
 
+def encode_lines(objs: list) -> bytes:
+    """NDJSON, one object per line, in UTF-8. A string that is not valid Unicode (a lone
+    surrogate, which a JSON escape of one decodes to) cannot be UTF-8: such a batch is
+    written with ASCII escapes instead, which json.loads reads back to the same value."""
+    if not objs:
+        return b""
+    try:
+        return ("\n".join(json.dumps(o, separators=(",", ":"), ensure_ascii=False) for o in objs) + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        return ("\n".join(json.dumps(o, separators=(",", ":")) for o in objs) + "\n").encode("ascii")
+
+
 def _write_batch(gz, batch: list[dict], time_key) -> tuple[int, list[str]]:
-    lines, times = [], []
+    times = []
     for r in batch:
-        lines.append(json.dumps(r, separators=(",", ":"), ensure_ascii=False))
         t = time_key(r)
         if t is not None:
             times.append(t)
-    if lines:
-        gz.write(("\n".join(lines) + "\n").encode("utf-8"))
-    return len(lines), times
+    if batch:
+        gz.write(encode_lines(batch))
+    return len(batch), times
 
 
 def _sum_text(vals: dict) -> str:

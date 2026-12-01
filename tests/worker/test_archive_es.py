@@ -84,7 +84,9 @@ class FakeES:
                 keyed = [k for k in keyed if (k[0], k[1]) > (after[0], after[1])]
             keyed = keyed[: body["size"]]
             hits = [{"_id": i, "_source": self.docs[i], "sort": [c, n]} for c, n, i in keyed]
-            return httpx.Response(200, json={"pit_id": "pit1", "hits": {"hits": hits}})
+            # like ES, a string that is not valid Unicode goes out as a JSON escape
+            return httpx.Response(200, content=json.dumps({"pit_id": "pit1", "hits": {"hits": hits}}).encode(),
+                                  headers={"content-type": "application/json"})
         if path == "/logs/_count":
             return httpx.Response(200, json={"count": len(self._match(body["query"])) + self.count_extra})
         if path == "/logs/_mapping":
@@ -147,6 +149,16 @@ def test_restore_is_idempotent_and_marked(tmp_path):
     assert run(arch_es.day_count(es.client(), D13)) == 0
     assert es.mapping_puts[0] == {"properties": {"restored_at": {"type": "date"}}}
     assert es.calls.index("PUT /logs/_mapping") < es.calls.index("POST /_bulk")
+
+
+def test_lone_surrogate_survives_export_and_restore(tmp_path):
+    es = FakeES({D13: 2}, restored=0)
+    es.add("odd", {"created_at": _ts(D13, 10), "raw_message": "bad \udc80 byte é"})
+    s = run(arch_es.export_day(tmp_path, es.client(), D13))
+    assert s.records == 3
+    del es.docs["odd"]
+    assert run(arch_es.restore_day(tmp_path, es.client(), D13)) == 3
+    assert es.docs["odd"]["raw_message"] == "bad \udc80 byte é" and "restored_at" in es.docs["odd"]
 
 
 def test_restore_bulk_error_raises(tmp_path):
