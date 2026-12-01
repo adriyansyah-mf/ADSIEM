@@ -33,8 +33,8 @@ export function AnalystWorkload() {
           <div className="workload-row__name">{item.username}<div className="workload-row__meta">{item.open_alerts} alerts · {item.open_cases} cases</div></div>
           <span className="tabular-nums">{item.total}</span>
         </div>)}
-        {analysts.length === 0 && <p className="text-muted-foreground mt-3 mb-0">No active analysts in this workspace.</p>}
-        {analysts.length > 0 && <p className="text-muted-foreground text-xs mt-3 mb-0">Up to five analysts, ordered by open workload.</p>}
+        {analysts.length === 0 && <p className="cv-muted mt-3 mb-0">No active analysts in this workspace.</p>}
+        {analysts.length > 0 && <p className="cv-muted text-xs mt-3 mb-0">Up to five analysts, ordered by open workload.</p>}
       </>}
   </Panel>
 }
@@ -48,7 +48,7 @@ export function RecentActivity() {
       : query.data.items.map(item => <div key={item.id} className="workload-row">
         <div className="min-w-0"><div className="break-words">{item.event_action ?? item.event_category ?? 'Decoded event'}</div>
           <div className="workload-row__meta font-mono">{item.source_ip ?? item.user_name ?? 'System'}</div></div>
-        <time className="text-muted-foreground text-xs whitespace-nowrap" dateTime={item.created_at}>{format(new Date(item.created_at), 'HH:mm:ss')}</time>
+        <time className="cv-muted text-xs whitespace-nowrap" dateTime={item.created_at}>{format(new Date(item.created_at), 'HH:mm:ss')}</time>
       </div>)}
   </Panel>
 }
@@ -67,7 +67,7 @@ export function ThreatLookup() {
     </form>
     {query.isError && <p role="alert" className="text-destructive mt-3">Lookup failed. Check your connection and try again.</p>}
     {query.data && <div className="mt-4">
-      {query.data.status === 'worker_unreachable' ? <p role="alert" className="text-muted-foreground">Threat intelligence worker is unavailable. Try again later.</p>
+      {query.data.status === 'worker_unreachable' ? <p role="alert" className="cv-muted">Threat intelligence worker is unavailable. Try again later.</p>
         : <pre className="text-xs whitespace-pre-wrap break-all bg-background rounded p-3">{JSON.stringify(query.data, null, 2)}</pre>}
     </div>}
   </Panel>

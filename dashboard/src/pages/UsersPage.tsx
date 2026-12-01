@@ -39,21 +39,21 @@ export default function UsersPage() {
         actions={<button type="button" onClick={() => setShowForm(true)} className="cv-btn cv-btn--primary"><Plus size={14} /> New user</button>} />
       <div className="cv-body">
       {showForm && (
-        <div className="mb-4 p-4 rounded border border-border bg-card space-y-3">
+        <div className="cv-card mb-4">
           <div className="grid grid-cols-2 gap-3">
             {(['username', 'email', 'password', 'group_id'] as const).map((f) => (
               <div key={f}>
                 <label className="block text-xs mb-1 capitalize">{f.replace('_', ' ')}</label>
                 <input type={f === 'password' ? 'password' : 'text'} value={form[f] as string}
                   onChange={(e) => setForm((p) => ({ ...p, [f]: e.target.value }))}
-                  className="w-full px-3 py-1.5 rounded border border-border bg-background text-sm" />
+                  className="cv-input w-full" />
               </div>
             ))}
           </div>
           <div>
             <label className="block text-xs mb-1">Role</label>
             <select value={form.role_id} onChange={(e) => setForm((p) => ({ ...p, role_id: Number(e.target.value) }))}
-              className="px-3 py-1.5 rounded border border-border bg-background text-sm">
+              className="cv-select">
               <option value={1}>superadmin</option>
               <option value={2}>admin</option>
               <option value={3}>analyst</option>
@@ -61,12 +61,12 @@ export default function UsersPage() {
             </select>
           </div>
           <div className="flex gap-2">
-            <button onClick={handleCreate} className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm">Create</button>
-            <button onClick={() => setShowForm(false)} className="px-4 py-1.5 rounded border border-border text-sm">Cancel</button>
+            <button onClick={handleCreate} className="cv-btn cv-btn--primary">Create</button>
+            <button onClick={() => setShowForm(false)} className="cv-btn">Cancel</button>
           </div>
         </div>
       )}
-      {isLoading ? <div className="text-muted-foreground">Loading...</div> : (
+      {isLoading ? <div className="cv-muted">Loading...</div> : (
         <DataTable columns={columns} data={data?.items ?? []} total={data?.total ?? 0}
           page={page} pageSize={pageSize} onPageChange={setPage}
           onPageSizeChange={(s) => { setPageSize(s); setPage(1) }} />

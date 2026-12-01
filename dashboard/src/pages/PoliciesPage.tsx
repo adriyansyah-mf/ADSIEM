@@ -83,11 +83,11 @@ function apiError(e: unknown): string {
 
 function Toggle({ label, hint, on, onChange }: { label: string; hint: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="flex items-start gap-3 rounded border border-border p-3 cursor-pointer hover:bg-muted/40">
+    <label className="cv-card flex-row items-start gap-3 cursor-pointer hover:bg-[#1A2233]">
       <input type="checkbox" checked={on} onChange={e => onChange(e.target.checked)} className="mt-1" />
       <span>
         <span className="block text-sm font-medium">{label}</span>
-        <span className="block text-xs text-muted-foreground">{hint}</span>
+        <span className="block text-xs cv-muted">{hint}</span>
       </span>
     </label>
   )
@@ -131,19 +131,19 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold">Group: {group}</h2>
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs cv-muted">
           {data.own_policy ? 'its own policy' : `follows the ${data.applies} policy until you save`}
         </span>
         <div className="ml-auto flex gap-2">
-          <button onClick={onClose} className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted">Back</button>
+          <button onClick={onClose} className="cv-btn">Back</button>
           {data.own_policy && group !== 'default' && (
             <button onClick={() => reset.mutate()} disabled={reset.isPending}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-border text-sm hover:bg-muted">
+              className="cv-btn">
               <RotateCcw size={13} /> Use default policy
             </button>
           )}
           <button onClick={() => save.mutate({ ...s, agent_config: pruneAgentConfig(s.agent_config, true) })} disabled={save.isPending}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50">
+            className="cv-btn cv-btn--primary">
             <Save size={13} /> {save.isPending ? 'Saving…' : 'Save'}
           </button>
         </div>
@@ -162,223 +162,223 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
         <Toggle label="Isolate the host on ransomware" on={s.ransomware_isolate}
           onChange={v => set({ ransomware_isolate: v })}
           hint="Cut the host off the network (except the SIEM) when ransomware is confirmed." />
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Known-malware hashes</span>
           <select value={s.malware_action ?? ''} onChange={e => set({ malware_action: (e.target.value || null) as Settings['malware_action'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="">Use the global setting (Malware hashes page)</option>
             <option value="off">Off</option>
             <option value="detect">Detect: alert only</option>
             <option value="block">Block: stop and quarantine</option>
           </select>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Script scanning</span>
           <select value={s.script_scan} onChange={e => set({ script_scan: e.target.value as Settings['script_scan'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="detect">Detect: alert on malicious scripts</option>
             <option value="block">Block: also stop the process (high and critical rules)</option>
             <option value="off">Off</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             YARA rules on PowerShell, VBScript, JScript and Office macros (Windows, through AMSI) and on shell,
             Python, Perl, PHP and Node code (Linux).
           </span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Ransomware protection</span>
           <select value={s.ransomware_mode} onChange={e => set({ ransomware_mode: e.target.value as Settings['ransomware_mode'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="stop">Stop: kill the encrypting process</option>
             <option value="report">Report only</option>
             <option value="off">Off</option>
           </select>
         </label>
-        <div className="rounded border border-border p-3 space-y-1">
+        <div className="cv-card">
           <label htmlFor="ransomware-rollback" className="block text-sm font-medium">Ransomware rollback</label>
           <select id="ransomware-rollback" value={s.ransomware_rollback ?? 'off'}
             onChange={e => set({ ransomware_rollback: e.target.value as Settings['ransomware_rollback'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="off">Off</option>
             <option value="auto">Auto: hourly snapshots, restore after a stopped attack</option>
           </select>
-          <label htmlFor="rollback-paths" className="block text-xs text-muted-foreground pt-1">
+          <label htmlFor="rollback-paths" className="block text-xs cv-muted pt-1">
             Folders to keep, one per line (empty: each user's Documents, Desktop, Pictures and Downloads; on Linux
             also /srv and /var/www)
           </label>
           <textarea id="rollback-paths" rows={2} value={(s.rollback_paths ?? []).join('\n')}
             onChange={e => set({ rollback_paths: e.target.value.split('\n') })}
             onBlur={e => set({ rollback_paths: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm font-mono" />
-          <span className="block text-xs text-muted-foreground">
+            className="cv-textarea w-full font-mono" />
+          <span className="block text-xs cv-muted">
             Needs ransomware protection on Stop. When it kills a process, the files it changed in the folders it
             wrote in come back from the last snapshot before the attack; the encrypted copies are moved aside, not
             deleted. Uses up to 5 GB of disk on the endpoint.
           </span>
         </div>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Static ML (unknown files)</span>
           <select value={s.ml_action ?? 'detect'} onChange={e => set({ ml_action: e.target.value as Settings['ml_action'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="detect">Detect: alert only</option>
             <option value="block">Block: quarantine files the model is sure about</option>
             <option value="off">Off</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             Scores Windows programs (PE) with a model trained on EMBER and Linux programs (ELF) with heuristics: new files in the watched folders, programs the file sensors see written anywhere, and programs as they start. Block quarantines only files over the model's strictest threshold (0.01% false positives when the model has one); the rest of the malicious ones are reported. Exclude false positives with the Static ML scope, or for every group from the list below the groups.
           </span>
         </label>
-        <div className="rounded border border-border p-3 space-y-1">
+        <div className="cv-card">
           <label htmlFor="yara-action" className="block text-sm font-medium">YARA match on a file</label>
           <select id="yara-action" value={s.yara_action ?? 'detect'} onChange={e => set({ yara_action: e.target.value as Settings['yara_action'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="detect">Detect: alert only</option>
             <option value="quarantine">Quarantine: lock the file on the host</option>
           </select>
           {(s.yara_action ?? 'detect') === 'quarantine' && (
             <select aria-label="Lowest rule severity quarantined" value={s.yara_quarantine_level ?? 'critical'}
               onChange={e => set({ yara_quarantine_level: e.target.value as Settings['yara_quarantine_level'] })}
-              className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+              className="cv-select w-full">
               <option value="critical">Critical rules only</option>
               <option value="high">High and critical rules</option>
             </select>
           )}
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             Quarantine also stops the programs running the file, and the program that wrote it when that program
             itself runs from a temp or downloads folder (a dropper). Exclude false positives with the YARA scope.
           </span>
         </div>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Scan programs before they run</span>
           <select value={s.exec_scan ?? 'on'} onChange={e => set({ exec_scan: e.target.value as Settings['exec_scan'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="on">On</option>
             <option value="off">Off</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             Linux holds a program outside the system folders at start until YARA, known-malware hashes and static ML
             have checked it (at most 3 seconds, then it runs and the check finishes in the background). Windows checks
             each new program as it starts and stops it if the file is quarantined.
           </span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Behaviour chains (IOA)</span>
           <select value={s.ioa ?? 'detect'} onChange={e => set({ ioa: e.target.value as Settings['ioa'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="detect">Detect: alert only</option>
             <option value="off">Off</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             Follows a process tree for attack chains (Office starting PowerShell that reaches the internet, a web server's shell running recon, a downloaded file being run). Nothing is stopped yet. Exclude false positives with the Behaviour (IOA) scope.
           </span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">IP IoC blocklist</span>
           <select value={s.ip_ioc ?? 'block'} onChange={e => set({ ip_ioc: e.target.value as Settings['ip_ioc'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="block">Block: drop traffic to and from listed addresses</option>
             <option value="detect">Detect: alert on connections only</option>
             <option value="off">Off</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             The addresses on the IP Blocklist page. Linux drops them with nftables, Windows with the Windows Filtering Platform; the SIEM server and the gateway are never blocked.
           </span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Windows App Control (WDAC)</span>
           <select value={s.app_control ?? 'off'} onChange={e => set({ app_control: e.target.value as Settings['app_control'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="off">Off</option>
             <option value="audit">Audit: log what would be blocked</option>
             <option value="enforce">Enforce: Windows refuses blocked programs before they run</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             Turns path and folder block rules (and files a hash rule stopped) into a Windows App Control policy. Everything else still runs. Try audit first and check the App Control alerts.
           </span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Browser policies (web block bypass)</span>
           <select value={s.browser_policy ?? 'off'} onChange={e => set({ browser_policy: e.target.value as Settings['browser_policy'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="off">Off</option>
             <option value="on">On: DNS over HTTPS off, VPN and proxy extensions blocked</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             Sets the browsers' own managed policies so the web block holds inside the browser: DNS over HTTPS off in
             Chrome, Edge, Chromium, Brave and Firefox, and extensions that ask for the proxy permission (VPN and proxy
             extensions) blocked in the Chromium browsers. Values your own GPO or policy files already set are kept.
           </span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">DNS sinkhole (block subdomains too)</span>
           <select value={s.dns_sinkhole ?? 'off'} onChange={e => set({ dns_sinkhole: e.target.value as Settings['dns_sinkhole'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="off">Off: the web block covers each listed name and its www.</option>
             <option value="on">On: every subdomain of manually blocked domains is blocked</option>
           </select>
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs cv-muted">
             For domains blocked by hand or from an alert (up to 500), any subdomain such as cdn.example.com is
             blocked too. Only those names go to a small resolver on the agent: Windows uses an NRPT rule, Linux
             systemd-resolved; other DNS is untouched. Feed domains stay exact.
           </span>
         </label>
-        <div className="rounded border border-border p-3 space-y-1">
+        <div className="cv-card">
           <label htmlFor="usb-storage" className="block text-sm font-medium">USB storage</label>
           <select id="usb-storage" value={s.usb_storage ?? 'audit'} onChange={e => set({ usb_storage: e.target.value as Settings['usb_storage'] })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm">
+            className="cv-select w-full">
             <option value="audit">Audit: alert on sticks and external disks not on the allow list</option>
             <option value="block">Block: cut off every device not on the allow list</option>
             <option value="off">Off</option>
           </select>
-          <label htmlFor="usb-allow" className="block text-xs text-muted-foreground pt-1">
+          <label htmlFor="usb-allow" className="block text-xs cv-muted pt-1">
             Allowed devices, one per line: VID:PID for a model or VID:PID:SERIAL for one unit (lsusb, or Device Manager → Hardware Ids)
           </label>
           <textarea id="usb-allow" rows={3} value={(s.usb_allow ?? []).join('\n')}
             placeholder={'0781:5567\n0951:1666:001A92053B6AF1A0B9A4012B'}
             onChange={e => set({ usb_allow: e.target.value.split('\n') })}
             onBlur={e => set({ usb_allow: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) })}
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-xs font-mono" />
-          <span className="block text-xs text-muted-foreground">
+            className="cv-textarea w-full font-mono" />
+          <span className="block text-xs cv-muted">
             Linux refuses the device at the USB layer (no driver binds); Windows ejects it, again on every re-plug. Keyboards, mice and other USB devices are never touched. Every plug-in is reported with vendor, product and serial.
           </span>
         </div>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Scheduled quick scan</span>
           <input value={s.quick_scan_time ?? ''} onChange={e => set({ quick_scan_time: e.target.value })} placeholder="12:30 (empty: off)"
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm font-mono" />
-          <span className="block text-xs text-muted-foreground">Every day at this time (the endpoint's local time): downloads, temp, startup and autostart folders, web roots.</span>
+            className="cv-input w-full font-mono" />
+          <span className="block text-xs cv-muted">Every day at this time (the endpoint's local time): downloads, temp, startup and autostart folders, web roots.</span>
         </label>
-        <label className="rounded border border-border p-3 space-y-1">
+        <label className="cv-btn space-y-1">
           <span className="block text-sm font-medium">Scheduled full scan</span>
           <input value={s.full_scan_schedule ?? ''} onChange={e => set({ full_scan_schedule: e.target.value })} placeholder="sun 02:00 (or daily 02:00; empty: off)"
-            className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm font-mono" />
-          <span className="block text-xs text-muted-foreground">Every local disk, at low priority. A slot missed while the endpoint was off runs later the same day.</span>
+            className="cv-input w-full font-mono" />
+          <span className="block text-xs cv-muted">Every local disk, at low priority. A slot missed while the endpoint was off runs later the same day.</span>
         </label>
       </section>
 
       <section className="space-y-2">
         <div className="flex items-center gap-2">
           <h3 className="font-semibold text-sm">Exclusions</h3>
-          <span className="text-xs text-muted-foreground">Known-good programs, folders, hashes or command lines, and what they are excluded from.</span>
+          <span className="text-xs cv-muted">Known-good programs, folders, hashes or command lines, and what they are excluded from.</span>
           <button onClick={() => set({ exclusions: [...s.exclusions, { kind: 'path_prefix', value: '', scopes: ['alerts'], comment: '' }] })}
-            className="ml-auto flex items-center gap-1 px-2 py-1 rounded border border-border text-xs hover:bg-muted">
+            className="cv-btn cv-btn--sm ml-auto">
             <Plus size={12} /> Add
           </button>
         </div>
-        {s.exclusions.length === 0 ? <p className="text-xs text-muted-foreground">None.</p> : (
+        {s.exclusions.length === 0 ? <p className="text-xs cv-muted">None.</p> : (
           <div className="space-y-2">
             {s.exclusions.map((e, i) => (
-              <div key={i} className="rounded border border-border p-3 space-y-2">
+              <div key={i} className="cv-card">
                 <div className="flex flex-wrap gap-2">
                   <select value={e.kind} onChange={ev => setEx(i, { kind: ev.target.value as Kind })}
-                    className="bg-muted border border-border rounded px-2 py-1.5 text-sm">
+                    className="cv-select">
                     {KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
                   </select>
                   <input value={e.value} onChange={ev => setEx(i, { value: ev.target.value })}
                     placeholder={KINDS.find(k => k.value === e.kind)?.placeholder}
-                    className="flex-1 min-w-[16rem] bg-muted border border-border rounded px-2 py-1.5 text-sm font-mono" />
+                    className="cv-input flex-1 min-w-[16rem] font-mono" />
                   <button onClick={() => set({ exclusions: s.exclusions.filter((_, j) => j !== i) })} title="Remove"
-                    className="p-1.5 rounded hover:bg-muted text-destructive"><Trash2 size={14} /></button>
+                    className="cv-icon-btn cv-icon-btn--danger"><Trash2 size={14} /></button>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-xs">
                   {SCOPES.map(sc => (
@@ -389,7 +389,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
                     </label>
                   ))}
                   <input value={e.comment} onChange={ev => setEx(i, { comment: ev.target.value })} placeholder="Why (e.g. backup software, ticket)"
-                    className="flex-1 min-w-[12rem] bg-muted border border-border rounded px-2 py-1 text-xs" />
+                    className="cv-input flex-1 min-w-[12rem]" />
                 </div>
               </div>
             ))}
@@ -414,30 +414,30 @@ export default function PoliciesPage() {
     <CanvasPage>
       <CanvasHeader title="Policies" sub="One policy per agent group: which protections run and what they leave out." />
       <div className="cv-body space-y-5">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         One policy per agent group, for Linux and Windows agents alike: which protections run and what they leave out.
         A group without its own policy follows the <span className="font-semibold">default</span> group's. Agents apply a
         change within a minute, without a restart. A protection turned off in an agent's local config stays off.
       </p>
       {open ? <Editor group={open} onClose={() => setOpen(null)} /> : isLoading ? <Loader2 size={16} className="animate-spin" /> : (
         <>
-          <div className="rounded-lg border border-border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/40 text-xs text-muted-foreground uppercase">
+          <div className="cv-tablewrap">
+            <table className="cv-table">
+              <thead>
                 <tr>
-                  <th className="text-left px-3 py-2">Group</th>
-                  <th className="text-left px-3 py-2">Agents</th>
-                  <th className="text-left px-3 py-2">Policy</th>
-                  <th className="text-left px-3 py-2">Changed</th>
+                  <th>Group</th>
+                  <th>Agents</th>
+                  <th>Policy</th>
+                  <th>Changed</th>
                 </tr>
               </thead>
               <tbody>
                 {data.map(g => (
-                  <tr key={g.group} onClick={() => setOpen(g.group)} className="border-t border-border cursor-pointer hover:bg-muted/40">
-                    <td className="px-3 py-2 font-medium">{g.group}</td>
-                    <td className="px-3 py-2">{g.agents}</td>
-                    <td className="px-3 py-2 text-xs">{g.own_policy ? 'own' : `follows ${g.applies}`}</td>
-                    <td className="px-3 py-2 text-xs text-muted-foreground">
+                  <tr key={g.group} onClick={() => setOpen(g.group)} className="cursor-pointer">
+                    <td>{g.group}</td>
+                    <td>{g.agents}</td>
+                    <td>{g.own_policy ? 'own' : `follows ${g.applies}`}</td>
+                    <td className="cv-muted">
                       {g.updated_at ? `${new Date(g.updated_at).toLocaleString()} by ${g.updated_by ?? '?'}` : '—'}
                     </td>
                   </tr>
@@ -447,9 +447,9 @@ export default function PoliciesPage() {
           </div>
           <div className="flex items-center gap-2 text-sm">
             <input value={newGroup} onChange={e => setNewGroup(e.target.value)} placeholder="Another group name"
-              className="bg-muted border border-border rounded px-2 py-1.5 text-sm" />
+              className="cv-input" />
             <button disabled={!newGroup.trim()} onClick={() => setOpen(newGroup.trim())}
-              className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted disabled:opacity-40">Edit its policy</button>
+              className="cv-btn">Edit its policy</button>
           </div>
           <MlFalsePositives />
         </>

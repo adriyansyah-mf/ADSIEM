@@ -73,7 +73,7 @@ export default function VizEditor({ initial, scope, onSave, onClose }: {
                 )
               })}
             </div>
-            <p className="text-xs text-muted-foreground">{spec.hint}.</p>
+            <p className="text-xs cv-muted">{spec.hint}.</p>
           </fieldset>
 
           <fieldset className="space-y-2">
@@ -93,10 +93,10 @@ export default function VizEditor({ initial, scope, onSave, onClose }: {
                 </select>
                 <input className="ui-input font-mono text-xs" aria-label="Query (Lucene)" value={w.query} maxLength={512}
                   placeholder={EXAMPLES[w.kind]} onChange={e => set({ query: e.target.value })} />
-                <p className="col-span-2 text-xs text-muted-foreground">Lucene, like Log search. Leave it empty to count every event.</p>
+                <p className="col-span-2 text-xs cv-muted">Lucene, like Log search. Leave it empty to count every event.</p>
               </div>
             ) : searches.data && !searches.data.length ? (
-              <p className="text-xs text-muted-foreground">No saved searches yet: save one from Log search or Events, or use a query.</p>
+              <p className="text-xs cv-muted">No saved searches yet: save one from Log search or Events, or use a query.</p>
             ) : (
               <select className="ui-input" aria-label="Saved search" value={w.search_id ?? ''} onChange={e => set({ search_id: e.target.value || null })}>
                 <option value="">Choose a saved search…</option>
@@ -133,19 +133,19 @@ export default function VizEditor({ initial, scope, onSave, onClose }: {
             <label className="field col-span-2"><span>Title</span>
               <input className="ui-input" value={w.title} maxLength={120} placeholder={defaultTitle(w, searchName)}
                 onChange={e => set({ title: e.target.value })} /></label>
-            <p className="col-span-2 text-xs text-muted-foreground">
+            <p className="col-span-2 text-xs cv-muted">
               The own time range applies when the dashboard's time picker is set to "Each panel's own".
             </p>
           </fieldset>
         </div>
 
         <div className="viz-preview min-w-0">
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 text-xs cv-muted">
             <span>Preview{preview.data ? ` · ${preview.data.total.toLocaleString()} events` : ''}</span>
             {preview.isFetching && <Loader2 size={12} className="animate-spin" />}
           </div>
           <div className="viz-preview__body">
-            {!ready ? <p className="text-xs text-muted-foreground">Choose a saved search to see a preview.</p>
+            {!ready ? <p className="text-xs cv-muted">Choose a saved search to see a preview.</p>
               : preview.isError ? <p className="text-xs text-destructive">{apiError(preview.error, 'This visualization could not run.')}</p>
               : preview.data ? <VizBody w={live} r={preview.data} />
               : <Loader2 size={16} className="animate-spin" />}

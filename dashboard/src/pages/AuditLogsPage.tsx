@@ -57,22 +57,22 @@ function ChainStatus() {
     queryFn: () => api.get('/api/audit-logs/verify').then(r => r.data),
     refetchInterval: 5 * 60_000,
   })
-  if (v.isLoading) return <span className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Checking the chain…</span>
-  if (v.isError || !v.data) return <span className="text-xs text-muted-foreground">Could not check the chain.</span>
+  if (v.isLoading) return <span className="text-xs cv-muted flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Checking the chain…</span>
+  if (v.isError || !v.data) return <span className="text-xs cv-muted">Could not check the chain.</span>
   const cp = v.data.checkpoint?.status
   return (
     <div className={`rounded border px-3 py-2 text-xs space-y-1 ${v.data.ok ? 'border-green-500/40' : 'border-red-500/50 bg-red-500/5'}`}>
       <div className="flex items-center gap-1.5 font-medium">
         {v.data.ok ? <ShieldCheck size={14} className="text-green-400" /> : <ShieldAlert size={14} className="text-red-400" />}
         {v.data.ok ? `Chain intact: ${v.data.checked.toLocaleString()} entries, none changed or removed` : 'Chain broken: entries were changed or removed'}
-        <button type="button" className="ml-2 underline text-muted-foreground" onClick={() => void v.refetch()} disabled={v.isFetching}>
+        <button type="button" className="ml-2 underline cv-muted" onClick={() => void v.refetch()} disabled={v.isFetching}>
           {v.isFetching ? 'Checking…' : 'Check again'}</button>
       </div>
-      {cp && <div className="text-muted-foreground">
+      {cp && <div className="cv-muted">
         Elasticsearch checkpoint: {cp === 'ok' ? 'matches' : cp === 'missing' ? 'its entry is gone (newest entries deleted)' : 'does not match'}
         {v.data.checkpoint.seq ? ` (entry #${v.data.checkpoint.seq})` : ''}
       </div>}
-      {!cp && v.data.ok && <div className="text-muted-foreground">No Elasticsearch checkpoint yet (the worker writes one every 5 minutes).</div>}
+      {!cp && v.data.ok && <div className="cv-muted">No Elasticsearch checkpoint yet (the worker writes one every 5 minutes).</div>}
       {!v.data.ok && (
         <ul className="list-disc pl-5 text-red-300">
           {v.data.problems.slice(0, 8).map((p, i) => <li key={i}>{p.seq ? `#${p.seq}: ` : ''}{p.problem}</li>)}
@@ -123,7 +123,7 @@ export default function AuditLogsPage() {
         actions={<button type="button" className="cv-btn" onClick={() => void exportCsv()} disabled={exporting}>
           {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Export CSV</button>} />
       <div className="cv-body space-y-4">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         Every entry records who acted, from which address and browser, and whether it worked. Entries cannot be
         edited or deleted: the database refuses it, and each entry carries a hash of the one before, so a change
         made around the database is caught by the check below.
@@ -148,43 +148,43 @@ export default function AuditLogsPage() {
         <button type="button" className="ui-button ui-button--quiet" onClick={() => setOutcome('failure')}>Failed logins and errors</button>
       </div>
 
-      {logs.isLoading ? <div className="text-sm text-muted-foreground">Loading...</div>
+      {logs.isLoading ? <div className="text-sm cv-muted">Loading...</div>
         : logs.isError ? <div className="text-sm text-destructive">Could not load the audit log.</div>
-        : rows.length === 0 ? <div className="text-sm text-muted-foreground">No audit log entries match.</div>
+        : rows.length === 0 ? <div className="text-sm cv-muted">No audit log entries match.</div>
         : (
-          <div className="rounded border border-border bg-card overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted text-muted-foreground">
-                <tr className="text-left text-[11px] uppercase tracking-wider">
-                  <th className="px-3 py-2 w-6" aria-label="Expand" /><th className="px-3 py-2">Time</th><th className="px-3 py-2">User</th>
-                  <th className="px-3 py-2">Action</th><th className="px-3 py-2">Result</th><th className="px-3 py-2">IP address</th>
-                  <th className="px-3 py-2">Resource</th><th className="px-3 py-2">Request</th>
+          <div className="cv-tablewrap">
+            <table className="cv-table">
+              <thead>
+                <tr className="text-[11px] tracking-wider">
+                  <th className="w-6" aria-label="Expand" /><th>Time</th><th>User</th>
+                  <th>Action</th><th>Result</th><th>IP address</th>
+                  <th>Resource</th><th>Request</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map(log => (
                   <Fragment key={log.id}>
-                    <tr className="border-t border-border hover:bg-white/[0.03] cursor-pointer" onClick={() => setOpen(open === log.id ? null : log.id)}>
-                      <td className="px-3 py-2 text-muted-foreground">{open === log.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</td>
-                      <td className="px-3 py-2 text-muted-foreground whitespace-nowrap tabular-nums">{format(new Date(log.created_at), 'yyyy-MM-dd HH:mm:ss')}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{log.actor_name ?? (log.actor_id ? log.actor_id.slice(0, 8) : <span className="text-muted-foreground">system</span>)}</td>
-                      <td className="px-3 py-2 font-mono text-xs">{log.action}</td>
-                      <td className="px-3 py-2">{log.outcome && <span className={`px-1.5 py-0.5 rounded text-xs ${OUTCOME_STYLE[log.outcome] ?? ''}`}>{log.outcome}</span>}</td>
-                      <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                    <tr className="cursor-pointer" onClick={() => setOpen(open === log.id ? null : log.id)}>
+                      <td className="cv-muted">{open === log.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</td>
+                      <td className="cv-muted whitespace-nowrap tabular-nums">{format(new Date(log.created_at), 'yyyy-MM-dd HH:mm:ss')}</td>
+                      <td className="whitespace-nowrap">{log.actor_name ?? (log.actor_id ? log.actor_id.slice(0, 8) : <span className="cv-muted">system</span>)}</td>
+                      <td className="font-mono">{log.action}</td>
+                      <td>{log.outcome && <span className={`px-1.5 py-0.5 rounded text-xs ${OUTCOME_STYLE[log.outcome] ?? ''}`}>{log.outcome}</span>}</td>
+                      <td className="font-mono whitespace-nowrap">
                         {log.ip_address ? <button type="button" className="hover:underline" title="Show only this address"
                           onClick={e => { e.stopPropagation(); setIp(log.ip_address ?? '') }}>{log.ip_address}</button> : '—'}
                       </td>
-                      <td className="px-3 py-2 text-muted-foreground text-xs">{log.resource_type}{log.resource_id && <span className="ml-1 opacity-70">#{log.resource_id.slice(0, 12)}</span>}</td>
-                      <td className="px-3 py-2 text-muted-foreground font-mono text-xs whitespace-nowrap">{log.request ?? '—'}</td>
+                      <td className="cv-muted">{log.resource_type}{log.resource_id && <span className="ml-1 opacity-70">#{log.resource_id.slice(0, 12)}</span>}</td>
+                      <td className="cv-muted font-mono whitespace-nowrap">{log.request ?? '—'}</td>
                     </tr>
                     {open === log.id && (
-                      <tr className="bg-muted/30">
+                      <tr>
                         <td />
-                        <td colSpan={7} className="px-3 py-3 text-xs space-y-2">
+                        <td colSpan={7} className="space-y-2">
                           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
-                            <dt className="text-muted-foreground">Browser / client</dt><dd className="break-all">{log.user_agent ?? '—'}</dd>
-                            <dt className="text-muted-foreground">Group</dt><dd>{log.group_id}</dd>
-                            <dt className="text-muted-foreground">Entry</dt><dd className="font-mono break-all">{log.seq ? `#${log.seq} · ${log.hash}` : 'written before the chain existed'}</dd>
+                            <dt className="cv-muted">Browser / client</dt><dd className="break-all">{log.user_agent ?? '—'}</dd>
+                            <dt className="cv-muted">Group</dt><dd>{log.group_id}</dd>
+                            <dt className="cv-muted">Entry</dt><dd className="font-mono break-all">{log.seq ? `#${log.seq} · ${log.hash}` : 'written before the chain existed'}</dd>
                           </dl>
                           {Object.keys(log.detail ?? {}).length > 0 && (
                             <pre className="whitespace-pre-wrap break-all font-mono text-[11px] bg-background/60 rounded p-2">{JSON.stringify(log.detail, null, 2)}</pre>

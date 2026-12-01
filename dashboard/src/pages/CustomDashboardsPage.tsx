@@ -75,9 +75,9 @@ function Panel({ w, scope, editing, onFilter, onEdit, onRemove }: {
     <section className="panel viz-panel" aria-label={w.title}>
       <header className="viz-panel__head">
         {editing && <span className="viz-panel__drag" title="Drag to move"><GripVertical size={14} aria-hidden="true" /></span>}
-        <Icon size={13} className="text-muted-foreground shrink-0" aria-hidden="true" />
+        <Icon size={13} className="cv-muted shrink-0" aria-hidden="true" />
         <h3 className="text-sm font-semibold truncate min-w-0 flex-1" title={w.title}>{w.title}</h3>
-        {q.isFetching && <Loader2 size={12} className="animate-spin text-muted-foreground" aria-label="Loading" />}
+        {q.isFetching && <Loader2 size={12} className="animate-spin cv-muted" aria-label="Loading" />}
         {editing && <>
           <button type="button" className="ui-icon-button !w-7 !min-h-7" aria-label={`Edit ${w.title}`} onClick={onEdit}><Pencil size={13} /></button>
           <button type="button" className="ui-icon-button !w-7 !min-h-7" aria-label={`Remove ${w.title}`} onClick={onRemove}><X size={13} /></button>
@@ -106,7 +106,7 @@ function FilterBar({ filters, setFilters }: { readonly filters: Pin[]; readonly 
         <span key={`${p.field}=${p.value}`} className={`dash-pill ${p.negate ? 'dash-pill--not' : ''}`}>
           <button type="button" title={p.negate ? 'Include these again' : 'Exclude these instead'}
             onClick={() => setFilters(filters.map((x, j) => j === i ? { ...x, negate: !x.negate } : x))}>
-            {p.negate && <b className="mr-1">NOT</b>}<span className="text-muted-foreground">{p.field}:</span>
+            {p.negate && <b className="mr-1">NOT</b>}<span className="cv-muted">{p.field}:</span>
             <span className="font-mono ml-1 truncate max-w-[24ch]">{p.value}</span>
           </button>
           <button type="button" aria-label={`Remove filter ${p.field}: ${p.value}`} onClick={() => setFilters(filters.filter((_, j) => j !== i))}><X size={12} /></button>
@@ -135,9 +135,9 @@ function FilterBar({ filters, setFilters }: { readonly filters: Pin[]; readonly 
         <button type="button" className="ui-button ui-button--quiet !min-h-8 text-xs" onClick={() => setAdding(true)}><Plus size={12} /> Add filter</button>
       )}
       {filters.length > 0 && !adding && (
-        <button type="button" className="text-xs underline text-muted-foreground" onClick={() => setFilters([])}>Clear all</button>
+        <button type="button" className="text-xs underline cv-muted" onClick={() => setFilters([])}>Clear all</button>
       )}
-      {!filters.length && !adding && <span className="text-muted-foreground">Tip: click a value in a chart to filter every panel by it (Alt+click to exclude it).</span>}
+      {!filters.length && !adding && <span className="cv-muted">Tip: click a value in a chart to filter every panel by it (Alt+click to exclude it).</span>}
     </div>
   )
 }

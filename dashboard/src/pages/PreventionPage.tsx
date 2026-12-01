@@ -1,3 +1,4 @@
+import { CanvasModal } from '@/components/canvas/Modal'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -165,59 +166,55 @@ export default function PreventionPage() {
       </div>
 
       {form && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-card border border-border rounded-lg w-full max-w-xl space-y-4 p-5">
-            <h2 className="font-bold">{form.id ? 'Edit rule' : 'New rule'}</h2>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">Name *</span>
-                <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })}
-                  className="w-full bg-muted border border-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary" />
-              </label>
-              <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">Type</span>
-                <select value={form.rule_type} onChange={e => setForm({ ...form, rule_type: e.target.value as PreventionRuleType })}
-                  className="w-full bg-muted border border-border rounded px-3 py-2 text-sm">
-                  {TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
-              </label>
-            </div>
-            {form.rule_type === 'parent' && (
-              <label className="block space-y-1">
-                <span className="text-xs text-muted-foreground">Parent executables (comma separated)</span>
-                <input value={form.parent} onChange={e => setForm({ ...form, parent: e.target.value })} placeholder="nginx, apache2, php-fpm8.2, java"
-                  className="w-full bg-muted border border-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary" />
-                <span className="text-xs text-muted-foreground">Names of the executable files: symlinks are resolved, so list dash next to sh.</span>
-              </label>
-            )}
-            <label className="block space-y-1">
-              <span className="text-xs text-muted-foreground">{meta.valueLabel} *</span>
-              <input value={form.value} onChange={e => setForm({ ...form, value: e.target.value })} placeholder={meta.placeholder}
-                className="w-full bg-muted border border-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary" />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs text-muted-foreground">Description</span>
-              <input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}
-                className="w-full bg-muted border border-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary" />
-            </label>
-            <div className="flex gap-4 text-sm">
-              {(['detect', 'block'] as const).map(a => (
-                <label key={a} className="flex items-center gap-1.5">
-                  <input type="radio" checked={form.action === a} onChange={() => setForm({ ...form, action: a })} />
-                  {a === 'detect' ? 'Detect (alert only)' : 'Block'}
-                </label>
-              ))}
-            </div>
-            {error && <p className="text-xs text-destructive">{error}</p>}
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setForm(null)} className="px-4 py-2 rounded border border-border text-sm hover:bg-muted">Cancel</button>
+        <CanvasModal title={form.id ? 'Edit rule' : 'New rule'} onClose={() => setForm(null)} width={576} footer={<>
+              <button onClick={() => setForm(null)} className="cv-btn">Cancel</button>
               <button onClick={submit} disabled={!form.name || !form.value || save.isPending}
-                className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50">
+                className="cv-btn cv-btn--primary">
                 {save.isPending ? 'Saving…' : 'Save'}
               </button>
-            </div>
+        </>}>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-xs cv-muted">Name *</span>
+              <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })}
+                className="cv-input w-full" />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs cv-muted">Type</span>
+              <select value={form.rule_type} onChange={e => setForm({ ...form, rule_type: e.target.value as PreventionRuleType })}
+                className="cv-select w-full">
+                {TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </select>
+            </label>
           </div>
-        </div>
+          {form.rule_type === 'parent' && (
+            <label className="block space-y-1">
+              <span className="text-xs cv-muted">Parent executables (comma separated)</span>
+              <input value={form.parent} onChange={e => setForm({ ...form, parent: e.target.value })} placeholder="nginx, apache2, php-fpm8.2, java"
+                className="cv-input w-full font-mono" />
+              <span className="text-xs cv-muted">Names of the executable files: symlinks are resolved, so list dash next to sh.</span>
+            </label>
+          )}
+          <label className="block space-y-1">
+            <span className="text-xs cv-muted">{meta.valueLabel} *</span>
+            <input value={form.value} onChange={e => setForm({ ...form, value: e.target.value })} placeholder={meta.placeholder}
+              className="cv-input w-full font-mono" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-xs cv-muted">Description</span>
+            <input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}
+              className="cv-input w-full" />
+          </label>
+          <div className="flex gap-4 text-sm">
+            {(['detect', 'block'] as const).map(a => (
+              <label key={a} className="flex items-center gap-1.5">
+                <input type="radio" checked={form.action === a} onChange={() => setForm({ ...form, action: a })} />
+                {a === 'detect' ? 'Detect (alert only)' : 'Block'}
+              </label>
+            ))}
+          </div>
+          {error && <p className="text-xs text-destructive">{error}</p>}
+        </CanvasModal>
       )}
     </CanvasPage>
   )
