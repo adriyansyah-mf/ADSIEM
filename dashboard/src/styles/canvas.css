@@ -268,3 +268,16 @@
 .ad-modal a { color: #9DB4FF; text-decoration: none; }
 .ad-modal__head { padding: 16px; border-bottom: 1px solid #222733; }
 .ad-modal__body { padding: 16px; overflow: auto; min-height: 0; flex: 1; }
+
+/* process tree (components/ProcessTree.tsx): alert detail and the alert queue */
+.pt-layout { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.pt-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; color: #E8ECF2; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.pt-row:hover { background: #1A2233; }
+.pt-row.is-active { background: #151B29; box-shadow: inset 0 0 0 1px #2F6BDB; }
+.pt-row__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.pt-row__counts { margin-left: auto; display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
+.pt-row__counts > span { display: inline-flex; align-items: center; gap: 2px; }
+.pt-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: #6B7586; }
+.pt-dot--synthetic { background: transparent; border: 1px solid #6B7586; }
+.pt-anchor { color: #F2D45C; fill: #F2D45C; }
+.pt-section { padding-top: 12px; border-top: 1px solid #1E222B; }

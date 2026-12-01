@@ -579,13 +579,19 @@ function AlertDetailBody({ alert, detail, variant, onClose }: {
           )}
 
           {alert.ai_verdict && (
-            <AiFeedbackWidget
-              aiVerdict={alert.ai_verdict}
-              feedback={feedback}
-              isLoading={feedbackLoading}
-              onSubmit={body => submitFeedback.mutate(body)}
-              isSubmitting={submitFeedback.isPending}
-            />
+            <section className="cv-card" id="feedback">
+              <div className="cv-card__head">
+                <h2 className="cv-h3">AI verdict</h2>
+                <span className="cv-chip cv-chip--info">{alert.ai_verdict.replace(/_/g, ' ')}</span>
+              </div>
+              <AiFeedbackWidget
+                aiVerdict={alert.ai_verdict}
+                feedback={feedback}
+                isLoading={feedbackLoading}
+                onSubmit={body => submitFeedback.mutate(body)}
+                isSubmitting={submitFeedback.isPending}
+              />
+            </section>
           )}
 
           <section className="cv-card">
