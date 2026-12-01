@@ -4,7 +4,7 @@ import time
 
 from sqlalchemy import text
 
-from app.core.database import AsyncSessionLocal
+from app.core import database
 
 _TTL = 60.0
 _cache: dict = {"at": -_TTL, "values": {}}
@@ -15,7 +15,8 @@ async def int_setting(key: str, default: int, minimum: int = 0) -> int:
     now = time.monotonic()
     if now - _cache["at"] >= _TTL:
         try:
-            async with AsyncSessionLocal() as db:
+            # looked up per call, not imported by name: tests swap in their own session factory
+            async with database.AsyncSessionLocal() as db:
                 rows = await db.execute(text("SELECT key, value FROM platform_settings"))
                 _cache["values"] = {r.key: r.value for r in rows}
             _cache["at"] = now
