@@ -17,6 +17,7 @@ from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 
 from worker import maintenance  # noqa: E402
+from worker.archive import chain  # noqa: E402
 
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="needs TEST_DATABASE_URL (disposable PostgreSQL)")
@@ -28,6 +29,8 @@ OLD = NOW - timedelta(days=400)
 SCHEMA = """
 CREATE TABLE cases (id uuid PRIMARY KEY, status varchar(30) NOT NULL, alert_id uuid);
 CREATE TABLE alerts (id uuid PRIMARY KEY, status varchar(20) NOT NULL, created_at timestamptz);
+CREATE TABLE alert_notes (id uuid PRIMARY KEY, alert_id uuid REFERENCES alerts(id) ON DELETE CASCADE,
+                          content text, created_at timestamptz);
 CREATE TABLE case_alerts (case_id uuid REFERENCES cases(id) ON DELETE CASCADE,
                           alert_id uuid REFERENCES alerts(id) ON DELETE CASCADE, PRIMARY KEY (case_id, alert_id));
 ALTER TABLE cases ADD FOREIGN KEY (alert_id) REFERENCES alerts(id) ON DELETE SET NULL;
@@ -156,3 +159,55 @@ async def test_zero_keeps_everything(db):
     assert sum((await maintenance.purge_tables()).values()) == 0
     assert await maintenance._purge_alerts(0) == 0
     assert len(await ids(db, "fim_events")) == 1 and len(await ids(db, "agent_tasks")) == 1
+
+
+async def _three_old_alerts(db):
+    a = [uuid4() for _ in range(3)]
+    for i in a:
+        await db("INSERT INTO alerts VALUES (:i, 'closed', :t)", i=i, t=OLD)
+    for n in range(2):
+        await db("INSERT INTO alert_notes VALUES (:i, :a, :c, :t)", i=uuid4(), a=a[0], c=f"note {n}",
+                 t=OLD + timedelta(minutes=n))
+    return a
+
+
+async def test_alerts_are_archived_with_notes_before_delete(db, tmp_path):
+    a = await _three_old_alerts(db)
+
+    n = await maintenance._purge_alerts(30, archive_root=tmp_path)
+
+    rows = [r for s in chain.sums(tmp_path, "alerts") for r in chain.read(s)]
+    assert n == 3 and {r["id"] for r in rows} == {str(i) for i in a}
+    assert len(next(r for r in rows if r["notes"])["notes"]) == 2
+    assert chain.sums(tmp_path, "alerts")[0].day == datetime.now(timezone.utc).date()
+    assert await ids(db, "alerts") == set()
+
+
+async def test_alert_write_failure_deletes_nothing(db, tmp_path, monkeypatch):
+    a = await _three_old_alerts(db)
+
+    async def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(maintenance.chain, "write", boom)
+    with pytest.raises(OSError):
+        await maintenance._purge_alerts(30, archive_root=tmp_path)
+
+    assert await ids(db, "alerts") == {str(i) for i in a}
+
+
+async def test_alert_reopened_between_select_and_delete_is_kept(db, tmp_path, monkeypatch):
+    a = await _three_old_alerts(db)
+    real = chain.write
+
+    async def reopen_then_return(*args, **kwargs):
+        out = await real(*args, **kwargs)
+        await db("UPDATE alerts SET status = 'investigating' WHERE id = :i", i=a[1])
+        return out
+
+    monkeypatch.setattr(maintenance.chain, "write", reopen_then_return)
+
+    n = await maintenance._purge_alerts(30, archive_root=tmp_path)
+
+    assert n == 2 and await ids(db, "alerts") == {str(a[1])}
+    assert str(a[1]) not in db.iocs
