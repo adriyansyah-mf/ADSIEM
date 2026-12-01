@@ -46,6 +46,9 @@ const SETTING_LABELS: Record<string, string> = {
   retention_alerts_days: 'Alert Retention (days)',
   retention_telemetry_days: 'Host Telemetry Retention (days)',
   retention_jobs_days: 'Finished Jobs Retention (days)',
+  archive_enabled: 'Archive Logs and Alerts',
+  retention_archive_days: 'Archive Retention (days)',
+  retention_restored_days: 'Restored Logs Kept (days)',
   smtp_enabled: 'Email Notifications',
   smtp_host: 'SMTP Host',
   smtp_port: 'SMTP Port',
@@ -96,6 +99,9 @@ const SETTING_HINTS: Record<string, string> = {
   retention_alerts_days: 'Delete closed or resolved alerts older than N days. Alerts of a case that is not resolved or closed yet are kept. 0 = keep forever.',
   retention_telemetry_days: 'Delete FIM events, lateral movement edges, resolved vulnerabilities, UEBA anomalies outside active cases and older hygiene snapshots (the newest per host stays) older than N days. 0 = keep forever.',
   retention_jobs_days: 'Delete finished agent tasks, flows, SOAR runs, retro-hunts and webhook deliveries older than N days. Audit logs are never deleted. 0 = keep forever.',
+  archive_enabled: 'Before logs and closed alerts are deleted they are written to compressed, checksum-chained daily files in BACKUP_DIR/archive (true / false). Copy that directory off the host. Restore a day with: docker compose exec worker python -m worker.archive restore YYYY-MM-DD',
+  retention_archive_days: 'Delete archive files older than N days. 0 = keep forever. Verify the files with: docker compose exec worker python -m worker.archive verify',
+  retention_restored_days: 'Logs restored from the archive stay searchable for N days, then are deleted again.',
   smtp_enabled: 'Send email notifications for new alerts (true / false)',
   smtp_host: 'Hostname or IP of your SMTP server',
   smtp_port: 'SMTP port — typically 587 (STARTTLS) or 465 (SSL)',
@@ -429,7 +435,7 @@ function sectionOf(key: string): SectionKey {
   // case_ settings first: case_ioc_exclusions / case_ioc_window_days would match the intel regex (ioc_)
   if (/^case_/.test(key)) return 'detection'
   if (/(virustotal|malwarebazaar|abusech|abuseipdb|otx|urlhaus|phishtank|feed|threat|ioc_|ti_|web_block|malware_hash)/.test(key)) return 'intel'
-  if (/^(retention_|es_disk|evidence_|storage)/.test(key)) return 'data'
+  if (/^(retention_|archive_|es_disk|evidence_|storage)/.test(key)) return 'data'
   if (/^(case_|bruteforce|agent_|retro_hunt|alert_|rule_|ueba|sigma)/.test(key)) return 'detection'
   return 'other'
 }

@@ -282,9 +282,9 @@ async def test_retention_deletes_indicator_docs_of_purged_alerts(monkeypatch):
 
     monkeypatch.setattr(maintenance, "AsyncSessionLocal", Session)
     monkeypatch.setattr(alert_iocs, "delete_for_alerts", delete_for_alerts)
-    assert await maintenance._purge_alerts(180) == 2
+    assert await maintenance._purge_alerts(180, archive_root=None) == 2
     assert deleted == [str(i) for i in ids]
-    assert await maintenance._purge_alerts(0) == 0
+    assert await maintenance._purge_alerts(0, archive_root=None) == 0
 
 
 async def test_index_docs_returns_zero_on_success(es):

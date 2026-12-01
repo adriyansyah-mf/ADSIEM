@@ -475,6 +475,8 @@ model to keep inference on-prem.
   being worked), host telemetry (FIM, lateral edges, resolved vulnerabilities, UEBA anomalies,
   old hygiene snapshots) and finished jobs (agent tasks, flows, SOAR runs, retro-hunts, webhook
   deliveries). Audit logs are never deleted. Plus an hourly Elasticsearch disk guard.
+  Logs and closed alerts are written to a checksummed gzip archive in `BACKUP_DIR/archive` before
+  they are deleted (`python -m worker.archive verify|restore`, see `docs/operations/backup-restore.md`).
 - **Rule quality** (`/rule-quality`): per rule, how often it fires, how often analysts close
   it as a false positive, and when it last fired. Override a rule's level, and give
   suppressions an expiry with a hit count.

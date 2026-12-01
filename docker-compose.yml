@@ -240,6 +240,7 @@ services:
       - ./decoders:/app/decoders:ro
       - ./rules:/app/rules:ro
       - ./mmdb:/app/mmdb:ro
+      - ${BACKUP_DIR:-./backups}/archive:/archive
     depends_on:
       postgres:
         condition: service_healthy

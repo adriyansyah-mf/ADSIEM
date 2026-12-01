@@ -6,13 +6,21 @@ Alerts are deleted only when closed/resolved and not part of a case that is
 still being worked (open, in_review, escalated). Cases themselves, and what
 cascades from them (investigations, notes, tasks), are kept."""
 import asyncio
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from uuid import UUID
 
 import structlog
 from sqlalchemy import text
 
 from worker import alert_iocs, es_client, es_snapshots
+from worker import config
+from worker.archive import chain
+from worker.archive import run as archive_run
+from worker.archive.es import purge_restored
+from worker.archive.lock import archive_lock
 from worker.database import AsyncSessionLocal
 from worker.settings_cache import get_setting
 
@@ -87,25 +95,89 @@ async def _purge_logs(days: int) -> int:
     return await delete_before(es_client._get_client(), _cutoff(days))
 
 
-async def _purge_alerts(days: int) -> int:
+ALERT_DOC = (
+    "to_jsonb(alerts) || jsonb_build_object('notes', COALESCE(("
+    "SELECT jsonb_agg(to_jsonb(n) ORDER BY n.created_at) FROM alert_notes n"
+    " WHERE n.alert_id = alerts.id), '[]'::jsonb))"
+)
+
+
+def _docs(rows) -> list[dict]:
+    return [json.loads(r[1]) for r in rows]
+
+
+async def _purge_alerts(days: int, *, archive_root: Path | None) -> int:
     """Closed/resolved alerts older than `days` outside active cases, with their
-    alert_iocs documents."""
+    alert_iocs documents. With `archive_root`, they are first written (with their
+    notes) to today's `alerts` archive file; if that fails nothing is deleted."""
     if days <= 0:
         return 0
-    deleted: list[str] = []
-    while True:
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(text(
-                "DELETE FROM alerts WHERE id IN ("
-                f"SELECT id FROM alerts WHERE {ALERT_WHERE} LIMIT :n) RETURNING id"),
-                {"cutoff": _cutoff(days), "n": BATCH})
-            ids = [str(i) for i in result.scalars().all()]
-            await db.commit()
-        deleted += ids
-        if len(ids) < BATCH:
-            break
+    cutoff = _cutoff(days)
+    if archive_root is None:
+        deleted = await _delete_alerts(cutoff, None)
+    else:
+        selected: list[str] = []
+
+        async def pages():
+            after = None
+            while True:
+                clause = "" if after is None else " AND alerts.id > CAST(:after AS uuid)"
+                async with AsyncSessionLocal() as db:
+                    rows = (await db.execute(text(
+                        f"SELECT id::text, ({ALERT_DOC})::text FROM alerts"
+                        f" WHERE {ALERT_WHERE}{clause} ORDER BY alerts.id LIMIT :n"),
+                        {"cutoff": cutoff, "n": BATCH, **({} if after is None else {"after": after})}
+                    )).all()
+                if not rows:
+                    return
+                selected.extend(r[0] for r in rows)
+                after = rows[-1][0]
+                yield await asyncio.to_thread(_docs, rows)  # a page of alerts and notes is big: off the loop
+                if len(rows) < BATCH:
+                    return
+
+        # a first empty page yields nothing, and chain.write is only for real work
+        gen = pages()
+        first = await anext(gen, None)
+        if first is None:
+            return 0
+
+        async def with_first():
+            yield first
+            async for page in gen:
+                yield page
+
+        await chain.write(archive_root, "alerts", datetime.now(timezone.utc).date(),
+                          with_first(), lambda r: r["created_at"])
+        deleted = await _delete_alerts(cutoff, selected)
     await alert_iocs.delete_for_alerts(deleted)
     return len(deleted)
+
+
+async def _delete_alerts(cutoff: datetime, ids: list[str] | None) -> list[str]:
+    """Delete alerts. `ids` None: any qualifying alert (no archive). Otherwise exactly
+    those, still qualifying: an alert reopened since the select is kept."""
+    deleted: list[str] = []
+    if ids is None:
+        while True:
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(text(
+                    "DELETE FROM alerts WHERE id IN ("
+                    f"SELECT id FROM alerts WHERE {ALERT_WHERE} LIMIT :n) RETURNING id"),
+                    {"cutoff": cutoff, "n": BATCH})
+                got = [str(i) for i in result.scalars().all()]
+                await db.commit()
+            deleted += got
+            if len(got) < BATCH:
+                return deleted
+    for i in range(0, len(ids), BATCH):
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(text(
+                f"DELETE FROM alerts WHERE id = ANY(CAST(:ids AS uuid[])) AND {ALERT_WHERE} RETURNING id"),
+                {"ids": [UUID(x) for x in ids[i:i + BATCH]], "cutoff": cutoff})
+            deleted += [str(x) for x in result.scalars().all()]
+            await db.commit()
+    return deleted
 
 
 async def _purge_table(rule: Retention, days: int) -> int:
@@ -135,29 +207,69 @@ async def purge_tables() -> dict[str, int]:
     return out
 
 
+async def _snapshot_status() -> dict:
+    """Re-assert the snapshot repository/policy (a recreated cluster heals) and
+    report how fresh the last snapshot is."""
+    try:
+        if await es_snapshots.ensure(es_client._get_client()):
+            return await es_snapshots.last_status(es_client._get_client())
+    except Exception as snap_exc:  # noqa: BLE001
+        log.warning("es_snapshot_check_failed", error=str(snap_exc))
+    return {}
+
+
+async def _step(name: str, coro, default=0):
+    """An archive housekeeping step that fails must not stop the table purges."""
+    try:
+        return await coro
+    except Exception as exc:  # noqa: BLE001
+        log.error("maintenance_step_failed", step=name, error=str(exc))
+        return default
+
+
+async def maintenance_run() -> dict:
+    """One pass: archive and purge logs and alerts, expire restored logs and old
+    archive files, check the chain, purge tables. With archive_enabled=false it is
+    exactly the retention of #328: no files, no gate."""
+    logs_days = await _days("retention_logs_days", "90")
+    alerts_days = await _days("retention_alerts_days", "180")
+    out: dict = {}
+    if not await archive_run.enabled():
+        out["logs_deleted"] = await _purge_logs(logs_days)
+        out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=None)
+    else:
+        now = datetime.now(timezone.utc)
+        root = Path(config.ARCHIVE_DIR)
+        client = es_client._get_client()
+        step = await _step("archive", archive_run.archive_and_purge(client, now),
+                           {"days_written": 0, "logs_deleted": 0, "late_parts": 0})
+        out.update(logs_deleted=step["logs_deleted"], archive_days_written=step["days_written"],
+                   archive_late_parts=step["late_parts"])
+        usable = archive_run.root_usable(root)
+        out["alerts_deleted"] = 0
+        if usable:  # closed alerts leave Postgres only after they are in the archive
+            try:
+                async with archive_lock(root, "alerts"):
+                    out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=root)
+            except Exception as exc:  # noqa: BLE001 - nothing was deleted; the rest of the run goes on
+                await archive_run._failed(chain="alerts", reason=str(exc) or type(exc).__name__)
+        out["restored_deleted"] = await _step(
+            "restored", purge_restored(client, await _days("retention_restored_days", "7")))
+        if usable:
+            out["archive_files_pruned"] = await _step("prune", archive_run.prune_archive(root, now, client))
+            await _step("check_links", archive_run.check_links(root, now))
+    out["rows_deleted"] = {k: v for k, v in (await purge_tables()).items() if v}
+    snap = await _snapshot_status()
+    out["snapshot_last_success"] = snap.get("last_success")
+    out["snapshot_last_failure"] = snap.get("last_failure")
+    return out
+
+
 async def maintenance_loop() -> None:
     await asyncio.sleep(300)  # wait 5 min after startup before first run
     while True:
         try:
-            n_logs = await _purge_logs(await _days("retention_logs_days", "90"))
-            n_alrt = await _purge_alerts(await _days("retention_alerts_days", "180"))
-            tables = await purge_tables()
-
-            # re-assert the snapshot repository/policy (a recreated cluster heals) and
-            # report how fresh the last snapshot is
-            snap: dict = {}
-            try:
-                if await es_snapshots.ensure(es_client._get_client()):
-                    snap = await es_snapshots.last_status(es_client._get_client())
-            except Exception as snap_exc:  # noqa: BLE001
-                log.warning("es_snapshot_check_failed", error=str(snap_exc))
-
-            log.info("maintenance_done",
-                     logs_deleted=n_logs,
-                     alerts_deleted=n_alrt,
-                     rows_deleted={k: v for k, v in tables.items() if v},
-                     snapshot_last_success=snap.get("last_success"),
-                     snapshot_last_failure=snap.get("last_failure"))
+            log.info("maintenance_done", **await maintenance_run())
         except Exception as exc:
             log.error("maintenance_error", error=str(exc))
 

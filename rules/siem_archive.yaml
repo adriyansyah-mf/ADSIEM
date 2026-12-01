@@ -1,0 +1,59 @@
+title: Log Archive Write Failed
+id: rule-siem-archive-failed
+description: >-
+  The daily archive of logs or closed alerts could not be written (reason and
+  day are in the event: a full or missing archive directory, or the archived
+  record count did not match Elasticsearch). While the archive fails, logs
+  newer than the last archived day are not purged and closed alerts are kept,
+  so the disk keeps filling. Check that BACKUP_DIR/archive is mounted
+  read-write at /archive in the worker and has free space, then read the
+  worker log for archive_failed (worker/archive/run.py).
+logsource:
+  product: siem
+  service: agent
+detection:
+  failed:
+    event.action: archive_failed
+  condition: failed
+level: high
+tags:
+  - attack.impact
+---
+title: Logs Deleted Without Archive (Backup Disk Full)
+id: rule-siem-archive-skipped-disk-full
+description: >-
+  Elasticsearch was near its flood stage and the disk guard deleted the
+  oldest day of logs, but the backup disk had no room to archive that day
+  first. Those logs are gone and cannot be restored from the archive. Free
+  or add space on BACKUP_DIR, or shorten retention_archive_days, so the next
+  days are archived before they are deleted (worker/es_disk_guard.py).
+logsource:
+  product: siem
+  service: agent
+detection:
+  skipped:
+    event.action: archive_skipped_disk_full
+  condition: skipped
+level: high
+tags:
+  - attack.impact
+---
+title: Log Archive Chain Broken
+id: rule-siem-archive-chain-broken
+description: >-
+  A file of the log or alert archive is missing or its checksum link to the
+  previous file does not match (chain and the first problem are in the
+  event). Someone removed or edited an archive file, or a disk fault lost
+  it. Run "docker compose exec worker python -m worker.archive verify" for
+  the full list, and restore the missing files from an off-host copy of
+  BACKUP_DIR (worker/archive/run.py).
+logsource:
+  product: siem
+  service: agent
+detection:
+  broken:
+    event.action: archive_chain_broken
+  condition: broken
+level: high
+tags:
+  - attack.defense_evasion

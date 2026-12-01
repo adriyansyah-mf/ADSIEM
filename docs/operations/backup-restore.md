@@ -89,6 +89,138 @@ Lines that arrived after the snapshot was taken aren't in it. Alerts in Postgres
 still point at those events, and the SOAR "alert event" step reports them as no
 longer in the index.
 
+## Log and alert archive
+
+Before logs or closed alerts are deleted, the worker writes them to gzip files
+in `BACKUP_DIR/archive` (`/archive` in the worker). Logs are archived one UTC
+day at a time once the day is finished, and are purged only after their day is
+archived. The count check happens at export: the archive file must hold as many
+documents as Elasticsearch has for the day. At purge time the gate requires the
+day's file, then compares the day's ids with Elasticsearch and exports any
+late documents as a further part before deleting. Closed alerts are written
+when retention purges them, into the file for the day the purge ran (not the
+alert's creation day); a second run on the same day writes the next part. Because purge works in whole UTC
+days, logs can live up to one day longer than `retention_logs_days`.
+
+```
+archive/2026/Nov/logs-13.ndjson.gz     one JSON document per line: {"_id": ..., "_source": ...}
+archive/2026/Nov/logs-13.sum           file, day, seq, records, first, last, sha256, previous, previous_sha256
+archive/2026/Nov/logs-13.2.ndjson.gz   a late part: lines that reached Elasticsearch after the day was archived
+archive/2026/Nov/alerts-13.ndjson.gz   alerts purged on Nov 13 (by purge day, not creation day); a second run that day adds alerts-13.2
+```
+
+Each `.sum` holds the sha256 of its `.gz` and of the previous `.sum` in the
+chain (`seq` is write order, so a late part of an old day sits at the end).
+There are two chains, `logs` and `alerts`. A `.gz` without its `.sum` does not
+exist as far as the worker is concerned.
+
+**Access.** The files hold raw logs and alerts with their notes, in clear text.
+The worker creates them with the default umask, so anyone who can read
+`BACKUP_DIR` on the host can read them. Restrict the directory to root and the
+account the worker runs as (for example `chmod 750 "$BACKUP_DIR"` with that
+group), and do the same on any copy.
+
+**Filesystem.** Every worker replica writes to the same archive. One writer at a
+time per chain is enforced with an exclusive `flock` on `archive/.lock-logs` and
+`archive/.lock-alerts`, so `BACKUP_DIR` must be a local filesystem, or one that
+honours `flock`. NFS may not: two replicas could then write the same `seq` and
+break the chain. On such storage, run one worker replica, or keep the archive on
+local disk and copy it off the host (below). The lock files are empty and safe
+to leave in place.
+
+### Verify
+
+```bash
+docker compose exec worker python -m worker.archive verify                 # reads every .gz, checks the hashes
+docker compose exec worker python -m worker.archive verify --links-only    # links between .sum files only (what the daily run does)
+```
+
+It prints the anchor (the oldest file still in the chain) for each chain, every
+problem, and every day of the logs chain missing between the anchor and
+yesterday. Exit code 1 on any problem. A missing day is printed as
+`warning: missing day <date>` and does not change the exit code: a day with
+no logs is never archived, and yesterday has no file until the maintenance run
+after 02:00 UTC, so treating them as failures would raise false alarms. Look at
+the warnings for a stretch of days you expected to have logs. The daily maintenance run checks the
+links and raises the health event `archive_chain_broken` (SIEM rule
+`rule-siem-archive-chain-broken`) on a break. Pruning moves the anchor forward,
+which is not a break.
+
+### Restore a day of logs
+
+```bash
+docker compose exec worker python -m worker.archive restore 2026-11-13
+```
+
+This re-indexes that day into `logs` under the original `_id`s, so running it
+twice is safe, and prints `restored <n> documents from <k> files`. Every
+restored document carries `restored_at`: normal retention never counts or
+deletes it, and the maintenance run deletes it again `retention_restored_days`
+after `restored_at`. Restore covers logs only. Alerts are read from the files, as below.
+
+Restoring a day that is still in Elasticsearch overwrites those documents in
+place (same `_id`) and marks them restored too. They then leave with the
+restored documents, `retention_restored_days` after the restore, which can be
+sooner than `retention_logs_days` would have removed them. Nothing is lost: the
+archive still holds them, and a further restore brings them back.
+
+Do not count on the Elasticsearch disk guard to free restored documents. It
+picks what to delete by the oldest log that is *not* restored, so a restored day
+newer than that is reached only after older live days are gone, and with only
+restored documents left it deletes nothing and reports `blocked`. The
+maintenance run's restored-log expiry is what frees them. If a large restore
+fills the disk, lower `retention_restored_days` or delete the restored
+documents by hand.
+
+### Read a day without Elasticsearch
+
+```bash
+zcat archive/2026/Nov/logs-13.ndjson.gz | jq -c 'select(._source.raw_message | test("failed"))'
+zcat archive/2026/Nov/alerts-13.ndjson.gz | jq .   # alerts purged on Nov 13, whatever day they were raised
+```
+
+Include the `logs-13.N` and `alerts-13.N` further parts of the same day if there are any.
+
+### What the chain proves
+
+It detects a file that was edited, removed or swapped, and a gap in the chain.
+It does **not** stop someone who can write to the archive directory and rewrites
+every file from that day on, with new hashes. Nothing is signed with a key kept
+elsewhere. For protection against that, copy the archive off the host to
+storage the host cannot write to (see below) and compare.
+
+### Settings
+
+Under **Settings**, "Data & retention":
+
+| Setting | Default | |
+|---|---|---|
+| `archive_enabled` | `true` | `false` = retention as before, no archive and no gate. Any value but `false` counts as on |
+| `retention_archive_days` | `365` | archive files older than this are deleted (0 = forever). Log days still in Elasticsearch are never pruned; alert files are pruned by age only |
+| `retention_restored_days` | `7` | restored logs are deleted again after this many days (0 = until deleted by hand) |
+| `ARCHIVE_DIR` (worker) | `/archive` | where the worker reads and writes the archive. The compose mount is `${BACKUP_DIR:-./backups}/archive:/archive` |
+
+### When the archive fails
+
+| Health event | Meaning | What happens to data |
+|---|---|---|
+| `archive_failed` | a day could not be archived (directory missing or read-only, disk full, count mismatch). `reason=backup_disk_low`: the backup disk lacked room for the next day (its estimate plus 1 GiB), so the backfill stopped. `chain=alerts`: closed alerts could not be archived | logs newer than the last archived day are not purged and closed alerts are kept, so Elasticsearch and Postgres keep growing. Fix the cause: the next daily run retries |
+| `archive_skipped_disk_full` | the Elasticsearch disk guard had to free space and the backup disk had no room (the day's estimate plus 1 GiB) | the oldest day was deleted **without** an archive copy and cannot be restored. Free space on `BACKUP_DIR` |
+| `archive_chain_broken` | the daily link check found a missing or altered `.sum` | nothing is deleted because of it. Run `verify` to see which file |
+
+Each one raises a SIEM alert at level `high` (`rules/siem_archive.yaml`). The
+hourly disk guard archives the oldest day before it deletes it. If archiving
+fails for any other reason it still deletes, because a full Elasticsearch disk
+stops ingest, and reports `archive_failed`. That includes `reason=lock_timeout`:
+another replica held the logs chain for more than 300 seconds.
+
+### Copy it off the host
+
+The archive lives in `BACKUP_DIR`, so the advice at the top applies: copy
+`BACKUP_DIR` off the host (rsync, restic, rclone). Archive files are never
+modified once written, so incremental copies are cheap. Keep the off-host copy
+out of reach of the host's credentials, or the chain proves less.
+
 ## On a new host
 
 1. Copy the repository and `BACKUP_DIR`.

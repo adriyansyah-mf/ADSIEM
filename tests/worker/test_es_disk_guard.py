@@ -153,3 +153,180 @@ def test_health_events_raise_alerts(event, title, level):
     view = dict(fields, raw_message=line, log_type="siem_agent", hostname="elasticsearch")
     got = {m["title"]: m["level"] for m in _LOOP.run_until_complete(sig.evaluate(view))}
     assert got.get(title) == level
+
+
+# --- the archive hook ---------------------------------------------------------
+
+def _run_hook(es: FakeES, hook, max_days=3):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(es.handler), base_url="http://es") as client:
+            return await guard_mod.guard(client, 85.0, 3, max_days=max_days, now=NOW, before_delete=hook)
+    return _LOOP.run_until_complete(go())
+
+
+def test_guard_calls_hook_before_each_delete():
+    es = FakeES(days=10)
+    seen = []
+
+    async def hook(day):
+        seen.append((day, es.calls.count("POST /logs/_delete_by_query")))
+    result = _run_hook(es, hook)
+    assert result["days_deleted"] == 3
+    oldest = (NOW - timedelta(days=9)).date()
+    assert [d for d, _ in seen] == [oldest + timedelta(days=i) for i in range(3)]
+    assert [n for _, n in seen] == [0, 1, 2]  # each call precedes its own delete
+
+
+def test_hook_error_does_not_stop_delete():
+    es = FakeES(days=10)
+
+    async def hook(day):
+        raise RuntimeError("boom")
+    result = _run_hook(es, hook)
+    assert result["status"] == "freed" and result["days_deleted"] == 3
+
+
+class _HookES:
+    """ES calls archive_before_delete makes: stats, total count, day count."""
+
+    def __init__(self, store=8 * 2**30, day=100, total=1000):
+        self.store, self.day, self.total = store, day, total
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/logs/_stats/store":
+            return httpx.Response(200, json={"_all": {"primaries": {"store": {"size_in_bytes": self.store}}}})
+        if request.url.path == "/logs/_count":
+            body = json.loads(request.content or b"{}")
+            return httpx.Response(200, json={"count": self.day if "filter" in json.dumps(body) else self.total})
+        raise AssertionError(request.url.path)
+
+
+def _archive(monkeypatch, tmp_path, free, es=None, usable=True, export=None):
+    from worker.archive import es as arch_es, run as arun
+    from worker import config
+    monkeypatch.setattr(config, "ARCHIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(arun, "root_usable", lambda root: usable)
+    monkeypatch.setattr("shutil.disk_usage", lambda p: type("U", (), {"free": free})())
+    events, exported = [], []
+    async def report(event, **f):
+        events.append((event, f))
+    async def export_day(root, client, day):
+        exported.append(day)
+    monkeypatch.setattr(arun, "report", report)
+    monkeypatch.setattr(arun, "export_day", export or export_day)
+    es = es or _HookES()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(es.handler), base_url="http://es") as client:
+            monkeypatch.setattr(guard_mod.es_client, "_get_client", lambda: client)
+            await arun.archive_before_delete(datetime(2026, 11, 6, tzinfo=timezone.utc).date())
+    _LOOP.run_until_complete(go())
+    return events, exported
+
+
+def test_archive_skipped_when_backup_disk_lacks_room(tmp_path, monkeypatch):
+    # estimate = 8 GiB * 100/1000 / 8 = 0.1 GiB; free is 100 MB: not enough with the 1 GiB margin
+    events, exported = _archive(monkeypatch, tmp_path, free=100 * 10**6)
+    assert exported == []
+    assert events[0][0] == "archive_skipped_disk_full"
+    assert events[0][1]["day"] == "2026-11-06" and events[0][1]["estimate_bytes"] == 2**30 // 10
+
+
+def test_archives_when_there_is_room(tmp_path, monkeypatch):
+    events, exported = _archive(monkeypatch, tmp_path, free=5 * 2**30)
+    assert events == [] and len(exported) == 1
+
+
+def test_archive_failure_reports_archive_failed(tmp_path, monkeypatch):
+    async def boom(root, client, day):
+        raise RuntimeError("disk exploded")
+    events, _ = _archive(monkeypatch, tmp_path, free=5 * 2**30, export=boom)
+    assert events == [("archive_failed", {"day": "2026-11-06", "reason": "disk exploded"})]
+
+
+def test_unusable_archive_dir_reports(tmp_path, monkeypatch):
+    events, exported = _archive(monkeypatch, tmp_path, free=5 * 2**30, usable=False)
+    assert exported == [] and events == [("archive_failed", {"reason": "archive_dir_unavailable", "day": "2026-11-06"})]
+
+
+def test_a_day_with_a_file_gets_export_late_not_a_count_check(tmp_path, monkeypatch):
+    from worker.archive import run as arun
+    late = []
+
+    async def export_late(root, client, day):
+        late.append(day)
+
+    async def sums(root, day):
+        return ["a file"]
+    monkeypatch.setattr(arun, "export_late", export_late)
+    monkeypatch.setattr(arun, "_day_sums", sums)
+    events, exported = _archive(monkeypatch, tmp_path, free=0)
+    assert len(late) == 1 and exported == [] and events == []
+
+
+def test_hook_gives_up_on_a_held_lock_and_the_guard_still_deletes(tmp_path, monkeypatch):
+    from worker import config
+    from worker.archive import run as arun
+    from worker.archive.lock import archive_lock
+    monkeypatch.setattr(config, "ARCHIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(arun, "LOCK_TIMEOUT", 0.2)
+    events = []
+
+    async def report(event, **f):
+        events.append((event, f))
+    monkeypatch.setattr(arun, "report", report)
+    es = FakeES(days=10)
+
+    async def go():
+        async with archive_lock(tmp_path, "logs"):  # a backfill elsewhere holds it
+            async with httpx.AsyncClient(transport=httpx.MockTransport(es.handler), base_url="http://es") as client:
+                return await guard_mod.guard(client, 85.0, 3, max_days=3, now=NOW,
+                                             before_delete=arun.archive_before_delete)
+    result = _LOOP.run_until_complete(go())
+    assert result["days_deleted"] == 3
+    oldest = (NOW - timedelta(days=9)).date()
+    assert events == [("archive_failed", {"reason": "lock_timeout", "day": (oldest + timedelta(days=i)).isoformat()})
+                      for i in range(3)]
+
+
+def test_default_lock_timeout_is_300s():
+    from worker.archive import run as arun
+    assert arun.LOCK_TIMEOUT == 300
+
+
+@pytest.mark.parametrize("enabled,expect_hook", [("raise", False), (True, True), (False, False)])
+def test_loop_passes_the_hook_only_when_archive_enabled(monkeypatch, enabled, expect_hook):
+    from worker.archive import run as arun
+    calls = []
+
+    async def fake_guard(client, threshold, keep_days, **kw):
+        calls.append(kw.get("before_delete"))
+        return {"status": "ok"}
+
+    async def fake_enabled():
+        if enabled == "raise":
+            raise RuntimeError("settings down")
+        return enabled
+
+    async def fake_setting(key, default=None):
+        return "85" if "percent" in key else "3"
+
+    class Stop(BaseException):
+        pass
+
+    sleeps = []
+
+    async def fake_sleep(n):
+        sleeps.append(n)
+        if len(sleeps) >= 2:  # the startup delay, then the end of the first iteration
+            raise Stop
+
+    monkeypatch.setattr(guard_mod, "guard", fake_guard)
+    monkeypatch.setattr(guard_mod, "get_setting", fake_setting)
+    monkeypatch.setattr(guard_mod.es_client, "_get_client", lambda: object())
+    monkeypatch.setattr(guard_mod.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(arun, "enabled", fake_enabled)
+    with pytest.raises(Stop):
+        _LOOP.run_until_complete(guard_mod.es_disk_guard_loop())
+    assert len(calls) == 1
+    assert (calls[0] is arun.archive_before_delete) == expect_hook and (calls[0] is not None) == expect_hook
