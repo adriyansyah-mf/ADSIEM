@@ -61,3 +61,4 @@ REDIS_STREAM_MAXLEN: int = int(os.environ.get("REDIS_STREAM_MAXLEN", "2000000"))
 # latency is roughly backlog / worker throughput, so keep this small (2000 is
 # about 1-2 minutes at 20-40 entries/s; 20000 meant ~14 minutes).
 DISPATCH_MAX_BACKLOG: int = int(os.environ.get("EVIDENCE_DISPATCH_MAX_BACKLOG", "2000"))
+ARCHIVE_DIR: str = os.environ.get("ARCHIVE_DIR", "/archive")
