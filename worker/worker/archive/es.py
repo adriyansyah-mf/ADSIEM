@@ -154,6 +154,14 @@ async def restore_day(root: Path, client: httpx.AsyncClient, day: date) -> int:
     return total
 
 
+async def delete_day(client: httpx.AsyncClient, day: date) -> int:
+    """Delete the day's documents (never restored ones) and nothing outside its bounds."""
+    out = await run_task(client, f"/{es_client.LOGS_INDEX}/_delete_by_query",
+                         params={"conflicts": "proceed", "slices": "auto"},
+                         json={"query": _query(day)})
+    return int(out.get("deleted", 0))
+
+
 async def purge_restored(client: httpx.AsyncClient, days: int) -> int:
     """Delete restored documents older than `days` (0 or less keeps them)."""
     if days <= 0:

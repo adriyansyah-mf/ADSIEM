@@ -236,7 +236,8 @@ async def maintenance_run() -> dict:
         now = datetime.now(timezone.utc)
         root = Path(config.ARCHIVE_DIR)
         client = es_client._get_client()
-        step = await archive_run.archive_and_purge(client, now)  # reports an unusable root itself
+        step = await _step("archive", archive_run.archive_and_purge(client, now),
+                           {"days_written": 0, "logs_deleted": 0, "late_parts": 0})
         out.update(logs_deleted=step["logs_deleted"], archive_days_written=step["days_written"],
                    archive_late_parts=step["late_parts"])
         usable = archive_run.root_usable(root)
@@ -247,8 +248,8 @@ async def maintenance_run() -> dict:
         out["restored_deleted"] = await _step(
             "restored", purge_restored(client, await _days("retention_restored_days", "7")))
         if usable:
-            out["archive_files_pruned"] = await _step("prune", archive_run.prune_archive(root, now))
-            await _step("check_links", archive_run.check_links(root))
+            out["archive_files_pruned"] = await _step("prune", archive_run.prune_archive(root, now, client))
+            await _step("check_links", archive_run.check_links(root, now))
     out["rows_deleted"] = {k: v for k, v in (await purge_tables()).items() if v}
     snap = await _snapshot_status()
     out["snapshot_last_success"] = snap.get("last_success")

@@ -49,9 +49,11 @@ class FakeES(BaseES):
                 gone = [i for i, s in self.docs.items()
                         if "restored_at" in s and datetime.fromisoformat(s["restored_at"]) < cut]
             else:
-                cut = datetime.fromisoformat(q["bool"]["filter"][0]["range"]["created_at"]["lt"])
+                rng = q["bool"]["filter"][0]["range"]["created_at"]
+                cut = datetime.fromisoformat(rng["lt"])
+                lo = datetime.fromisoformat(rng["gte"]) if "gte" in rng else datetime.min.replace(tzinfo=timezone.utc)
                 keep = any(m.get("exists", {}).get("field") == "restored_at" for m in q["bool"]["must_not"])
-                gone = [i for i, s in self.docs.items() if datetime.fromisoformat(s["created_at"]) < cut
+                gone = [i for i, s in self.docs.items() if lo <= datetime.fromisoformat(s["created_at"]) < cut
                         and not (keep and "restored_at" in s)]
             for i in gone:
                 del self.docs[i]
@@ -161,19 +163,86 @@ def test_bad_archive_days_keeps_files(env, monkeypatch):
     env.settings["retention_archive_days"] = "abc"
     called = []
     monkeypatch.setattr(chain, "prune", lambda *a, **k: called.append(a) or 0)
-    assert go(arun.prune_archive(env.root, NOW)) == 0 and called == []
+    client = FakeES({}).client()  # no logs left: no clamp
+    assert go(arun.prune_archive(env.root, NOW, client)) == 0 and called == []
     env.settings["retention_archive_days"] = "0"
-    assert go(arun.prune_archive(env.root, NOW)) == 0 and called == []
+    assert go(arun.prune_archive(env.root, NOW, client)) == 0 and called == []
     env.settings["retention_archive_days"] = "10"
-    go(arun.prune_archive(env.root, NOW))
+    go(arun.prune_archive(env.root, NOW, client))
     assert len(called) == 2 and called[0][2] == date(2026, 11, 6)  # both chains, today - 10 days
+
+
+def test_prune_never_passes_the_oldest_log_in_es(env, monkeypatch):
+    env.settings["retention_archive_days"] = "1"
+    called = []
+    monkeypatch.setattr(chain, "prune", lambda *a, **k: called.append(a) or 0)
+    go(arun.prune_archive(env.root, NOW, FakeES({D13: 2}, restored=0).client()))
+    assert called[0][2] == D13  # today - 1 day would be D15, but D13 is still in ES
+
+
+def test_prune_skipped_when_es_unreachable(env, monkeypatch):
+    called = []
+    monkeypatch.setattr(chain, "prune", lambda *a, **k: called.append(a) or 0)
+    broken = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500)), base_url="http://es")
+    assert go(arun.prune_archive(env.root, NOW, broken)) == 0 and called == []
+
+
+def test_late_doc_in_an_already_purged_day_is_archived_before_it_goes(env):
+    es = FakeES({D13: 3}, restored=0)
+    go(arun.archive_finished_days(env.root, es.client(), NOW))
+    cutoff = datetime(2026, 11, 14, tzinfo=timezone.utc)
+    assert go(arun.purge_logs_archived(env.root, es.client(), cutoff)) == 3
+    es.add("late-1", {"created_at": _ts(D13, 9000), "raw_message": "late"})  # count 1 < 3 archived
+    assert go(arun.purge_logs_archived(env.root, es.client(), cutoff)) == 1
+    assert [s.part for s in chain.day_sums(env.root, "logs", D13)] == [1, 2]
+    assert "late-1" in {r["_id"] for r in chain.read(chain.day_sums(env.root, "logs", D13)[1])}
+    assert es.docs == {}
+
+
+def test_late_doc_is_deleted_only_after_it_is_written(env, monkeypatch):
+    es = FakeES({D13: 2}, restored=0)
+    go(arun.archive_finished_days(env.root, es.client(), NOW))
+    es.add("late-1", {"created_at": _ts(D13, 9000)})
+    seen = []
+    real = arun.delete_day
+
+    async def spy(client, day):
+        seen.append(chain.day_records(env.root, "logs", day))
+        return await real(client, day)
+
+    monkeypatch.setattr(arun, "delete_day", spy)
+    go(arun.purge_logs_archived(env.root, es.client(), datetime(2026, 11, 14, tzinfo=timezone.utc)))
+    assert seen == [3]  # the late doc was in the archive when the delete ran
+
+
+def test_delete_is_bounded_to_the_day(env):
+    es = FakeES({D13: 2, D15: 2}, restored=0)
+    go(arun.archive_finished_days(env.root, es.client(), datetime(2026, 11, 17, tzinfo=timezone.utc)))
+    es.add("early-1", {"created_at": _ts(D14, 5)})  # lands in the empty day between, unarchived
+    go(arun.purge_logs_archived(env.root, es.client(), datetime(2026, 11, 16, tzinfo=timezone.utc)))
+    assert "early-1" in es.docs and es.days_left() == {D14, D15}  # D14 has no file: gate closed, D15 kept too
+    assert go(arch_es.delete_day(es.client(), D15)) == 2  # a direct day delete never reaches D14
+    assert "early-1" in es.docs
+
+
+def test_deleting_more_than_archived_is_reported(env, monkeypatch):
+    es = FakeES({D13: 2}, restored=0)
+    go(arun.archive_finished_days(env.root, es.client(), NOW))
+
+    async def greedy(client, day):
+        return 5
+
+    monkeypatch.setattr(arun, "delete_day", greedy)
+    go(arun.purge_logs_archived(env.root, es.client(), datetime(2026, 11, 14, tzinfo=timezone.utc)))
+    assert env.events == [("archive_failed", {"day": "2026-11-13", "reason": "deleted_more_than_archived",
+                                              "shortfall": 3})]
 
 
 def test_broken_chain_reports_event(env):
     es = FakeES({D13: 2, D14: 2, D15: 2})
     go(arun.archive_finished_days(env.root, es.client(), datetime(2026, 11, 17, tzinfo=timezone.utc)))
     chain.day_sums(env.root, "logs", D14)[0].path.unlink()
-    go(arun.check_links(env.root))
+    go(arun.check_links(env.root, datetime.now(timezone.utc)))
     assert [e for e, _ in env.events] == ["archive_chain_broken"]
     assert env.events[0][1]["chain"] == "logs" and env.events[0][1]["problem"]
 
@@ -215,11 +284,11 @@ def test_maintenance_enabled_order(env, monkeypatch):
         order.append("restored")
         return 4
 
-    async def prune(root, now):
+    async def prune(root, now, client):
         order.append("prune")
         return 2
 
-    async def links(root):
+    async def links(root, now):
         order.append("links")
 
     async def tables():
