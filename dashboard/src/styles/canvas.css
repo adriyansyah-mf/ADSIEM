@@ -306,3 +306,11 @@
 .cv-icon-btn--danger:hover:not(:disabled) { background: #2A1519; color: #FFB0B8; }
 .cv-divided { background: #14171E; }
 .cv-divided > * + * { border-top: 1px solid #1E222B; }
+
+/* JSON token colours (components/JsonHighlight.tsx) */
+.jh .jh-key { color: #9DB4FF; }
+.jh .jh-str { color: #7FDCAE; }
+.jh .jh-num { color: #FFB46E; }
+.jh .jh-bool { color: #D7A6FF; }
+.jh .jh-null { color: #8A94A6; font-style: italic; }
+.jh .jh-punct { color: #6B7586; }
