@@ -157,7 +157,7 @@ Report it privately through **Security → Report a vulnerability** on this repo
 - [Architecture](#architecture)
 - [Requirements](#requirements) · [Services](#services) · [Server Installation](#server-installation)
 - [Agent Installation](#agent-installation) · [RBAC](#rbac)
-- [Adding Rules](#adding-rules) · [Adding Decoders](#adding-decoders) · [Syslog, Suricata, Zeek and OT](#syslog-suricata-zeek-and-ot)
+- [Writing Decoders and Rules](#writing-decoders-and-rules) · [Syslog, Suricata, Zeek and OT](#syslog-suricata-zeek-and-ot)
 - [Production Deployment](#production-deployment) · [Observability](#observability) · [Troubleshooting](#troubleshooting)
 - [Detection Benchmark](#detection-benchmark) · [Documentation](#documentation) · [Testing and CI](#testing-and-ci) · [Roadmap](#roadmap) · [License](#license)
 
@@ -928,127 +928,567 @@ Roles are ordered viewer < analyst < admin < superadmin. Each user belongs to on
 sees that group's agents, logs, alerts and cases; superadmin sees all. Starting an AI
 investigation needs `cases:manage` plus `agents:manage`. Accounts can enable TOTP MFA.
 
-## Adding Rules
+## Writing Decoders and Rules
 
-Rules live in `rules/*.yaml` and are auto-seeded into the database on worker startup
-(new files only — existing rules by `title` are left alone, so editing a rule in the
-dashboard after seeding won't get clobbered by a redeploy). They're plain Sigma:
+Detection is two steps, and both are YAML you can add without a rebuild:
 
-```yaml
-title: My Rule
-logsource:
-  product: linux
-detection:
-  selection:
-    event.action: login_failed
-  condition: selection
-level: medium
+```
+raw log line ──► decoder ──► flat event { "event.action": "login_failed", "source.ip": "…", … } ──► rules ──► alert
+  (log_type)    picks fields                                                                     Sigma
 ```
 
-Field names are whatever your decoder emits — this repo mostly uses ECS-style dotted
-fields (`event.action`, `user.name`, `source.ip`), **except** the `process_creation`
-logsource (from `linux_process_exec` / the eBPF monitor), which intentionally uses
-Sigma's own standard field names (`Image`, `CommandLine`, `ParentImage`, `User`,
-`ProcessId`, `ParentProcessId`) instead of ECS — that's what lets you drop in public
-SigmaHQ `process_creation` rules unmodified.
+1. A **decoder** turns one raw line into named fields. Which decoders are tried depends on
+   the line's `log_type`.
+2. A **rule** (Sigma) looks at those fields and raises an alert when it matches.
 
-Besides Sigma's own `threshold`-like correlations, rules can use an `after:` block: the rule
-fires only when at least `count` events matching `after.detection` were seen for the same
-`group_by` values within `timewindow`. For example, `rules/login_after_brute_force.yaml` fires
-on a successful login preceded by five or more failures from the same `source.ip`. Each
-sequence fires once.
+A rule can only match fields a decoder produced. Most "my rule never fires" problems are a
+field name that differs between the two.
 
-A rule only sees events from its `logsource` (`worker/worker/sigma_logsource.py` maps
-each decoder `log_type` — plus, for Windows, the event's channel and EventID — to
-Sigma's product/service/category; any other `log_type` like `fortigate_traffic` is
-read as product `fortigate`, service `traffic`). Rules without a logsource see every event.
+### Where they live and how they load
 
-### SigmaHQ ruleset
+| | Files | In the dashboard | Takes effect |
+|---|---|---|---|
+| Decoders | `decoders/*.yaml` (one decoder per file) | **Decoders → New Decoder** (Test with a raw line → Save) | worker's next reload (`RELOAD_INTERVAL`, 60 s) |
+| Rules | `rules/*.yaml` (one rule per file; a base rule and its correlation may share a file, separated by `---`) | **Rules → New Rule** (write YAML → Test → Save) | same |
 
-**Dashboard → Rules → Import SigmaHQ** downloads an official
-[SigmaHQ release](https://github.com/SigmaHQ/sigma/releases) (Core, Core+, Core++,
-Emerging Threats or All) and imports it; servers without internet access can upload
-the release zip instead. Run it again to update: rules are matched by their Sigma id,
-upstream changes are applied, and rules you edited in the dashboard are left alone.
-New rules are enabled when their level and status pass the policy you pick (default:
-high/critical, stable/test) and a log source here can feed them — cloud, macOS and
-other sources the agents don't collect are imported disabled and marked
-*not collected*.
+- **Seeding.** Files are seeded into Postgres when the worker starts, by `worker/worker/seeder.py`.
+  Seeding only adds new decoders (keyed by `name`) and new rules (keyed by `title`). It never
+  overwrites an existing row, so edits made in the dashboard survive a redeploy.
+- **Updating a shipped file.** Changing a file that was already seeded does nothing on an
+  existing install. Edit the rule in the dashboard. Or give the file a new `title` and add
+  `supersedes: <old title>` (or a list of titles), which turns the old row off once.
 
-Windows events keep their native field names (Sysmon/Security `EventData`, e.g.
-`Image`, `TargetObject`, `NewValue`), so SigmaHQ's Windows rules run unmodified.
-Compatibility is checked by replaying SigmaHQ's own regression samples — real `.evtx`
-events paired with the rule that must match — through agent formatting → decoders →
-engine (`tests/sigmahq/run.sh`, `.github/workflows/sigmahq-compat.yml`): all 3,768
-rules load and 469/471 samples give the exact expected match count (the other two
-samples hold two matching events where the reference counts one).
+### Where `log_type` comes from
 
-Also addable via API or **Dashboard → Rules → New Rule** (write YAML → Test → Save):
-```bash
-curl -X POST http://localhost/api/rules \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "title": "My Rule",
-    "content": "title: My Rule\ndetection:\n  selection:\n    event.action: login_failed\n  condition: selection\nlevel: medium",
-    "level": "medium"
-  }'
+Every line carries a `log_type`, and only decoders with that `log_type` are tried. It is set by
+the source:
+
+| Source | How `log_type` is set |
+|---|---|
+| Agent log files | `logs[].type` in the agent's `config.yaml` (e.g. `path: /var/log/auth.log`, `type: linux_auth`), or the agent's log sources page in the dashboard |
+| Agent sensors (eBPF, FIM, Windows Event Log) | fixed by the agent: `linux_process_exec`, `linux_file_event`, `windows…` |
+| Agentless syslog | the syslog source you register (**Syslog Sources**); see [Syslog, Suricata, Zeek and OT](#syslog-suricata-zeek-and-ot) |
+
+Pick `<product>_<service>` names (`myapp_access`, `acme_firewall`). The rules engine derives a
+Sigma logsource from that pattern (see [logsource](#logsource-which-events-a-rule-sees)).
+
+---
+
+### Decoders
+
+#### Common keys
+
+```yaml
+name: myapp_login_failed     # required, unique: the seeding key
+log_type: myapp_auth         # required: which lines this decoder is tried on
+type: regex                  # regex (default) | kv | json | cef
+priority: 20                 # lower is tried first; default 100
+enabled: true                # false: not loaded
+match: 'login failed'        # optional: plain substring the raw line must contain (cheap pre-filter)
 ```
 
-## Adding Decoders
+**How a decoder is chosen**
 
-Same seeding mechanism as rules, from `decoders/*.yaml`. Two types:
+- **One decoder per line.** Decoders with the line's `log_type` are tried in `priority`
+  order, lowest first, and the **first one that matches wins**. No other decoder runs on
+  that line. Give specific decoders a low number (5–20) and catch-alls a high one (90–100).
+- **When does a decoder match?**
+  - regex: the pattern is found.
+  - kv/cef: the line contains at least one pair or a CEF header.
+  - json: the line holds a JSON object and every `when` condition holds.
+- **No decoder matches.** The event has no decoded fields, and only keyword rules (which
+  search `raw_message`) can match it.
+- **Broken YAML.** A decoder whose YAML or regex is broken is skipped, so use the
+  dashboard's **Test** before saving.
+- **Every event carries these fields as well:** `log_type`, `hostname`, `group_id` and
+  `raw_message` (the original line).
 
-**regex** — named capture groups map to output fields:
+**Field naming.** Use ECS-style dotted names, so the shipped rules and dashboards work with
+your data:
+
+| Meaning | Field |
+|---|---|
+| what happened | `event.action` (`login_failed`, `login_success`, `sudo_command`, …), `event.category`, `event.outcome` |
+| who | `user.name`, `user.target.name` |
+| network | `source.ip`, `source.port`, `destination.ip`, `destination.port`, `network.protocol` |
+| process | `process.name`, `process.executable`, `process.command_line`, `process.pid`, `process.parent.name` |
+| file | `file.path`, `file.name`, `file.hash.sha256` |
+| web | `http.request.method`, `url.path`, `url.query`, `http.response.status_code`, `user_agent.original` |
+
+`url.path`, `url.query` and `url.referrer` are percent-decoded up to three times, because rules
+are written against the decoded text (`UNION SELECT`, not `UNION%20SELECT`). The original path
+stays in `url.original`.
+
+#### `type: regex`
+
+A Python regular expression (`re.search`, so it may match anywhere in the line). Named groups
+`(?P<name>…)` capture values.
+
+In `fields`, each entry is `output field: group name`. **If the value is not a group name, it
+is written as a literal**, which is how you set `event.action` and similar constants:
+
 ```yaml
-name: my_decoder
+name: ssh_accepted
 log_type: linux_auth
 type: regex
-priority: 50
-enabled: true
-pattern: 'Failed password for (?P<user>\S+) from (?P<src_ip>\S+)'
+priority: 5
+pattern: 'Accepted (?P<method>\S+) for (?P<user>\S+) from (?P<src_ip>\S+) port (?P<port>\d+)'
 fields:
-  event.action: login_failed
-  user.name: user
+  event.category: authentication   # not a group: literal
+  event.action: login_success      # literal
+  user.name: user                  # group
   source.ip: src_ip
+  source.port: port
+  auth.method: method
 ```
 
-**kv** — for `key=value` / `key="quoted value"` formatted logs (FortiGate-style, and
-what the eBPF process-exec events use):
+Tips:
+
+- Quote the pattern with single quotes in YAML so backslashes stay as written. Inside it,
+  `''` is one single quote.
+- Anchor what you can (`^`, fixed words) and prefer `\S+` / `[^"]*` over `.*`. The pattern
+  runs on every line of that `log_type`.
+- A group that is optional and did not take part in the match gives an empty value (`null`).
+- `static_fields` is ignored for regex. Put literals in `fields`.
+
+#### `type: kv`
+
+For `key=value` and `key="quoted value"` lines (FortiGate, auditd, the agent's eBPF events).
+Keys are word characters. Inside quotes, `\"` is a quote and `\\` a backslash.
+
 ```yaml
-name: my_kv_decoder
-log_type: some_log_type
+name: fortigate_traffic
+log_type: fortigate_traffic
 type: kv
 priority: 10
-fields:
-  event.action: action   # output_field: kv_key
-static_fields:
+fields:                      # output field: key in the line
+  source.ip: srcip
+  destination.ip: dstip
+  destination.port: dstport
+  event.action: action
+static_fields:               # literals
   event.category: network
 ```
 
-**json** — one JSON object per line (Suricata, Zeek, cloud and app logs). `fields` maps
-output fields to dotted paths (a list gives fallbacks), `when` selects records
-(`path: value`, `path: [a, b]`, or `path: "*"` for "exists"), and `raw_fields: true` keeps
-every source field as well. The JSON can follow a syslog header:
+Only keys listed in `fields` are copied. A listed key missing from the line is left out.
+
+#### `type: json`
+
+One JSON object per line, from the first `{`, so a syslog header before it is fine
+(`Nov 13 10:00:01 host suricata[12]: {...}`).
+
 ```yaml
 name: suricata_eve_alert
 log_type: suricata
 type: json
 priority: 10
-when:
-  event_type: alert
-fields:
+when:                        # all must hold, otherwise the next decoder is tried
+  event_type: alert          #   path == value
+  alert.severity: [1, 2]     #   any of these values
+  src_ip: "*"                #   the path exists (and is not null)
+fields:                      # output field: path, or a list of paths (first one present wins)
   source.ip: src_ip
   destination.ip: dest_ip
+  rule.name: alert.signature
+  user.name: [user.name, username, usr]
+  dns.question.name: queries.0.rrname    # a number indexes a list
+static_fields:
+  event.dataset: suricata.alert
+raw_fields: true             # also keep every source field under its own dotted name
 ```
 
-**cef** — ArcSight CEF from any vendor (`decoders/cef_generic.yaml`). For vendor-specific
-mappings, add a `type: cef` decoder with the same `log_type`, a priority below 50 and
-`match: <vendor name>`.
+- **Paths.** A path is dotted (`alert.signature`). A key that literally contains dots wins
+  over walking the path, so Zeek's flat `"id.orig_h"` works.
+- **Values.** Every output value is a string: numbers as text, `true`/`false`, and objects
+  or lists as compact JSON.
+- **`raw_fields: true`.** This keeps the source's own field names (`src_ip`, `id.orig_h`,
+  …), which is what lets SigmaHQ rules written against them match.
 
-Also addable via **Dashboard → Decoders → New Decoder** (Test with a raw log line → Save).
-Decoders and rules added in the dashboard take effect on the worker's next reload
-(`RELOAD_INTERVAL`), with no redeploy.
+#### `type: cef`
+
+ArcSight CEF from any vendor, found anywhere in the line (`CEF:0|vendor|product|version|signature_id|name|severity|extensions`).
+
+- **Field names.** Header fields become `cef_version`, `device_vendor`, `device_product`,
+  `device_version`, `signature_id`, `name` and `severity`. Extension keys keep their CEF
+  names (`src`, `dst`, `spt`, `suser`, `act`, …).
+- **Generic decoder.** `decoders/cef_generic.yaml` maps the common ones.
+- **Vendor-specific mapping.** Add a `type: cef` decoder with the same `log_type`, a
+  priority below 50 and `match: <vendor name>`:
+
+```yaml
+name: cef_acme_waf
+log_type: cef
+type: cef
+priority: 20
+match: 'ACME|WAF'
+fields:
+  source.ip: src
+  url.path: request
+  event.action: act
+static_fields:
+  event.category: web
+```
+
+#### Testing a decoder
+
+**Decoders → New Decoder → Test**, or the API:
+
+```bash
+curl -X POST http://localhost/api/decoders/test -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content": "name: t\nlog_type: linux_auth\ntype: regex\npattern: \"Failed password for (?P<u>\\\\S+)\"\nfields:\n  user.name: u\n  event.action: login_failed",
+       "raw_message": "sshd[1]: Failed password for root from 1.2.3.4 port 22 ssh2"}'
+```
+
+The test runs only the decoder you send. On a live install, a decoder of the same
+`log_type` with a lower `priority` would still win.
+
+---
+
+### Rules
+
+Rules are [Sigma](https://sigmahq.io/docs/basics/rules.html). The engine
+(`worker/worker/sigma_engine.py`) covers the Sigma detection spec, Sigma v2 correlations and a
+few platform extensions. A rule using syntax the engine can't evaluate is rejected. It does
+not load and then silently never match:
+
+- **Saved from the dashboard or the API.** The save is refused with the reason.
+- **Seeded from a file.** The worker skips it and logs `sigma_rule_rejected` with the
+  reason (`docker compose logs worker`).
+
+#### Skeleton
+
+```yaml
+title: Root Login Over SSH                  # required; the seeding key
+id: rule-ssh-root-login                     # recommended: stable id (correlations and imports use it)
+name: ssh_root_login                        # optional: short name a correlation can reference
+description: Someone logged in over SSH directly as root.
+status: stable                              # informational (Sigma: stable/test/experimental)
+logsource:                                  # which events the rule sees (below); omit = all events
+  product: linux
+  service: sshd
+detection:
+  selection:
+    event.action: login_success
+    user.name: root
+  condition: selection
+level: high                                 # info | low | medium | high | critical
+tags:
+  - attack.initial_access
+  - attack.t1078                            # attack.* tags fill the MITRE view
+falsepositives:
+  - Break-glass access
+```
+
+#### logsource: which events a rule sees
+
+A rule is evaluated only against events whose `log_type` maps to its `logsource`
+(`worker/worker/sigma_logsource.py`). Each key you set (`product`, `service`, `category`) must
+match. A rule with no logsource sees every event.
+
+| log_type | product / service / category |
+|---|---|
+| any `linux_*`, `syslog` | `product: linux` |
+| `linux_auth`, `syslog` | `linux` + `service: auth` / `syslog`; `sshd`, `sudo`, `cron` when the line comes from that program |
+| `linux_audit` | `linux` + `service: auditd` |
+| `linux_process_exec` | `linux` + `category: process_creation` |
+| `linux_file_event` | `linux` + `category: file_event` / `file_delete` / `file_rename` |
+| `nginx_access*`, `apache_access*` | `product: nginx` / `apache`, `category: webserver` |
+| `fortigate_*` | `product: fortigate`, `service: event` / `utm` by the line's `type=`; `fortigate_traffic` also `category: firewall` |
+| `linux_iptables` | `category: firewall` |
+| `suricata`, `zeek` | `product: suricata` / `zeek`, `service:` from `event.dataset` (`alert`, `dns`, `http`, `conn`, …) |
+| Windows events | `product: windows`, `service:` from the channel (`security`, `sysmon`, `powershell`, …), Sysmon `category:` from the EventID (`process_creation`, `network_connection`, `registry_set`, …) as in pySigma |
+| **anything else**, e.g. `myapp_auth` | derived: `product: myapp`, `service: auth` |
+
+**Field names**
+
+- **ECS dotted fields.** Linux, web, firewall and custom sources use the fields their
+  decoder emits.
+- **Sigma's native fields.** Two families use these instead, so SigmaHQ rules run
+  unchanged:
+  - `process_creation`: `Image`, `CommandLine`, `ParentImage`, `User`, `ProcessId`,
+    `ParentProcessId`.
+  - Windows events: the `EventData` names, such as `TargetObject` and `NewValue`.
+- **Web aliases.** Web sources also accept IIS-style names: `c-ip`, `cs-method`,
+  `cs-uri-stem`, `cs-uri-query`, `sc-status`, `cs-user-agent`, `cs-referer`.
+- **Raw keys.** For `auditd`, `process_creation` and `fortigate`, every raw `key=value`
+  in the line is available as a field as well.
+
+#### detection: selections
+
+A selection is a named block under `detection`. Its shape decides the logic:
+
+```yaml
+detection:
+  # map: every field must match (AND)
+  sel_map:
+    event.action: login_failed
+    user.name: root
+
+  # list as a field's value: any of the values (OR)
+  sel_values:
+    user.name: [root, admin, administrator]
+
+  # list of maps: any of the maps (OR of ANDs)
+  sel_either:
+    - event.action: sudo_command
+      user.name: www-data
+    - event.action: su
+      user.target.name: root
+
+  # list of plain strings: keywords, searched in the raw line (case-insensitive, substring)
+  keywords:
+    - 'segfault at'
+    - 'general protection fault'
+
+  condition: (sel_map or sel_either) and not sel_values
+```
+
+**Value matching**
+
+- **Case.** Matching ignores case unless the field has the `|cased` modifier.
+- **Whole value.** Without a modifier, a value must equal the whole field.
+- **Wildcards.** `*` matches any run of characters and `?` exactly one. Write `\*`, `\?`
+  or `\\` for the literal character: `CommandLine: '*-enc *'`.
+- **Missing fields.** `field: null` matches when the field is missing. A missing field
+  never matches any other value. So `not filter` is true for an event that lacks the
+  filter's field.
+- **Numbers.** These compare as text unless you use `|gt` / `|lt` and the like.
+- **Keywords.** Keywords are searched in `raw_message` (the original line), `message`,
+  `event.original` and `log.original`.
+
+#### Value modifiers
+
+Write them after the field name with `|`, and chain as many as needed:
+`CommandLine|contains|all: […]`.
+
+| Modifier | Meaning | Example |
+|---|---|---|
+| `contains` | substring | `url.query|contains: 'union select'` |
+| `startswith` / `endswith` | prefix / suffix (only one of contains/startswith/endswith per field) | `Image|endswith: '\powershell.exe'` |
+| `all` | every value in the list must match (default: any) | `CommandLine|contains|all: ['-nop', '-w hidden']` |
+| `re` | regular expression (Python syntax, searched anywhere in the value) | `user.name|re: '^svc_[a-z]+$'` |
+| `cidr` | IP inside the network(s), IPv4 or IPv6 | `source.ip|cidr: ['10.0.0.0/8', '192.168.0.0/16']` |
+| `gt` `gte` `lt` `lte` | numeric comparison | `http.response.status_code|gte: 500` |
+| `exists` | the field is present (`true`) or absent (`false`) | `user.name|exists: false` |
+| `cased` | case-sensitive matching | `process.name|cased: 'Mimikatz'` |
+| `fieldref` | equals (or contains/startswith/endswith) the value of another field | `user.name|fieldref: user.target.name` |
+| `base64` / `base64offset` | match the base64 encoding of the value (`base64offset` finds it inside a longer blob) | `CommandLine|base64offset|contains: 'IEX'` |
+| `wide` / `utf16le` / `utf16be` / `utf16` | encode as UTF-16 first (combine with `base64`) | `CommandLine|wide|base64offset|contains: 'ping'` |
+| `windash` | also try `-`, `/`, `–` (en dash), `—` (em dash) and `―` (horizontal bar) as the option prefix | `CommandLine|windash|contains: ' -enc '` |
+| `expand` | `%placeholder%` values from the engine's placeholder table. No placeholders are configured by default, so an expanded value matches nothing | `Computer|expand: '%domain_controllers%'` |
+
+#### condition
+
+```
+selection                         one selection
+sel_a and sel_b                   both
+sel_a or sel_b                    either
+not filter                        negation
+(sel_a or sel_b) and not filter   parentheses group; precedence is not > and > or
+1 of sel_*                        any selection whose name matches the glob (also: any of …)
+all of sel_*                      every matching selection
+2 of sel_*                        at least two of them
+1 of them / all of them           every selection (names starting with _ are left out)
+```
+
+Not supported: Sigma v1 aggregations in the condition (`selection | count() > 5`). Use
+`threshold`, `after` or a correlation rule instead.
+
+#### Counting and sequences
+
+**`threshold`** (platform extension): the rule alerts once it matched `count` times within
+`timewindow` seconds for the same value of one field:
+
+```yaml
+threshold:
+  count: 3
+  timewindow: 60          # seconds (a number)
+  group_by: source.ip     # one field; omit to count all matches together
+```
+
+The alert title becomes `… [3x in 60s from 1.2.3.4]`.
+
+**`after`** (platform extension): the rule alerts on a match only if at least `count` events
+matching another detection were seen first for the same `group_by` values. Each sequence alerts
+once. Example (`rules/login_after_brute_force.yaml`):
+
+```yaml
+detection:
+  success:
+    event.action: login_success
+  condition: success
+after:
+  detection:
+    failed:
+      event.action: [login_failed, invalid_user]
+    condition: failed
+  count: 5
+  timewindow: 1h          # 30s, 10m, 1h, 1d, 1w, or seconds
+  group_by: source.ip     # a field or a list of fields
+```
+
+**Correlation rules** (Sigma v2): a separate rule document that counts the matches of other
+rules. It references them by `id`, `name` or `title`, and lives in the same file after
+`---`, or in another file:
+
+```yaml
+title: SSH Username Enumeration (base)
+name: ssh_invalid_user
+logsource: {product: linux, service: sshd}
+detection:
+  selection:
+    event.action: invalid_user
+  condition: selection
+level: low
+---
+title: SSH Username Enumeration
+correlation:
+  type: value_count          # event_count | value_count | temporal
+  rules: [ssh_invalid_user]
+  group-by: [source.ip]
+  timespan: 10m
+  condition:
+    field: user.name         # value_count: count distinct values of this field
+    gte: 5                   # gt | gte | eq (lt/lte are not supported)
+  generate: false            # default: the base rules don't alert by themselves
+level: high
+```
+
+The three types:
+
+- **`event_count`:** the base rules matched `gte`/`gt`/`eq` N times.
+- **`value_count`:** that many distinct values of `condition.field` were seen.
+- **`temporal`:** every listed rule matched at least once for the same group within the
+  timespan.
+
+With `generate: true`, the base rules alert on their own as well.
+
+#### Fewer duplicate alerts
+
+**`suppression`** (platform extension) keeps one alert per group per window:
+
+```yaml
+suppression:
+  timewindow: 3600        # seconds
+  group_by: source.ip     # a field or list; default: source.ip, or hostname when there is none
+```
+
+Web payload rules (logsource `webserver`, `nginx`, `apache` or `iis`) get one extra
+behaviour. A request the server turned away (400, 403, 404, 429, …) alerts **one level
+lower**, tagged `http_outcome=rejected`. This keeps internet scanner noise from paging
+anyone. The behaviour is skipped for rules that use `threshold` or `after`, or that test
+the status code themselves. Opt out with `http_outcome: any`, for example for Log4Shell,
+where the vulnerable code runs whatever the response.
+
+Exclusions for known-good software (by image, path prefix, SHA-256 or command line) are
+configured per group in **Policies**, not in the rule.
+
+#### Testing a rule
+
+**Rules → New Rule → Test** with a sample event, or the API. The sample is the flat decoded
+event. Include `log_type` to check the logsource, and `raw_message` for keyword selections:
+
+```bash
+curl -X POST http://localhost/api/rules/test -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content": "title: t\nlogsource: {product: linux, service: auth}\ndetection:\n  s:\n    event.action: login_failed\n  condition: s\nlevel: low",
+       "sample_event": {"log_type": "linux_auth", "event.action": "login_failed", "source.ip": "1.2.3.4"}}'
+```
+
+Add a rule through the API with `POST /api/rules` (`{"title", "content", "level"}`), or many at
+once with `POST /api/rules/bulk`.
+
+### SigmaHQ ruleset
+
+**Dashboard → Rules → Import SigmaHQ** downloads an official
+[SigmaHQ release](https://github.com/SigmaHQ/sigma/releases) (Core, Core+, Core++,
+Emerging Threats or All) and imports it. Servers without internet access can upload the
+release zip instead.
+
+- **Updating.** Run the import again. Rules are matched by their Sigma id, upstream
+  changes are applied, and rules you edited in the dashboard are left alone.
+- **Which rules are enabled.** A new rule is enabled when its level and status pass the
+  policy you pick (default: high/critical, stable/test) and a log source here can feed it.
+  Cloud, macOS and other sources the agents don't collect are imported disabled and marked
+  *not collected*.
+
+Windows events keep their native field names (Sysmon/Security `EventData`), so SigmaHQ's Windows
+rules run unmodified.
+
+Compatibility is checked by replaying SigmaHQ's own regression samples through agent
+formatting → decoders → engine. These are real `.evtx` events, each paired with the rule
+that must match. The scripts are `tests/sigmahq/run.sh` and
+`.github/workflows/sigmahq-compat.yml`.
+
+- All 3,768 rules load.
+- 469 of 471 samples give the exact expected match count. The other two samples hold two
+  matching events where the reference counts one.
+
+### Walkthrough: a new application log, end to end
+
+Say `/var/log/myapp/auth.log` has lines like:
+
+```
+2026-11-13T10:00:01Z myapp[311]: login failed user=alice ip=203.0.113.7 reason="bad password"
+```
+
+1. **Collect it.** Add `path: /var/log/myapp/auth.log`, `type: myapp_auth` to the agent's
+   `logs` (or its log sources page).
+2. **Decode it.** A `kv` decoder works here because the line is `key=value`:
+
+   ```yaml
+   name: myapp_login_failed
+   log_type: myapp_auth
+   type: kv
+   priority: 20
+   match: 'login failed'
+   fields:
+     user.name: user
+     source.ip: ip
+     event.reason: reason
+   static_fields:
+     event.category: authentication
+     event.action: login_failed
+   ```
+
+   Test it with the line above. You should get `user.name: alice`,
+   `source.ip: 203.0.113.7` and `event.action: login_failed`.
+3. **Detect it.** The logsource derived from `myapp_auth` is `product: myapp`,
+   `service: auth`:
+
+   ```yaml
+   title: MyApp Password Guessing
+   logsource: {product: myapp, service: auth}
+   detection:
+     selection:
+       event.action: login_failed
+     filter_internal:
+       source.ip|cidr: 10.0.0.0/8
+     condition: selection and not filter_internal
+   threshold: {count: 10, timewindow: 300, group_by: source.ip}
+   suppression: {timewindow: 3600, group_by: source.ip}
+   level: medium
+   tags: [attack.credential_access, attack.t1110]
+   ```
+
+   Because the decoder uses `event.action: login_failed`, the shipped
+   **Successful Login After Brute Force** rule now also covers MyApp.
+4. **Check it.** Within a minute the worker reloads. Open a new line in **Logs** and
+   check its decoded fields, then watch **Alerts**.
+
+### Checklist when a rule does not fire
+
+- **Is the line arriving?** Search **Logs** for its `log_type`.
+- **Was it decoded?** An event with only `raw_message` means no decoder matched. Check the
+  decoder's `log_type`, `match` and `priority`; another decoder with a lower number may
+  win.
+- **Do the fields match?** Compare the decoded field names with the rule's, letter for
+  letter (`source.ip`, not `src_ip`).
+- **Does the logsource fit?** Use the table above, or drop `logsource` to test.
+- **Is the rule enabled and loaded?** Check that it is enabled, and look for `sigma_rule_rejected` in the worker log.
+- **Is it held back?** `threshold`, `after`, `suppression`, a policy exclusion, or a
+  correlation with `generate: false` holding back the base rule.
 
 ## Syslog, Suricata, Zeek and OT
 
