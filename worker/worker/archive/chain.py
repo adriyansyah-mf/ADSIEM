@@ -89,9 +89,19 @@ def _parse(path: Path, chain: str) -> Sum | None:
         return None  # unreadable .sum: treated as absent; verify reports the gap
 
 
+def _scan(root: Path, chain: str) -> tuple[list[Sum], list[Path]]:
+    good, bad = [], []
+    for p in Path(root).glob(f"*/*/{chain}-*.sum"):
+        s = _parse(p, chain)
+        if s:
+            good.append(s)
+        else:
+            bad.append(p)
+    return sorted(good, key=lambda s: s.seq), sorted(bad)
+
+
 def sums(root: Path, chain: str) -> list[Sum]:
-    out = [s for p in Path(root).glob(f"*/*/{chain}-*.sum") if (s := _parse(p, chain))]
-    return sorted(out, key=lambda s: s.seq)
+    return _scan(root, chain)[0]
 
 
 def day_sums(root: Path, chain: str, day: date) -> list[Sum]:
@@ -128,9 +138,12 @@ async def write(root: Path, chain: str, day: date, batches: AsyncIterator[list[d
     root = Path(root)
     d = _dir(root, day)
     await asyncio.to_thread(d.mkdir, parents=True, exist_ok=True)
-    for p in d.glob("*.partial"):
+    for p in d.glob(f"{chain}-*.partial"):
         p.unlink(missing_ok=True)
-    existing = await asyncio.to_thread(sums, root, chain)
+    existing, bad = await asyncio.to_thread(_scan, root, chain)
+    if bad:
+        # Writing on would reuse its part or seq and could overwrite archived evidence.
+        raise ValueError(f"unparseable .sum file, refusing to write: {bad[0]}")
     part = max((s.part for s in existing if s.day == day), default=0) + 1
     head = existing[-1] if existing else None
     stem = _stem(chain, day, part)
@@ -184,8 +197,8 @@ def read(s: Sum) -> Iterator[dict]:
 def verify(root: Path, chain: str, *, hashes: bool, until: date | None = None) -> Verdict:
     """Walk the chain in seq order. `hashes=False` checks the links only."""
     root = Path(root)
-    all_sums = sums(root, chain)
-    problems: list[str] = []
+    all_sums, bad = _scan(root, chain)
+    problems: list[str] = [f"{p.name}: unparseable .sum" for p in bad]
     if not all_sums:
         return Verdict(None, problems, [])
     by_seq = {s.seq: s for s in all_sums}

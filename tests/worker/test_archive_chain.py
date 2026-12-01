@@ -111,3 +111,36 @@ def test_none_time_key(tmp_path):
     s = w(tmp_path, date(2026, 11, 13), [{"a": 1}])
     assert (s.first, s.last) == (None, None)
     assert chain.sums(tmp_path, "logs")[0].first is None
+
+
+def test_write_keeps_other_chains_partial(tmp_path):
+    d = tmp_path / "2026" / "Nov"
+    d.mkdir(parents=True)
+    other = d / "alerts-13.ndjson.gz.partial"
+    other.write_bytes(b"in flight")
+    (d / "logs-13.ndjson.gz.partial").write_bytes(b"junk")
+    w(tmp_path, date(2026, 11, 13), [{"t": "a"}])
+    assert other.exists() and not (d / "logs-13.ndjson.gz.partial").exists()
+
+
+def test_unparseable_sum_blocks_write_and_verify_reports(tmp_path):
+    a = w(tmp_path, date(2026, 11, 13), [{"t": "a"}])
+    w(tmp_path, date(2026, 11, 14), [{"t": "b"}])
+    a.path.write_text("garbage")
+    try:
+        w(tmp_path, date(2026, 11, 15), [{"t": "c"}])
+        raise AssertionError("should raise")
+    except ValueError as e:
+        assert "logs-13.sum" in str(e)
+    assert not list(tmp_path.rglob("logs-15*"))
+    v = chain.verify(tmp_path, "logs", hashes=False, until=date(2026, 11, 14))
+    assert any("logs-13.sum" in p and "unparseable" in p for p in v.problems)
+
+
+def test_sum_text_exact(tmp_path):
+    a = w(tmp_path, date(2026, 11, 13), [{"t": "b"}, {"t": "a"}])
+    sha = hashlib.sha256(a.gz.read_bytes()).hexdigest()
+    assert a.path.read_bytes() == (
+        f"file: logs-13.ndjson.gz\nday: 2026-11-13\nseq: 1\nrecords: 2\nfirst: a\nlast: b\n"
+        f"sha256: {sha}\nprevious: \nprevious_sha256: \n"
+    ).encode()
