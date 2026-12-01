@@ -314,3 +314,8 @@
 .jh .jh-bool { color: #D7A6FF; }
 .jh .jh-null { color: #8A94A6; font-style: italic; }
 .jh .jh-punct { color: #6B7586; }
+
+/* host cards on the posture page (pages/HygienePage.tsx): the whole card opens the host */
+.cv-hostcard { text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.cv-hostcard:hover { background: #1A2233; border-color: #333A48; }
+.cv-score { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; border: 2px solid currentColor; font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; }

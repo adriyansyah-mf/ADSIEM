@@ -4,7 +4,8 @@ import { format } from 'date-fns'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { useFimEvents } from '@/hooks/useFim'
-import { CanvasHeader, CanvasPage, Chip, Empty, Meter, SectionTitle, severityTone, type Tone } from '@/components/canvas/Canvas'
+import { CanvasHeader, CanvasPage, Chip, Empty, Meter, SectionTitle, Seg, severityTone, type Tone } from '@/components/canvas/Canvas'
+import { CanvasModal } from '@/components/canvas/Modal'
 import { useHygieneLatest, useAgentVulns } from '@/hooks/useHygiene'
 import { CisControls, ScanNowButton } from '@/components/PostureCis'
 import type { HygieneSnapshot, HygieneIssue, DiskPartition, OpenPort, InstalledPackage, VulnerablePackage, HostNetwork } from '@/types'
@@ -22,18 +23,12 @@ function riskyExposed(p: OpenPort) {
   return RISKY_PORTS.has(p.port) && exposed(p)
 }
 
-function scoreColor(score: number) {
-  if (score >= 80) return 'var(--accent-green)'
-  if (score >= 50) return 'var(--accent-yellow)'
-  return 'var(--accent-red)'
+function scoreTone(score: number): Tone {
+  return score >= 80 ? 'good' : score >= 50 ? 'yellow' : 'bad'
 }
 
-function severityColor(sev: string) {
-  const s = sev.toLowerCase()
-  if (s === 'critical') return 'var(--accent-red)'
-  if (s === 'high') return '#ff6b35'
-  if (s === 'medium') return 'var(--accent-yellow)'
-  return 'var(--accent-cyan)'
+function usageTone(pct: number): Tone {
+  return pct >= 95 ? 'bad' : pct >= 85 ? 'warn' : pct >= 75 ? 'yellow' : 'good'
 }
 
 function fmtBytes(mb: number | null) {
@@ -42,26 +37,15 @@ function fmtBytes(mb: number | null) {
   return `${mb} MB`
 }
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
+function Usage({ label, pct, detail }: { label: string; pct: number; detail: string }) {
+  const value = Math.min(pct, 100)
   return (
-    <div style={{ fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, fontSize: '11px', color: 'var(--text-muted)', letterSpacing: '1px', marginBottom: '8px' }}>
-      {children}
-    </div>
-  )
-}
-
-function DiskBar({ part }: { part: DiskPartition }) {
-  const pct = Math.min(part.use_pct, 100)
-  const color = pct >= 95 ? 'var(--accent-red)' : pct >= 85 ? '#ff6b35' : pct >= 75 ? 'var(--accent-yellow)' : 'var(--accent-green)'
-  return (
-    <div style={{ marginBottom: '6px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-        <span style={{ fontFamily: 'Share Tech Mono, monospace' }}>{part.mount}</span>
-        <span style={{ color }}>{pct.toFixed(0)}% — {fmtBytes(part.used_mb)} / {fmtBytes(part.total_mb)}</span>
-      </div>
-      <div style={{ height: '4px', background: 'var(--bg-base)', borderRadius: '2px', overflow: 'hidden' }}>
-        <div style={{ height: '100%', width: `${pct}%`, background: color, borderRadius: '2px', transition: 'width 0.3s' }} />
-      </div>
+    <div className="cv-stack" style={{ gap: 4 }}>
+      <span className="cv-row cv-row--between" style={{ flexWrap: 'nowrap' }}>
+        <span className="cv-mono">{label}</span>
+        <span className={`cv-small cv-t-${usageTone(value)}`}>{value.toFixed(0)}% · {detail}</span>
+      </span>
+      <Meter value={value} tone={usageTone(value)} />
     </div>
   )
 }
@@ -71,24 +55,19 @@ function PortTag({ port }: { port: OpenPort }) {
   const local = !exposed(port)
   const where = [port.process, port.addr && `on ${port.addr}`].filter(Boolean).join(' ')
   return (
-    <span title={local ? 'Bound to loopback: not reachable from other hosts' : where || undefined} style={{
-      display: 'inline-block', padding: '1px 6px', borderRadius: '3px',
-      fontFamily: 'Share Tech Mono, monospace', fontSize: '10px', margin: '2px',
-      border: `1px solid ${risky ? 'var(--accent-red)' : 'var(--border)'}`,
-      color: risky ? 'var(--accent-red)' : local ? 'var(--text-muted, #6b7280)' : 'var(--text-secondary)',
-      background: risky ? 'rgba(255,68,68,0.08)' : 'transparent',
-    }}>
+    <span className={`cv-chip cv-chip--${risky ? 'bad' : 'muted'}`} style={{ fontFamily: 'var(--font-mono)', opacity: local ? 0.7 : 1 }}
+      title={local ? 'Bound to loopback: not reachable from other hosts' : where || undefined}>
       {port.port}/{port.proto}{port.process ? ` ${port.process}` : ''}{port.addr ? ` @${port.addr}` : ''}
     </span>
   )
 }
 
-function KV({ k, v }: { k: string; v?: string | null }) {
-  if (!v) return null
+function Rows({ rows }: { rows: [string, string | null | undefined][] }) {
+  const shown = rows.filter(([, v]) => v)
+  if (shown.length === 0) return null
   return (
-    <div style={{ display: 'flex', gap: '8px', fontSize: '11px', marginBottom: '3px' }}>
-      <span style={{ color: 'var(--text-secondary)', minWidth: '96px' }}>{k}</span>
-      <span style={{ fontFamily: 'Share Tech Mono, monospace', color: 'var(--text-primary)', wordBreak: 'break-all' }}>{v}</span>
+    <div className="cv-kv">
+      {shown.map(([k, v], i) => <div key={i}><span>{k}</span><span className="cv-mono">{v}</span></div>)}
     </div>
   )
 }
@@ -110,27 +89,24 @@ function NetworkSection({ net }: { net: HostNetwork }) {
   const sessions = net.sessions ?? []
   return (
     <>
-      <div style={{ marginBottom: '16px' }}>
-        <SectionLabel>NETWORK</SectionLabel>
-        <KV k="FQDN" v={net.fqdn} />
-        <KV k="Domain" v={net.domain} />
-        <KV k="Seen from" v={net.seen_from} />
-        <KV k="Gateway" v={net.default_gateway} />
-        <KV k="DNS" v={(net.dns_servers ?? []).join(', ')} />
-        <KV k="Time zone" v={[net.timezone, net.utc_offset && `(UTC${net.utc_offset})`].filter(Boolean).join(' ')} />
-        <KV k="Booted" v={net.boot_time && new Date(net.boot_time).toLocaleString()} />
-        {ifaces.map(i => (
-          <KV key={i.name} k={i.name + (i.up ? '' : ' (down)')} v={[...i.addrs, i.mac].filter(Boolean).join('  ')} />
-        ))}
-      </div>
+      <section className="cv-stack" style={{ gap: 8 }}>
+        <SectionTitle>Network</SectionTitle>
+        <Rows rows={[
+          ['FQDN', net.fqdn],
+          ['Domain', net.domain],
+          ['Seen from', net.seen_from],
+          ['Gateway', net.default_gateway],
+          ['DNS', (net.dns_servers ?? []).join(', ')],
+          ['Time zone', [net.timezone, net.utc_offset && `(UTC${net.utc_offset})`].filter(Boolean).join(' ')],
+          ['Booted', net.boot_time && new Date(net.boot_time).toLocaleString()],
+          ...ifaces.map(i => [i.name + (i.up ? '' : ' (down)'), [...i.addrs, i.mac].filter(Boolean).join('  ')] as [string, string]),
+        ]} />
+      </section>
       {sessions.length > 0 && (
-        <div style={{ marginBottom: '16px' }}>
-          <SectionLabel>LOGGED-IN SESSIONS ({sessions.length})</SectionLabel>
-          {sessions.map((s, i) => (
-            <KV key={i} k={s.user} v={[s.line, s.from && `from ${s.from}`, s.since && `since ${new Date(s.since).toLocaleString()}`]
-              .filter(Boolean).join('  ')} />
-          ))}
-        </div>
+        <section className="cv-stack" style={{ gap: 8 }}>
+          <SectionTitle>Logged-in sessions · {sessions.length}</SectionTitle>
+          <Rows rows={sessions.map(s => [s.user, [s.line, s.from && `from ${s.from}`, s.since && `since ${new Date(s.since).toLocaleString()}`].filter(Boolean).join('  ')] as [string, string])} />
+        </section>
       )}
     </>
   )
@@ -157,131 +133,58 @@ function PackagesTab({ snap, agentId }: { snap: HygieneSnapshot; agentId: string
     return true
   })
 
-  const vuln_count = vulnReport?.vulnerable_count ?? 0
+  const vulnCount = vulnReport?.vulnerable_count ?? 0
 
   return (
-    <div>
-      {/* Vulnerability summary (stored by the scheduled scan) */}
-      <div style={{
-        padding: '8px 10px', borderRadius: '4px', marginBottom: '10px',
-        background: vuln_count > 0 ? 'rgba(255,68,68,0.07)' : 'rgba(0,255,136,0.06)',
-        border: `1px solid ${vuln_count > 0 ? 'rgba(255,68,68,0.3)' : 'rgba(0,255,136,0.2)'}`,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      }}>
-        <div style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '10px' }}>
-          {vulnLoading ? (
-            <span style={{ color: 'var(--text-muted)' }}>Loading vulnerabilities...</span>
-          ) : vulnReport ? (
-            <>
-              <span style={{ color: 'var(--text-muted)' }}>{vulnReport.package_count} packages · </span>
-              <span style={{ color: vuln_count > 0 ? 'var(--accent-red)' : 'var(--accent-green)', fontWeight: 700 }}>
-                {vuln_count} vulnerable
-              </span>
-              <span style={{ color: 'var(--text-muted)' }}>
-                {vulnReport.checked_at
-                  ? ` · last scan ${new Date(vulnReport.checked_at).toLocaleString()}`
-                  : ' · not scanned yet (runs daily)'}
-              </span>
-            </>
-          ) : (
-            <span style={{ color: 'var(--text-muted)' }}>{snap.packages.length} packages · vulnerabilities unavailable</span>
-          )}
-        </div>
-        {vuln_count > 0 && (
-          <button
-            onClick={() => setShowVulnOnly(v => !v)}
-            style={{
-              background: showVulnOnly ? 'rgba(255,68,68,0.2)' : 'transparent',
-              border: '1px solid rgba(255,68,68,0.4)',
-              borderRadius: '3px', padding: '2px 8px',
-              color: 'var(--accent-red)', fontFamily: 'Rajdhani, sans-serif',
-              fontWeight: 700, fontSize: '9px', letterSpacing: '0.5px', cursor: 'pointer',
-            }}
-          >
-            {showVulnOnly ? 'SHOW ALL' : 'VULN ONLY'}
+    <div className="cv-stack" style={{ gap: 12 }}>
+      <div className={`cv-card cv-card--${vulnCount > 0 ? 'bad' : 'accent'}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <span className="cv-small">
+          {vulnLoading ? <span className="cv-muted">Loading vulnerabilities…</span> : vulnReport ? <>
+            <span className="cv-muted">{vulnReport.package_count} packages · </span>
+            <strong className={vulnCount > 0 ? 'cv-t-bad' : 'cv-t-good'}>{vulnCount} vulnerable</strong>
+            <span className="cv-muted">
+              {vulnReport.checked_at ? ` · last scan ${new Date(vulnReport.checked_at).toLocaleString()}` : ' · not scanned yet (runs daily)'}
+            </span>
+          </> : <span className="cv-muted">{snap.packages.length} packages · vulnerabilities unavailable</span>}
+        </span>
+        {vulnCount > 0 && (
+          <button type="button" className={`cv-btn cv-btn--sm ${showVulnOnly ? 'cv-btn--on' : ''}`} aria-pressed={showVulnOnly}
+            onClick={() => setShowVulnOnly(v => !v)}>
+            {showVulnOnly ? 'Show all' : 'Vulnerable only'}
           </button>
         )}
       </div>
 
-      {/* Search */}
-      <input
-        value={search}
-        onChange={e => setSearch(e.target.value)}
-        placeholder="Filter packages..."
-        style={{
-          width: '100%', boxSizing: 'border-box', marginBottom: '8px',
-          background: 'var(--bg-base)', border: '1px solid var(--border)',
-          borderRadius: '4px', padding: '5px 8px', color: 'var(--text-primary)',
-          fontFamily: 'Share Tech Mono, monospace', fontSize: '11px', outline: 'none',
-        }}
-      />
+      <input className="cv-input" value={search} onChange={e => setSearch(e.target.value)} placeholder="Filter packages…" aria-label="Filter packages" />
 
-      {/* Package list */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '340px', overflowY: 'auto' }}>
+      <div className="cv-tablewrap cv-divided" style={{ maxHeight: 360, overflowY: 'auto' }}>
         {filtered.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)', fontFamily: 'Share Tech Mono, monospace', fontSize: '10px', textAlign: 'center', padding: '12px 0' }}>
-            {rows.length === 0 ? 'No packages collected yet' : 'No matches'}
-          </div>
-        ) : filtered.map((pkg: InstalledPackage, i: number) => {
+          <Empty>{rows.length === 0 ? 'No packages collected yet.' : 'No matches.'}</Empty>
+        ) : filtered.map((pkg, i) => {
           const vuln = vulnMap.get(pkg.name)
           return (
-            <div key={i} style={{
-              display: 'flex', alignItems: 'flex-start', gap: '6px',
-              padding: '4px 6px', borderRadius: '3px',
-              background: vuln ? 'rgba(255,68,68,0.05)' : 'var(--bg-base)',
-              border: `1px solid ${vuln ? 'rgba(255,68,68,0.2)' : 'transparent'}`,
-            }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{
-                    fontFamily: 'Share Tech Mono, monospace', fontSize: '10px',
-                    color: vuln ? 'var(--accent-red)' : 'var(--text-primary)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}>
-                    {pkg.name}
-                  </span>
-                  <span style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '9px', color: 'var(--text-muted)', flexShrink: 0 }}>
-                    {pkg.version}
-                  </span>
-                </div>
-                {vuln && (
-                  <div style={{ marginTop: '3px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    {vuln.vulns.map((v, vi) => (
-                      <div key={vi} style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                        <span style={{
-                          padding: '0px 4px', borderRadius: '2px', fontSize: '8px',
-                          fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, letterSpacing: '0.5px',
-                          color: severityColor(v.severity),
-                          border: `1px solid ${severityColor(v.severity)}55`,
-                          background: `${severityColor(v.severity)}11`,
-                          flexShrink: 0,
-                        }}>
-                          {v.severity}
-                        </span>
-                        <span style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '9px', color: 'var(--accent-cyan)', flexShrink: 0 }}>
-                          {v.id}
-                        </span>
-                        <span style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '9px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {v.summary}
-                        </span>
-                      </div>
-                    ))}
-                    {vuln.vuln_count > vuln.vulns.length && (
-                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', fontFamily: 'Share Tech Mono, monospace' }}>
-                        +{vuln.vuln_count - vuln.vulns.length} more CVEs
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-              <span style={{
-                padding: '0px 4px', borderRadius: '2px', fontSize: '8px',
-                fontFamily: 'Rajdhani, sans-serif', fontWeight: 600, letterSpacing: '0.5px',
-                color: 'var(--text-muted)', border: '1px solid var(--border)',
-                flexShrink: 0, alignSelf: 'flex-start', marginTop: '2px',
-              }}>
-                {pkg.source}
+            <div key={i} className="cv-stack" style={{ padding: '8px 12px', gap: 4 }}>
+              <span className="cv-row cv-row--between" style={{ flexWrap: 'nowrap' }}>
+                <span className="cv-row" style={{ flexWrap: 'nowrap', minWidth: 0 }}>
+                  <span className={`cv-mono ${vuln ? 'cv-t-bad' : ''}`}>{pkg.name}</span>
+                  <span className="cv-muted cv-small" style={{ flexShrink: 0 }}>{pkg.version}</span>
+                </span>
+                <span className="cv-chip cv-chip--muted">{pkg.source}</span>
               </span>
+              {vuln && (
+                <div className="cv-stack" style={{ gap: 3 }}>
+                  {vuln.vulns.map((v, vi) => (
+                    <span key={vi} className="cv-row" style={{ flexWrap: 'nowrap', minWidth: 0 }}>
+                      <Chip tone={severityTone(v.severity.toLowerCase())}>{v.severity}</Chip>
+                      <span className="cv-mono cv-t-info" style={{ flexShrink: 0 }}>{v.id}</span>
+                      <span className="cv-muted cv-small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.summary}</span>
+                    </span>
+                  ))}
+                  {vuln.vuln_count > vuln.vulns.length && (
+                    <span className="cv-muted cv-small">+{vuln.vuln_count - vuln.vulns.length} more CVEs</span>
+                  )}
+                </div>
+              )}
             </div>
           )
         })}
@@ -290,272 +193,138 @@ function PackagesTab({ snap, agentId }: { snap: HygieneSnapshot; agentId: string
   )
 }
 
-function DetailPanel({ snap, onClose }: { snap: HygieneSnapshot; onClose: () => void }) {
+function HostDetail({ snap, onClose }: { snap: HygieneSnapshot; onClose: () => void }) {
   const [tab, setTab] = useState<'overview' | 'packages'>('overview')
+  const memPct = snap.mem_total_mb != null && snap.mem_used_mb != null ? Math.round((snap.mem_used_mb / snap.mem_total_mb) * 100) : null
 
   return (
-    <div style={{
-      width: '420px', flexShrink: 0,
-      background: 'var(--bg-panel)', border: '1px solid var(--border)',
-      borderRadius: '6px', overflow: 'hidden', display: 'flex', flexDirection: 'column',
-    }}>
-      {/* Header */}
-      <div style={{
-        padding: '12px 14px', borderBottom: '1px solid var(--border)',
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        background: 'var(--bg-base)',
-      }}>
-        <div>
-          <div style={{ fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, fontSize: '15px', color: 'var(--accent-cyan)' }}>
-            {snap.hostname ?? snap.agent_id.slice(0, 8)}
-          </div>
-          <div style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '10px', color: 'var(--text-muted)' }}>
-            Score: <span style={{ color: scoreColor(snap.hygiene_score), fontWeight: 700 }}>{snap.hygiene_score}</span>
-            {' · '}{snap.kernel}
-          </div>
-        </div>
-        <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '16px', cursor: 'pointer' }}>✕</button>
-      </div>
+    <CanvasModal width={760} onClose={onClose} title={<>
+      {snap.hostname ?? snap.agent_id.slice(0, 8)}
+      <span className="cv-muted cv-small" style={{ fontWeight: 400, marginLeft: 10 }}>
+        score <span className={`cv-t-${scoreTone(snap.hygiene_score)}`}>{snap.hygiene_score}</span>{snap.kernel ? ` · ${snap.kernel}` : ''}
+      </span>
+    </>}>
+      <Seg label="Host detail" value={tab} onChange={setTab} options={[
+        { value: 'overview', label: 'Overview' },
+        { value: 'packages', label: `Packages (${snap.packages.length})` },
+      ]} />
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', background: 'var(--bg-base)' }}>
-        {(['overview', 'packages'] as const).map(t => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            style={{
-              flex: 1, padding: '8px', background: 'none', border: 'none',
-              borderBottom: tab === t ? '2px solid var(--accent-cyan)' : '2px solid transparent',
-              color: tab === t ? 'var(--accent-cyan)' : 'var(--text-muted)',
-              fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, fontSize: '11px',
-              letterSpacing: '1px', cursor: 'pointer', textTransform: 'uppercase',
-            }}
-          >
-            {t === 'packages' ? `PACKAGES (${snap.packages.length})` : 'OVERVIEW'}
-          </button>
-        ))}
-      </div>
+      {tab === 'packages' ? <PackagesTab snap={snap} agentId={snap.agent_id} /> : <>
+        <section className="cv-stack" style={{ gap: 8 }}>
+          <SectionTitle>System</SectionTitle>
+          <Rows rows={[
+            ['OS', `${snap.os_name ?? '—'} ${snap.os_version ?? ''}`.trim()],
+            ['Kernel', snap.kernel ?? '—'],
+            ['Arch', snap.arch ?? '—'],
+            ['CPUs', snap.cpu_count != null ? String(snap.cpu_count) : '—'],
+            ['Uptime', snap.uptime_seconds != null ? `${Math.floor(snap.uptime_seconds / 3600)}h ${Math.floor((snap.uptime_seconds % 3600) / 60)}m` : '—'],
+          ]} />
+        </section>
 
-      <div style={{ flex: 1, overflow: 'auto', padding: '14px' }}>
-        {tab === 'overview' ? (
-          <>
-            {/* System info */}
-            <div style={{ marginBottom: '16px' }}>
-              <SectionLabel>SYSTEM INFO</SectionLabel>
-              <table style={{ width: '100%', fontSize: '11px', borderCollapse: 'collapse' }}>
-                <tbody>
-                  {[
-                    ['OS', `${snap.os_name ?? '—'} ${snap.os_version ?? ''}`],
-                    ['Kernel', snap.kernel ?? '—'],
-                    ['Arch', snap.arch ?? '—'],
-                    ['CPUs', snap.cpu_count != null ? String(snap.cpu_count) : '—'],
-                    ['Uptime', snap.uptime_seconds != null ? `${Math.floor(snap.uptime_seconds / 3600)}h ${Math.floor((snap.uptime_seconds % 3600) / 60)}m` : '—'],
-                  ].map(([k, v]) => (
-                    <tr key={k}>
-                      <td style={{ color: 'var(--text-muted)', padding: '2px 8px 2px 0', width: '70px', fontFamily: 'Share Tech Mono, monospace', fontSize: '10px' }}>{k}</td>
-                      <td style={{ color: 'var(--text-primary)', padding: '2px 0' }}>{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Issues */}
-            {snap.issues.length > 0 && (
-              <div style={{ marginBottom: '16px' }}>
-                <SectionLabel>ISSUES ({snap.issues.length})</SectionLabel>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {snap.issues.map((issue: HygieneIssue, i: number) => (
-                    <div key={i} style={{
-                      padding: '8px 10px', borderRadius: '4px',
-                      border: `1px solid ${severityColor(issue.severity)}44`,
-                      background: `${severityColor(issue.severity)}0d`,
-                    }}>
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '2px' }}>
-                        <span style={{
-                          padding: '1px 5px', borderRadius: '2px', fontSize: '9px',
-                          fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, letterSpacing: '0.5px',
-                          color: severityColor(issue.severity),
-                          border: `1px solid ${severityColor(issue.severity)}66`,
-                        }}>
-                          {issue.severity.toUpperCase()}
-                        </span>
-                        <span style={{ fontSize: '10px', color: 'var(--text-secondary)', fontFamily: 'Rajdhani, sans-serif', fontWeight: 600 }}>
-                          {issue.category}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-primary)', lineHeight: 1.4 }}>
-                        {issue.message}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+        {snap.issues.length > 0 && (
+          <section className="cv-stack" style={{ gap: 8 }}>
+            <SectionTitle>Issues · {snap.issues.length}</SectionTitle>
+            {snap.issues.map((issue: HygieneIssue, i: number) => (
+              <div key={i} className={`cv-card ${severityTone(issue.severity) === 'bad' ? 'cv-card--bad' : severityTone(issue.severity) === 'warn' ? 'cv-card--warn' : ''}`} style={{ gap: 6 }}>
+                <span className="cv-row">
+                  <Chip tone={severityTone(issue.severity)}>{issue.severity}</Chip>
+                  <span className="cv-muted cv-small" style={{ textTransform: 'capitalize' }}>{issue.category.replace(/_/g, ' ')}</span>
+                </span>
+                <span>{issue.message}</span>
               </div>
-            )}
-
-            {snap.network && <NetworkSection net={snap.network} />}
-
-            {/* Disk */}
-            {snap.disk_partitions.length > 0 && (
-              <div style={{ marginBottom: '16px' }}>
-                <SectionLabel>DISK USAGE</SectionLabel>
-                {snap.disk_partitions.map((p: DiskPartition, i: number) => <DiskBar key={i} part={p} />)}
-              </div>
-            )}
-
-            {/* Memory detail */}
-            {snap.mem_total_mb != null && (
-              <div style={{ marginBottom: '16px' }}>
-                <SectionLabel>MEMORY</SectionLabel>
-                {(() => {
-                  const pct = snap.mem_used_mb != null ? Math.round((snap.mem_used_mb / snap.mem_total_mb!) * 100) : 0
-                  const color = pct >= 95 ? 'var(--accent-red)' : pct >= 85 ? 'var(--accent-yellow)' : 'var(--accent-green)'
-                  return (
-                    <>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                        <span>Used: {fmtBytes(snap.mem_used_mb)} / {fmtBytes(snap.mem_total_mb)}</span>
-                        <span style={{ color }}>{pct}%</span>
-                      </div>
-                      <div style={{ height: '5px', background: 'var(--bg-base)', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ height: '100%', width: `${pct}%`, background: color, borderRadius: '3px' }} />
-                      </div>
-                    </>
-                  )
-                })()}
-              </div>
-            )}
-
-            {/* Open ports */}
-            {snap.open_ports.length > 0 && (
-              <div style={{ marginBottom: '16px' }}>
-                <SectionLabel>LISTENING PORTS ({snap.open_ports.length})</SectionLabel>
-                <div style={{ display: 'flex', flexWrap: 'wrap' }}>
-                  {snap.open_ports
-                    .slice()
-                    .sort((a: OpenPort, b: OpenPort) => (riskyExposed(b) ? 2 : exposed(b) ? 1 : 0) - (riskyExposed(a) ? 2 : exposed(a) ? 1 : 0))
-                    .map((p: OpenPort, i: number) => <PortTag key={i} port={p} />)}
-                </div>
-              </div>
-            )}
-
-            {/* Local users */}
-            {snap.users.length > 0 && (
-              <div>
-                <SectionLabel>LOCAL USERS ({snap.users.length})</SectionLabel>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                  {snap.users.map((u, i) => (
-                    <div key={i} style={{
-                      display: 'flex', justifyContent: 'space-between',
-                      padding: '4px 8px', borderRadius: '3px',
-                      background: 'var(--bg-base)', fontSize: '10px',
-                      fontFamily: 'Share Tech Mono, monospace',
-                    }}>
-                      <span style={{ color: u.uid === 0 ? 'var(--accent-red)' : 'var(--text-primary)' }}>{u.name}</span>
-                      <span style={{ color: 'var(--text-muted)' }}>uid:{u.uid} · {u.shell.split('/').pop()}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        ) : (
-          <PackagesTab snap={snap} agentId={snap.agent_id} />
+            ))}
+          </section>
         )}
-      </div>
-    </div>
+
+        {snap.network && <NetworkSection net={snap.network} />}
+
+        {snap.disk_partitions.length > 0 && (
+          <section className="cv-stack" style={{ gap: 10 }}>
+            <SectionTitle>Disk usage</SectionTitle>
+            {snap.disk_partitions.map((p: DiskPartition, i: number) => (
+              <Usage key={i} label={p.mount} pct={p.use_pct} detail={`${fmtBytes(p.used_mb)} / ${fmtBytes(p.total_mb)}`} />
+            ))}
+          </section>
+        )}
+
+        {memPct != null && (
+          <section className="cv-stack" style={{ gap: 10 }}>
+            <SectionTitle>Memory</SectionTitle>
+            <Usage label="RAM" pct={memPct} detail={`${fmtBytes(snap.mem_used_mb)} / ${fmtBytes(snap.mem_total_mb)}`} />
+          </section>
+        )}
+
+        {snap.open_ports.length > 0 && (
+          <section className="cv-stack" style={{ gap: 8 }}>
+            <SectionTitle>Listening ports · {snap.open_ports.length}</SectionTitle>
+            <div className="cv-row" style={{ gap: 6 }}>
+              {snap.open_ports.slice()
+                .sort((a: OpenPort, b: OpenPort) => (riskyExposed(b) ? 2 : exposed(b) ? 1 : 0) - (riskyExposed(a) ? 2 : exposed(a) ? 1 : 0))
+                .map((p: OpenPort, i: number) => <PortTag key={i} port={p} />)}
+            </div>
+          </section>
+        )}
+
+        {snap.users.length > 0 && (
+          <section className="cv-stack" style={{ gap: 8 }}>
+            <SectionTitle>Local users · {snap.users.length}</SectionTitle>
+            <div className="cv-kv">
+              {snap.users.map((u, i) => (
+                <div key={i}>
+                  <span className={`cv-mono ${u.uid === 0 ? 'cv-t-bad' : ''}`} style={{ color: u.uid === 0 ? undefined : '#E8ECF2' }}>{u.name}</span>
+                  <span className="cv-mono">uid {u.uid} · {u.shell.split('/').pop()}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </>}
+    </CanvasModal>
   )
 }
 
-function HostCard({ snap, onClick, selected }: { snap: HygieneSnapshot; onClick: () => void; selected: boolean }) {
-  const memPct = snap.mem_total_mb && snap.mem_used_mb
-    ? Math.round((snap.mem_used_mb / snap.mem_total_mb) * 100) : null
+function HostCard({ snap, onClick }: { snap: HygieneSnapshot; onClick: () => void }) {
+  const memPct = snap.mem_total_mb && snap.mem_used_mb ? Math.round((snap.mem_used_mb / snap.mem_total_mb) * 100) : null
+  const ips = hostIPs(snap.network)
 
   return (
-    <div
-      onClick={onClick}
-      style={{
-        background: 'var(--bg-panel)', border: `1px solid ${selected ? 'var(--accent-cyan)' : 'var(--border)'}`,
-        borderRadius: '6px', padding: '14px', cursor: 'pointer',
-        transition: 'border-color 0.15s', position: 'relative',
-      }}
-    >
-      <div style={{
-        position: 'absolute', top: '12px', right: '12px',
-        width: '42px', height: '42px', borderRadius: '50%',
-        border: `2px solid ${scoreColor(snap.hygiene_score)}`,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: scoreColor(snap.hygiene_score),
-        fontFamily: 'Share Tech Mono, monospace', fontWeight: 700, fontSize: '13px',
-      }}>
-        {snap.hygiene_score}
-      </div>
-
-      <div style={{ fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)', marginBottom: '2px', paddingRight: '50px' }}>
-        {snap.hostname ?? snap.agent_id.slice(0, 8)}
-      </div>
-      <div style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '10px', color: 'var(--text-muted)', marginBottom: hostIPs(snap.network).length ? '2px' : '10px' }}>
-        {snap.os_name} {snap.os_version} · {snap.arch}
-      </div>
-      {hostIPs(snap.network).length > 0 && (
-        <div title={snap.network?.seen_from ? `Reports from ${snap.network.seen_from}` : undefined} style={{
-          fontFamily: 'Share Tech Mono, monospace', fontSize: '10px', color: 'var(--text-secondary)',
-          marginBottom: '10px', wordBreak: 'break-all',
-        }}>
-          {hostIPs(snap.network).join(' · ')}{snap.network?.fqdn ? ` · ${snap.network.fqdn}` : ''}
-        </div>
-      )}
-
-      {memPct != null && (
-        <div style={{ marginBottom: '8px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-            <span>MEM</span>
-            <span style={{ color: memPct >= 95 ? 'var(--accent-red)' : memPct >= 85 ? 'var(--accent-yellow)' : 'var(--text-secondary)' }}>
-              {memPct}% — {fmtBytes(snap.mem_used_mb)} / {fmtBytes(snap.mem_total_mb)}
-            </span>
-          </div>
-          <div style={{ height: '3px', background: 'var(--bg-base)', borderRadius: '2px', overflow: 'hidden' }}>
-            <div style={{
-              height: '100%', width: `${memPct}%`,
-              background: memPct >= 95 ? 'var(--accent-red)' : memPct >= 85 ? 'var(--accent-yellow)' : 'var(--accent-green)',
-              borderRadius: '2px',
-            }} />
-          </div>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: snap.issues.length > 0 ? '8px' : '0' }}>
-        {snap.packages.length > 0 && (
-          <span style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '9px', color: 'var(--text-muted)' }}>
-            {snap.packages.length} pkgs
-          </span>
-        )}
-      </div>
-
-      {snap.issues.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-          {snap.issues.slice(0, 3).map((issue, i) => (
-            <span key={i} style={{
-              padding: '1px 6px', borderRadius: '3px', fontSize: '9px',
-              fontFamily: 'Rajdhani, sans-serif', fontWeight: 700, letterSpacing: '0.5px',
-              background: `${severityColor(issue.severity)}22`,
-              color: severityColor(issue.severity),
-              border: `1px solid ${severityColor(issue.severity)}55`,
-            }}>
-              {issue.category.toUpperCase()}
-            </span>
-          ))}
-          {snap.issues.length > 3 && (
-            <span style={{ fontSize: '9px', color: 'var(--text-muted)', alignSelf: 'center' }}>
-              +{snap.issues.length - 3} more
+    <button type="button" className="cv-card cv-hostcard" onClick={onClick} aria-label={`Open ${snap.hostname ?? snap.agent_id.slice(0, 8)}`}>
+      <span className="cv-row cv-row--between" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+        <span className="cv-stack" style={{ gap: 2 }}>
+          <strong style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{snap.hostname ?? snap.agent_id.slice(0, 8)}</strong>
+          <span className="cv-muted cv-small">{[snap.os_name, snap.os_version, snap.arch].filter(Boolean).join(' · ')}</span>
+          {ips.length > 0 && (
+            <span className="cv-mono cv-dim" title={snap.network?.seen_from ? `Reports from ${snap.network.seen_from}` : undefined}>
+              {ips.join(' · ')}{snap.network?.fqdn ? ` · ${snap.network.fqdn}` : ''}
             </span>
           )}
-        </div>
+        </span>
+        <span className={`cv-score cv-t-${scoreTone(snap.hygiene_score)}`} title="Hygiene score">{snap.hygiene_score}</span>
+      </span>
+
+      {memPct != null && (
+        <span className="cv-stack" style={{ gap: 4 }}>
+          <span className="cv-row cv-row--between cv-small" style={{ flexWrap: 'nowrap' }}>
+            <span className="cv-muted">Memory</span>
+            <span className={usageTone(memPct) === 'good' ? 'cv-dim' : `cv-t-${usageTone(memPct)}`}>
+              {memPct}% · {fmtBytes(snap.mem_used_mb)} / {fmtBytes(snap.mem_total_mb)}
+            </span>
+          </span>
+          <Meter value={memPct} tone={usageTone(memPct)} />
+        </span>
       )}
 
-      <div style={{ marginTop: '8px', fontSize: '9px', color: 'var(--text-muted)', fontFamily: 'Share Tech Mono, monospace' }}>
-        {new Date(snap.collected_at).toLocaleString()}
-      </div>
-    </div>
+      {snap.issues.length > 0 && (
+        <span className="cv-row" style={{ gap: 4 }}>
+          {snap.issues.slice(0, 3).map((issue, i) => <Chip key={i} tone={severityTone(issue.severity)}>{issue.category.replace(/_/g, ' ')}</Chip>)}
+          {snap.issues.length > 3 && <span className="cv-muted cv-small">+{snap.issues.length - 3} more</span>}
+        </span>
+      )}
+
+      <span className="cv-muted cv-small">
+        {snap.packages.length > 0 ? `${snap.packages.length} packages · ` : ''}{new Date(snap.collected_at).toLocaleString()}
+      </span>
+    </button>
   )
 }
 
@@ -712,15 +481,10 @@ export default function HygienePage() {
           <CisControls />
 
           <SectionTitle>Hosts · {snapshots.length}</SectionTitle>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-            <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10, alignContent: 'start' }}>
-              {snapshots.map(snap => (
-                <HostCard key={snap.agent_id} snap={snap} selected={selectedId === snap.agent_id}
-                  onClick={() => setSelectedId(selectedId === snap.agent_id ? null : snap.agent_id)} />
-              ))}
-            </div>
-            {selected && <DetailPanel snap={selected} onClose={() => setSelectedId(null)} />}
+          <div className="cv-grid">
+            {snapshots.map(snap => <HostCard key={snap.agent_id} snap={snap} onClick={() => setSelectedId(snap.agent_id)} />)}
           </div>
+          {selected && <HostDetail snap={selected} onClose={() => setSelectedId(null)} />}
         </>}
       </div>
     </CanvasPage>
