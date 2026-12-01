@@ -98,7 +98,7 @@ ALERT_DOC = (
 )
 
 
-async def _purge_alerts(days: int, *, archive_root: Path | None = None) -> int:
+async def _purge_alerts(days: int, *, archive_root: Path | None) -> int:
     """Closed/resolved alerts older than `days` outside active cases, with their
     alert_iocs documents. With `archive_root`, they are first written (with their
     notes) to today's `alerts` archive file; if that fails nothing is deleted."""
@@ -113,11 +113,11 @@ async def _purge_alerts(days: int, *, archive_root: Path | None = None) -> int:
         async def pages():
             after = None
             while True:
-                clause = "" if after is None else " AND id > CAST(:after AS uuid)"
+                clause = "" if after is None else " AND alerts.id > CAST(:after AS uuid)"
                 async with AsyncSessionLocal() as db:
                     rows = (await db.execute(text(
                         f"SELECT id::text, ({ALERT_DOC})::text FROM alerts"
-                        f" WHERE {ALERT_WHERE}{clause} ORDER BY id LIMIT :n"),
+                        f" WHERE {ALERT_WHERE}{clause} ORDER BY alerts.id LIMIT :n"),
                         {"cutoff": cutoff, "n": BATCH, **({} if after is None else {"after": after})}
                     )).all()
                 if not rows:

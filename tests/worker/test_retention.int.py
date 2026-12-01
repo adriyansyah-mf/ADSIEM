@@ -109,7 +109,7 @@ async def test_alerts_age_out_unless_an_unfinished_case_holds_them(db):
     for alert, status in [("in_open_case", "open"), ("in_review_case", "in_review"), ("in_closed_case", "closed")]:
         await db("INSERT INTO case_alerts VALUES (:c, :a)", c=cases[status], a=a[alert])
 
-    deleted = await maintenance._purge_alerts(180)
+    deleted = await maintenance._purge_alerts(180, archive_root=None)
 
     left = await ids(db, "alerts")
     gone = {str(a[n]) for n in ("free", "in_closed_case", "free2", "free3")}
@@ -157,7 +157,7 @@ async def test_zero_keeps_everything(db):
     await db("INSERT INTO alerts VALUES (:a, 'closed', :o)", a=uuid4(), o=OLD)
 
     assert sum((await maintenance.purge_tables()).values()) == 0
-    assert await maintenance._purge_alerts(0) == 0
+    assert await maintenance._purge_alerts(0, archive_root=None) == 0
     assert len(await ids(db, "fim_events")) == 1 and len(await ids(db, "agent_tasks")) == 1
 
 
@@ -194,6 +194,7 @@ async def test_alert_write_failure_deletes_nothing(db, tmp_path, monkeypatch):
         await maintenance._purge_alerts(30, archive_root=tmp_path)
 
     assert await ids(db, "alerts") == {str(i) for i in a}
+    assert list(tmp_path.rglob("*.sum")) == [] and db.iocs == []
 
 
 async def test_alert_reopened_between_select_and_delete_is_kept(db, tmp_path, monkeypatch):

@@ -1,6 +1,10 @@
 # tests/worker/test_retention_archive.py
 """_purge_alerts with a fake session: alerts reach the archive before any DELETE,
-a failed write deletes nothing, and archive_root=None keeps the old behaviour."""
+a failed write deletes nothing, and archive_root=None keeps the old behaviour.
+
+These tests prove control flow only (write before delete, no delete on failure). The
+fake session never validates SQL: the SQL and the reopened-alert behaviour are verified
+only by tests/worker/test_retention.int.py against PostgreSQL."""
 import json
 import os
 import sys
