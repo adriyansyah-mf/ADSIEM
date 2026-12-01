@@ -262,3 +262,41 @@ def test_a_day_with_a_file_gets_export_late_not_a_count_check(tmp_path, monkeypa
     monkeypatch.setattr(arun, "_day_sums", sums)
     events, exported = _archive(monkeypatch, tmp_path, free=0)
     assert len(late) == 1 and exported == [] and events == []
+
+
+@pytest.mark.parametrize("enabled,expect_hook", [("raise", False), (True, True), (False, False)])
+def test_loop_passes_the_hook_only_when_archive_enabled(monkeypatch, enabled, expect_hook):
+    from worker.archive import run as arun
+    calls = []
+
+    async def fake_guard(client, threshold, keep_days, **kw):
+        calls.append(kw.get("before_delete"))
+        return {"status": "ok"}
+
+    async def fake_enabled():
+        if enabled == "raise":
+            raise RuntimeError("settings down")
+        return enabled
+
+    async def fake_setting(key, default=None):
+        return "85" if "percent" in key else "3"
+
+    class Stop(BaseException):
+        pass
+
+    sleeps = []
+
+    async def fake_sleep(n):
+        sleeps.append(n)
+        if len(sleeps) >= 2:  # the startup delay, then the end of the first iteration
+            raise Stop
+
+    monkeypatch.setattr(guard_mod, "guard", fake_guard)
+    monkeypatch.setattr(guard_mod, "get_setting", fake_setting)
+    monkeypatch.setattr(guard_mod.es_client, "_get_client", lambda: object())
+    monkeypatch.setattr(guard_mod.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(arun, "enabled", fake_enabled)
+    with pytest.raises(Stop):
+        _LOOP.run_until_complete(guard_mod.es_disk_guard_loop())
+    assert len(calls) == 1
+    assert (calls[0] is arun.archive_before_delete) == expect_hook and (calls[0] is not None) == expect_hook

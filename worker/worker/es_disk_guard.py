@@ -147,6 +147,16 @@ async def _report(result: dict, threshold: float) -> None:
         documents_deleted=result["documents_deleted"], deleted_before=result["deleted_before"]))
 
 
+async def _archive_hook() -> Callable[[date], Awaitable[None]] | None:
+    """The archive hook when the archive is on; None on any failure: disk protection comes first."""
+    try:
+        from worker.archive import run as archive_run  # lazy: archive imports this module
+        return archive_run.archive_before_delete if await archive_run.enabled() else None
+    except Exception as exc:  # noqa: BLE001
+        log.error("es_disk_guard_archive_hook_unavailable", error=str(exc))
+        return None
+
+
 async def es_disk_guard_loop() -> None:
     await asyncio.sleep(600)  # after startup and the first retention run
     while True:
@@ -154,8 +164,7 @@ async def es_disk_guard_loop() -> None:
             threshold = float(await get_setting("es_disk_guard_percent", "85") or 0)
             keep_days = int(await get_setting("es_disk_guard_keep_days", "3") or 3)
             if threshold > 0:
-                from worker.archive import run as archive_run  # lazy: archive imports this module
-                hook = archive_run.archive_before_delete if await archive_run.enabled() else None
+                hook = await _archive_hook()
                 result = await guard(es_client._get_client(), threshold, keep_days, before_delete=hook)
                 if result["status"] != "ok":
                     log.warning("es_disk_guard", **result)
