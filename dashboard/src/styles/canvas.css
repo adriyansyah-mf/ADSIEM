@@ -262,3 +262,9 @@
 .atc__error { margin: 0; font-size: 12px; color: #FF8D98; }
 .atc__actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .atc__link { margin-right: auto; font-size: 12px; }
+
+/* alert detail in a modal (components/AlertDetailView.tsx): the page variant sits inside .cv-body instead */
+.ad-modal { display: flex; flex-direction: column; width: 100%; max-width: 1024px; max-height: 94vh; background: #0B0D11; border: 1px solid #262B36; border-radius: 8px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6); color: #E8ECF2; font-size: 13px; line-height: 1.45; }
+.ad-modal a { color: #9DB4FF; text-decoration: none; }
+.ad-modal__head { padding: 16px; border-bottom: 1px solid #222733; }
+.ad-modal__body { padding: 16px; overflow: auto; min-height: 0; flex: 1; }
