@@ -44,7 +44,7 @@
   --radius-sm: 4px;
   --radius-control: 6px;
   --radius-panel: 8px;
-  --radius-dialog: 12px;
+  --radius-dialog: 8px;
 }
 
 * { box-sizing: border-box; }
