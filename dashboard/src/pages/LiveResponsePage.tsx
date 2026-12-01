@@ -8,6 +8,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import YamlEditor from '@/components/YamlEditor'
+import JsonHighlight from '@/components/JsonHighlight'
 import LegacyTasks from '@/components/LegacyTasks'
 import {
   useFlowArtifacts, useSaveFlowArtifact, useDeleteFlowArtifact, useFlows, useFlow, useFlowResults,
@@ -217,7 +218,7 @@ function FlowDetailPanel({ flowId, agentName }: { flowId: string; agentName: str
         <div className="grid gap-3 lg:grid-cols-2">
           <div>
             <p className="mb-1 text-xs uppercase cv-muted">Sent to agent</p>
-            <pre className="cv-pre max-h-[420px] overflow-auto text-xs">{JSON.stringify(flow.request, null, 2)}</pre>
+            <JsonHighlight value={flow.request} style={{ maxHeight: 420, overflow: 'auto', fontSize: 12 }} />
           </div>
           <div>
             <p className="mb-1 text-xs uppercase cv-muted">Artifact (as run) · params {JSON.stringify(flow.params)}</p>
