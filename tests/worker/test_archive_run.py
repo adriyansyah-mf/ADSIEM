@@ -33,10 +33,17 @@ async def _ret(v):
 
 
 class FakeES(BaseES):
-    """The Task 2 fake plus oldest_log and a delete_by_query that really deletes."""
+    """The Task 2 fake plus oldest_log, index stats (for the room check) and a
+    delete_by_query that really deletes."""
+
+    store = 8000  # bytes of the logs index: a tiny estimate unless a test sets more
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/logs/_stats/store":
+            return httpx.Response(200, json={"_all": {"primaries": {"store": {"size_in_bytes": self.store}}}})
+        if path == "/logs/_count" and "filter" not in json.loads(request.content)["query"]["bool"]:
+            return httpx.Response(200, json={"count": sum(1 for s in self.docs.values() if "restored_at" not in s)})
         if path == "/logs/_search":
             live = [s["created_at"] for s in self.docs.values() if "restored_at" not in s]
             value = min((datetime.fromisoformat(c).timestamp() * 1000 for c in live), default=None)
@@ -90,6 +97,41 @@ def test_finished_days_archived_but_not_today_or_last_2h(env):
     n = go(arun.archive_finished_days(env.root, es.client(), NOW))
     assert n == 2
     assert {s.day for s in chain.sums(env.root, "logs")} == {D13, D14}  # D15 ended 1h before NOW
+
+
+def _free(monkeypatch, *values):
+    """shutil.disk_usage returns these free sizes in turn, then the last one."""
+    left = list(values)
+    monkeypatch.setattr("shutil.disk_usage",
+                        lambda p: type("U", (), {"free": left.pop(0) if len(left) > 1 else left[0]})())
+
+
+def test_backfill_stops_when_backup_disk_is_low(env, monkeypatch):
+    es = FakeES({D13: 3, D14: 3, D15: 3}, restored=0)
+    es.store = 8 * 2**30
+    estimate = int(es.store * 3 / 9 / arun.GZIP_RATIO)  # a third of the index, gzipped
+    _free(monkeypatch, 5 * 2**30, arun.ROOM_MARGIN + estimate - 1)
+    n = go(arun.archive_finished_days(env.root, es.client(), NOW))
+    assert n == 1 and {s.day for s in chain.sums(env.root, "logs")} == {D13}
+    assert env.events == [("archive_failed", {"day": "2026-11-14", "reason": "backup_disk_low",
+                                              "estimate_bytes": estimate})]
+
+
+def test_low_backup_disk_keeps_the_gate_closed(env, monkeypatch):
+    es = FakeES({D13: 3, D14: 3, D15: 3}, restored=0)
+    es.store = 8 * 2**30
+    _free(monkeypatch, 5 * 2**30, 0)
+    out = go(arun.archive_and_purge(es.client(), NOW))
+    assert out["days_written"] == 1 and out["logs_deleted"] == 3
+    assert es.days_left() == {D14, D15}  # D14 has no file: it stays in ES
+    assert [e for e, _ in env.events] == ["archive_failed"]
+
+
+def test_backfill_with_room_writes_every_day(env, monkeypatch):
+    es = FakeES({D13: 3, D14: 3}, restored=0)
+    es.store = 8 * 2**30
+    _free(monkeypatch, arun.ROOM_MARGIN + 2**30)
+    assert go(arun.archive_finished_days(env.root, es.client(), NOW)) == 2 and env.events == []
 
 
 def test_purge_deletes_only_archived_whole_days(env):

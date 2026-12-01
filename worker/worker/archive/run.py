@@ -72,6 +72,14 @@ async def _estimate_bytes(client: httpx.AsyncClient, day: date) -> int:
     return int(store * await day_count(client, day) / total / GZIP_RATIO)
 
 
+async def _room(root: Path, client: httpx.AsyncClient, day: date) -> tuple[bool, int, int]:
+    """Whether the backup disk can take the day's file: (room, estimate, free bytes).
+    The archive may share its disk with Elasticsearch, so it keeps ROOM_MARGIN spare."""
+    estimate = await _estimate_bytes(client, day)
+    free = (await asyncio.to_thread(shutil.disk_usage, root)).free
+    return free >= estimate + ROOM_MARGIN, estimate, free
+
+
 async def archive_before_delete(day: date) -> None:
     """Disk-guard hook: put the day in the archive before the guard frees it, or say
     why it could not. Never raises: under disk pressure the delete happens regardless."""
@@ -86,9 +94,8 @@ async def archive_before_delete(day: date) -> None:
             if await _day_sums(root, day):
                 await export_late(root, client, day)  # ids, not counts: only what the archive lacks
             elif await day_count(client, day) > 0:
-                estimate = await _estimate_bytes(client, day)
-                free = (await asyncio.to_thread(shutil.disk_usage, root)).free
-                if free < estimate + ROOM_MARGIN:
+                room, estimate, free = await _room(root, client, day)
+                if not room:
                     log.warning("archive_skipped_disk_full", day=iso, estimate_bytes=estimate, free_bytes=free)
                     await report("archive_skipped_disk_full", day=iso, estimate_bytes=estimate)
                     return
@@ -106,6 +113,8 @@ async def _day_sums(root: Path, day) -> list:
 async def archive_finished_days(root: Path, client: httpx.AsyncClient, now: datetime) -> int:
     """Export, oldest first, every finished day that has no file yet. A failure
     is reported and ends the run: the purge gate then keeps the days that follow.
+    So does a backup disk without room for the next day (the first-run backfill
+    could otherwise fill a disk it shares with ES).
     The lock is taken per day, so the disk guard is never kept waiting for a backfill."""
     oldest = await oldest_log(client)
     if oldest is None:
@@ -116,6 +125,10 @@ async def archive_finished_days(root: Path, client: httpx.AsyncClient, now: date
         async with archive_lock(root, "logs"):
             try:
                 if not await _day_sums(root, day) and await day_count(client, day) > 0:
+                    room, estimate, free = await _room(root, client, day)
+                    if not room:
+                        await _failed(day=day.isoformat(), reason="backup_disk_low", estimate_bytes=estimate)
+                        return written
                     s = await export_day(root, client, day)
                     written += 1
                     log.info("archive_day_written", day=day.isoformat(), records=s.records)
