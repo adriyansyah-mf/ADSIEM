@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { emitToast } from '@/hooks/useToast'
-import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
+import { CanvasHeader, CanvasPage, Chip, Empty } from '@/components/canvas/Canvas'
 
 interface IpBlock {
   id: string
@@ -27,8 +27,6 @@ const MODE_LABEL: Record<IpBlockList['mode'], string> = {
   detect: 'Detect: agents only alert on connections',
   off: 'Off: agents ignore this list',
 }
-const input = 'bg-muted border border-border rounded px-2 py-1.5 text-sm'
-const button = 'text-xs px-2 py-1 rounded border border-border hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed'
 const PAGE = 50
 
 function apiError(e: unknown): string {
@@ -81,61 +79,62 @@ export default function IpBlocklistPage() {
   return (
     <CanvasPage>
       <CanvasHeader title="IP blocklist" sub="IP indicators of compromise your endpoints drop or report in real time. SOAR playbooks add to it with the Block IOC node." />
-      <div className="cv-body space-y-4">
+      <div className="cv-body">
 
       {data && (
-        <div className="cv-card flex-row text-sm flex flex-wrap items-center gap-2">
-          <span className="font-medium">{superadmin ? 'Default group' : 'Your group'}:</span>
-          <span className={data.mode === 'block' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}>{MODE_LABEL[data.mode]}</span>
-          <Link to="/policies" className="ml-auto text-xs underline">Change in Policies (IP IoC blocklist)</Link>
+        <div className="cv-card cv-card--accent" style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+          <strong>{superadmin ? 'Default group' : 'Your group'}</strong>
+          <Chip tone={data.mode === 'block' ? 'good' : data.mode === 'detect' ? 'yellow' : 'muted'}>{data.mode}</Chip>
+          <span className="cv-dim">{MODE_LABEL[data.mode].split(': ')[1]}</span>
+          <Link to="/policies" className="cv-small" style={{ marginLeft: 'auto' }}>Change in Policies (IP IoC blocklist)</Link>
         </div>
       )}
 
       <form onSubmit={e => { e.preventDefault(); if (value.trim()) submit() }}
-        className="cv-card flex-row flex flex-wrap items-end gap-3">
-        <label className="space-y-1">
-          <span className="block text-xs cv-muted">Address or CIDR</span>
+        className="cv-card" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label className="cv-stack">
+          <span className="cv-muted cv-small">Address or CIDR</span>
           <input value={value} onChange={e => setValue(e.target.value)} placeholder="203.0.113.7 or 2001:db8::/48"
-            className={`${input} w-56 font-mono`} />
+            className={"cv-input w-56 font-mono"} />
         </label>
-        <label className="space-y-1 flex-1 min-w-48">
-          <span className="block text-xs cv-muted">Reason</span>
+        <label className="cv-stack flex-1 min-w-48">
+          <span className="cv-muted cv-small">Reason</span>
           <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Cobalt Strike C2 from case #42"
-            className={`${input} w-full`} />
+            className={"cv-input w-full"} />
         </label>
-        <label className="space-y-1">
-          <span className="block text-xs cv-muted">Expires after (days, empty: never)</span>
-          <input type="number" min={1} value={days} onChange={e => setDays(e.target.value)} className={`${input} w-28`} />
+        <label className="cv-stack">
+          <span className="cv-muted cv-small">Expires after (days, empty: never)</span>
+          <input type="number" min={1} value={days} onChange={e => setDays(e.target.value)} className={"cv-input w-28"} />
         </label>
         {superadmin && (
-          <label className="space-y-1">
-            <span className="block text-xs cv-muted">Group (* = all groups)</span>
-            <input value={group} onChange={e => setGroup(e.target.value)} className={`${input} w-32`} />
+          <label className="cv-stack">
+            <span className="cv-muted cv-small">Group (* = all groups)</span>
+            <input value={group} onChange={e => setGroup(e.target.value)} className={"cv-input w-32"} />
           </label>
         )}
         <button type="submit" disabled={!value.trim() || add.isPending}
           className="cv-btn cv-btn--primary">
           <Plus size={13} /> Block
         </button>
-        {add.isError && <p className="w-full text-xs text-destructive">{apiError(add.error)}</p>}
-        <p className="w-full text-xs cv-muted">
+        {add.isError && <p className="cv-t-bad cv-small" style={{ width: '100%', margin: 0 }}>{apiError(add.error)}</p>}
+        <p className="cv-muted cv-small" style={{ width: '100%', margin: 0 }}>
           Networks broader than /16 (IPv4) or /48 (IPv6), loopback and link-local space are refused. Agents never block the SIEM server or their gateway.
         </p>
       </form>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="cv-row">
         <input value={q} onChange={e => { setQ(e.target.value); setOffset(0) }} placeholder="Search addresses"
-          className={`${input} w-56`} />
-        <select value={status} onChange={e => { setStatus(e.target.value); setOffset(0) }} className={input}>
+          className={"cv-input w-56"} />
+        <select value={status} onChange={e => { setStatus(e.target.value); setOffset(0) }} className="cv-select">
           <option value="active">Active</option>
           <option value="removed">Removed</option>
           <option value="">All</option>
         </select>
-        {data && <span className="text-xs cv-muted">{data.total} entries</span>}
+        {data && <span className="cv-muted cv-small">{data.total} entries</span>}
       </div>
 
-      {isLoading && <Loader2 size={16} className="animate-spin" />}
-      {isError && <p className="text-sm text-destructive">Could not load the blocklist.</p>}
+      {isLoading && <Empty>Loading blocklist…</Empty>}
+      {isError && <Empty>Could not load the blocklist.</Empty>}
       {data && (
         <div className="cv-tablewrap">
           <table className="cv-table">
@@ -151,25 +150,25 @@ export default function IpBlocklistPage() {
             </thead>
             <tbody>
               {data.items.length === 0 && (
-                <tr><td colSpan={6} className="text-center cv-muted">No entries.</td></tr>
+                <tr><td colSpan={superadmin ? 6 : 5} className="cv-muted" style={{ textAlign: 'center' }}>No entries.</td></tr>
               )}
               {data.items.map(b => {
                 const removable = b.status === 'active' && (superadmin || b.group_id !== '*')
                 return (
                   <tr key={b.id}>
-                    <td className="font-mono">{b.cidr.endsWith('/32') || b.cidr.endsWith('/128') ? b.cidr.split('/')[0] : b.cidr}</td>
+                    <td className="cv-mono">{b.cidr.endsWith('/32') || b.cidr.endsWith('/128') ? b.cidr.split('/')[0] : b.cidr}</td>
                     {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
                     <td>
                       {SOURCE_LABEL[b.source] ?? b.source}
-                      {b.alert_id && <Link to={`/alerts/${b.alert_id}`} className="ml-1 underline">alert</Link>}
+                      {b.alert_id && <Link to={`/alerts/${b.alert_id}`} style={{ marginLeft: 6 }}>alert</Link>}
                     </td>
-                    <td className="cv-muted max-w-md truncate" title={b.reason}>{b.reason || '-'}</td>
+                    <td className="cv-muted cv-trunc" title={b.reason}>{b.reason || '-'}</td>
                     <td>{b.expires_at ? new Date(b.expires_at).toLocaleDateString() : 'Never'}</td>
                     <td className="is-num">
                       {removable && (
-                        <button onClick={() => remove.mutate(b.id)} disabled={remove.isPending} className={button}
-                          title="Remove from the blocklist">
-                          <Trash2 size={12} />
+                        <button onClick={() => remove.mutate(b.id)} disabled={remove.isPending} className="cv-icon-btn cv-icon-btn--danger"
+                          title="Remove from the blocklist" aria-label={`Remove ${b.cidr}`}>
+                          <Trash2 size={14} />
                         </button>
                       )}
                     </td>
@@ -181,10 +180,10 @@ export default function IpBlocklistPage() {
         </div>
       )}
       {data && data.total > PAGE && (
-        <div className="flex items-center gap-2 text-xs">
-          <button className={button} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button>
+        <div className="cv-row cv-small">
+          <button className="cv-btn cv-btn--sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button>
           <span>{offset + 1}-{Math.min(offset + PAGE, data.total)} of {data.total}</span>
-          <button className={button} disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</button>
+          <button className="cv-btn cv-btn--sm" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</button>
         </div>
       )}
       </div>
