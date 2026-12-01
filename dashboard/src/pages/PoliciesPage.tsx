@@ -162,7 +162,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
         <Toggle label="Isolate the host on ransomware" on={s.ransomware_isolate}
           onChange={v => set({ ransomware_isolate: v })}
           hint="Cut the host off the network (except the SIEM) when ransomware is confirmed." />
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Known-malware hashes</span>
           <select value={s.malware_action ?? ''} onChange={e => set({ malware_action: (e.target.value || null) as Settings['malware_action'] })}
             className="cv-select w-full">
@@ -172,7 +172,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             <option value="block">Block: stop and quarantine</option>
           </select>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Script scanning</span>
           <select value={s.script_scan} onChange={e => set({ script_scan: e.target.value as Settings['script_scan'] })}
             className="cv-select w-full">
@@ -185,7 +185,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             Python, Perl, PHP and Node code (Linux).
           </span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Ransomware protection</span>
           <select value={s.ransomware_mode} onChange={e => set({ ransomware_mode: e.target.value as Settings['ransomware_mode'] })}
             className="cv-select w-full">
@@ -216,7 +216,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             deleted. Uses up to 5 GB of disk on the endpoint.
           </span>
         </div>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Static ML (unknown files)</span>
           <select value={s.ml_action ?? 'detect'} onChange={e => set({ ml_action: e.target.value as Settings['ml_action'] })}
             className="cv-select w-full">
@@ -248,7 +248,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             itself runs from a temp or downloads folder (a dropper). Exclude false positives with the YARA scope.
           </span>
         </div>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Scan programs before they run</span>
           <select value={s.exec_scan ?? 'on'} onChange={e => set({ exec_scan: e.target.value as Settings['exec_scan'] })}
             className="cv-select w-full">
@@ -261,7 +261,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             each new program as it starts and stops it if the file is quarantined.
           </span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Behaviour chains (IOA)</span>
           <select value={s.ioa ?? 'detect'} onChange={e => set({ ioa: e.target.value as Settings['ioa'] })}
             className="cv-select w-full">
@@ -272,7 +272,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             Follows a process tree for attack chains (Office starting PowerShell that reaches the internet, a web server's shell running recon, a downloaded file being run). Nothing is stopped yet. Exclude false positives with the Behaviour (IOA) scope.
           </span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">IP IoC blocklist</span>
           <select value={s.ip_ioc ?? 'block'} onChange={e => set({ ip_ioc: e.target.value as Settings['ip_ioc'] })}
             className="cv-select w-full">
@@ -284,7 +284,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             The addresses on the IP Blocklist page. Linux drops them with nftables, Windows with the Windows Filtering Platform; the SIEM server and the gateway are never blocked.
           </span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Windows App Control (WDAC)</span>
           <select value={s.app_control ?? 'off'} onChange={e => set({ app_control: e.target.value as Settings['app_control'] })}
             className="cv-select w-full">
@@ -296,7 +296,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             Turns path and folder block rules (and files a hash rule stopped) into a Windows App Control policy. Everything else still runs. Try audit first and check the App Control alerts.
           </span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Browser policies (web block bypass)</span>
           <select value={s.browser_policy ?? 'off'} onChange={e => set({ browser_policy: e.target.value as Settings['browser_policy'] })}
             className="cv-select w-full">
@@ -309,7 +309,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             extensions) blocked in the Chromium browsers. Values your own GPO or policy files already set are kept.
           </span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">DNS sinkhole (block subdomains too)</span>
           <select value={s.dns_sinkhole ?? 'off'} onChange={e => set({ dns_sinkhole: e.target.value as Settings['dns_sinkhole'] })}
             className="cv-select w-full">
@@ -342,13 +342,13 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             Linux refuses the device at the USB layer (no driver binds); Windows ejects it, again on every re-plug. Keyboards, mice and other USB devices are never touched. Every plug-in is reported with vendor, product and serial.
           </span>
         </div>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Scheduled quick scan</span>
           <input value={s.quick_scan_time ?? ''} onChange={e => set({ quick_scan_time: e.target.value })} placeholder="12:30 (empty: off)"
             className="cv-input w-full font-mono" />
           <span className="block text-xs cv-muted">Every day at this time (the endpoint's local time): downloads, temp, startup and autostart folders, web roots.</span>
         </label>
-        <label className="cv-btn space-y-1">
+        <label className="cv-card">
           <span className="block text-sm font-medium">Scheduled full scan</span>
           <input value={s.full_scan_schedule ?? ''} onChange={e => set({ full_scan_schedule: e.target.value })} placeholder="sun 02:00 (or daily 02:00; empty: off)"
             className="cv-input w-full font-mono" />
