@@ -12,6 +12,7 @@ import structlog
 from prometheus_client import Counter
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from worker.settings_cache import int_setting
 from worker.config import (CONSUME_BATCH, CONSUME_CONCURRENCY, DLQ_MAX_ATTEMPTS, DLQ_MAXLEN, DLQ_RETRY_BATCH,
                            DLQ_RETRY_INTERVAL, REDIS_CONSUMER_GROUP, REDIS_STREAM_KEY)
 from worker.database import AsyncSessionLocal
@@ -384,7 +385,7 @@ async def dead_letter(redis, data: dict, exc: BaseException | None = None) -> bo
                   hostname=data.get("hostname"))
         return False
     await redis.xadd(DLQ_KEY, {**data, DLQ_ATTEMPTS_FIELD: str(attempts)},
-                     maxlen=DLQ_MAXLEN, approximate=True)
+                     maxlen=await int_setting("dlq_maxlen", DLQ_MAXLEN, minimum=1000), approximate=True)
     return True
 
 

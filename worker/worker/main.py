@@ -13,6 +13,7 @@ from worker import es_client, es_snapshots, pipeline_health
 from worker.database import AsyncSessionLocal, engine
 from worker.decoder_engine import DecoderEngine
 from worker.redis_client import get_redis
+from worker.control import control_loop
 from worker.seeder import seed_if_empty
 from worker.sigma_engine import SigmaEngine
 from worker.consumer import consume_loop, load_engines, reload_loop, dlq_retry_loop
@@ -169,6 +170,7 @@ async def main():
     redis = await get_redis()
 
     await asyncio.gather(
+        _supervise("control", lambda: control_loop(redis)),
         _supervise("consume", _consume),
         _supervise("adaptive", lambda: adaptive_loop(state)),
         _supervise("reload", lambda: reload_loop(state)),

@@ -49,6 +49,10 @@ const SETTING_LABELS: Record<string, string> = {
   archive_enabled: 'Archive Logs and Alerts',
   retention_archive_days: 'Archive Retention (days)',
   retention_restored_days: 'Restored Logs Kept (days)',
+  backup_keep: 'Postgres Dumps Kept',
+  es_snapshot_retain_days: 'Elasticsearch Snapshots Kept (days)',
+  redis_stream_maxlen: 'Log Queue Size (lines)',
+  dlq_maxlen: 'Dead-Letter Queue Size (lines)',
   smtp_enabled: 'Email Notifications',
   smtp_host: 'SMTP Host',
   smtp_port: 'SMTP Port',
@@ -102,6 +106,10 @@ const SETTING_HINTS: Record<string, string> = {
   archive_enabled: 'Before logs and closed alerts are deleted they are written to compressed, checksum-chained daily files in BACKUP_DIR/archive (true / false). Copy that directory off the host. Restore a day with: docker compose exec worker python -m worker.archive restore YYYY-MM-DD',
   retention_archive_days: 'Delete archive files older than N days. 0 = keep forever. Verify the files with: docker compose exec worker python -m worker.archive verify',
   retention_restored_days: 'Logs restored from the archive stay searchable for N days, then are deleted again.',
+  backup_keep: 'The backup service keeps this many Postgres dumps and deletes older ones after each dump. Applies at the next dump.',
+  es_snapshot_retain_days: 'Elasticsearch snapshots older than this are deleted. Applies within a day. The archive, not snapshots, is the long-term copy.',
+  redis_stream_maxlen: 'Most log lines the Redis queue holds before the oldest are dropped. Applies within a minute. A bigger queue rides out longer outages but needs more Redis memory.',
+  dlq_maxlen: 'Most log lines the dead-letter queue keeps for retry. Applies within a minute.',
   smtp_enabled: 'Send email notifications for new alerts (true / false)',
   smtp_host: 'Hostname or IP of your SMTP server',
   smtp_port: 'SMTP port — typically 587 (STARTTLS) or 465 (SSL)',
@@ -435,7 +443,7 @@ function sectionOf(key: string): SectionKey {
   // case_ settings first: case_ioc_exclusions / case_ioc_window_days would match the intel regex (ioc_)
   if (/^case_/.test(key)) return 'detection'
   if (/(virustotal|malwarebazaar|abusech|abuseipdb|otx|urlhaus|phishtank|feed|threat|ioc_|ti_|web_block|malware_hash)/.test(key)) return 'intel'
-  if (/^(retention_|archive_|es_disk|evidence_|storage)/.test(key)) return 'data'
+  if (/^(retention_|archive_|es_disk|es_snapshot|evidence_|storage|backup_|redis_|dlq_)/.test(key)) return 'data'
   if (/^(case_|bruteforce|agent_|retro_hunt|alert_|rule_|ueba|sigma)/.test(key)) return 'detection'
   return 'other'
 }
@@ -456,7 +464,7 @@ export default function SettingsPage() {
   const nav: { head: string; items: ({ key: SectionKey } | { to: string; label: string; minRole?: string })[] }[] = [
     { head: 'Organization', items: [{ key: 'general' }, { to: '/users', label: 'Users & roles', minRole: 'superadmin' }, { key: 'security' }] },
     { head: 'Platform', items: [{ key: 'ai' }, { key: 'intel' }, { key: 'detection' }, { key: 'data' }, { to: '/policies', label: 'Agent policies' }, { to: '/webhooks', label: 'Integrations', minRole: 'admin' }] },
-    { head: 'Governance', items: [{ to: '/audit-logs', label: 'Audit log', minRole: 'admin' }, ...(grouped.other.length ? [{ key: 'other' as const }] : [])] },
+    { head: 'Governance', items: [{ to: '/audit-logs', label: 'Audit log', minRole: 'admin' }, { to: '/platform-health', label: 'Platform health', minRole: 'admin' }, ...(grouped.other.length ? [{ key: 'other' as const }] : [])] },
   ]
 
   return (

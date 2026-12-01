@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 
 import structlog
 
+from worker.settings_cache import int_setting
+
 log = structlog.get_logger()
 
 REPOSITORY = "adsiem-backups"
@@ -23,13 +25,13 @@ RETAIN_DAYS = int(os.environ.get("ES_SNAPSHOT_RETAIN_DAYS", "14"))
 INDICES = ["logs", "alert_iocs"]
 
 
-def policy_body() -> dict:
+def policy_body(retain_days: int = RETAIN_DAYS) -> dict:
     return {
         "schedule": SCHEDULE,
         "name": "<adsiem-{now/d}>",
         "repository": REPOSITORY,
         "config": {"indices": INDICES, "ignore_unavailable": True, "include_global_state": False},
-        "retention": {"expire_after": f"{RETAIN_DAYS}d", "min_count": 3, "max_count": RETAIN_DAYS * 2},
+        "retention": {"expire_after": f"{retain_days}d", "min_count": 3, "max_count": retain_days * 2},
     }
 
 
@@ -44,7 +46,7 @@ async def ensure(client) -> bool:
         log.warning("es_snapshot_repository_unavailable", status=resp.status_code, body=resp.text[:300],
                     hint="set path.repo on elasticsearch and mount BACKUP_DIR (docs/operations/backup-restore.md)")
         return False
-    resp = await client.put(f"/_slm/policy/{POLICY}", json=policy_body())
+    resp = await client.put(f"/_slm/policy/{POLICY}", json=policy_body(await int_setting("es_snapshot_retain_days", RETAIN_DAYS, minimum=1)))
     if resp.status_code not in (200, 201):
         log.warning("es_snapshot_policy_failed", status=resp.status_code, body=resp.text[:300])
         return False

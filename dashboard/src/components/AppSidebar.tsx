@@ -101,6 +101,7 @@ export const SETTINGS_SECTION: NavSection = {
     { to: '/users', label: 'Users', minRole: 'superadmin' },
     { to: '/webhooks', label: 'Integrations', minRole: 'admin' },
     { to: '/audit-logs', label: 'Audit log', minRole: 'admin' },
+    { to: '/platform-health', label: 'Platform health', minRole: 'admin' },
   ],
 }
 

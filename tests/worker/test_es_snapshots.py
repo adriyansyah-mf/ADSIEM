@@ -3,8 +3,16 @@ quietly when path.repo isn't configured."""
 import json
 
 import httpx
+import pytest
 
 from worker import es_snapshots
+
+
+@pytest.fixture(autouse=True)
+def _no_settings_db(monkeypatch):
+    async def default(key, default, minimum=0):
+        return default
+    monkeypatch.setattr(es_snapshots, "int_setting", default)
 
 
 def _client(handler):
@@ -28,6 +36,21 @@ async def test_registers_repository_then_policy():
     assert set(policy["config"]["indices"]) == {"logs", "alert_iocs"}
     assert policy["retention"]["expire_after"] == f"{es_snapshots.RETAIN_DAYS}d"
     assert policy["retention"]["min_count"] >= 1
+
+
+async def test_retention_follows_the_setting(monkeypatch):
+    async def thirty(key, default, minimum=0):
+        return 30 if key == "es_snapshot_retain_days" else default
+    monkeypatch.setattr(es_snapshots, "int_setting", thirty)
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content or b"{}"))
+        return httpx.Response(200, json={"acknowledged": True})
+
+    async with _client(handler) as c:
+        assert await es_snapshots.ensure(c)
+    assert sent[1]["retention"] == {"expire_after": "30d", "min_count": 3, "max_count": 60}
 
 
 async def test_missing_path_repo_is_reported_not_raised():

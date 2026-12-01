@@ -25,6 +25,7 @@ from prometheus_client import Counter, Gauge, start_http_server
 from sqlalchemy import select, update
 
 from worker import config
+from worker.settings_cache import int_setting
 from worker.syslog_parse import SourceEntry, SourceTable, StreamFramer, normalize_ip, parse_syslog
 
 log = structlog.get_logger()
@@ -47,7 +48,7 @@ backlog_gauge = Gauge("siem_syslog_backlog", "Messages waiting to be written to 
 
 class Receiver:
     def __init__(self, redis, table: SourceTable | None = None, *, stream_key: str = config.REDIS_STREAM_KEY,
-                 maxlen: int = config.REDIS_STREAM_MAXLEN, queue_size: int = config.SYSLOG_QUEUE_SIZE):
+                 maxlen: int | None = None, queue_size: int = config.SYSLOG_QUEUE_SIZE):
         self.redis = redis
         self.table = table or SourceTable()
         self.stream_key = stream_key
@@ -106,8 +107,9 @@ class Receiver:
             batch.append(self.queue.get_nowait())
         try:
             pipe = self.redis.pipeline(transaction=False)
+            maxlen = self.maxlen or await int_setting("redis_stream_maxlen", config.REDIS_STREAM_MAXLEN, minimum=10000)
             for payload in batch:
-                pipe.xadd(self.stream_key, payload, maxlen=self.maxlen, approximate=True)
+                pipe.xadd(self.stream_key, payload, maxlen=maxlen, approximate=True)
             await pipe.execute()
         except Exception:
             self._requeue(batch)

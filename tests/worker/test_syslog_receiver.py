@@ -10,6 +10,13 @@ from worker import syslog_receiver as sr
 from worker.syslog_parse import SourceEntry, SourceTable
 
 
+@pytest.fixture(autouse=True)
+def _no_settings_db(monkeypatch):
+    async def default(key, default, minimum=0):
+        return default
+    monkeypatch.setattr(sr, "int_setting", default)
+
+
 class FakePipe:
     def __init__(self, redis):
         self.redis, self.ops = redis, []
@@ -100,7 +107,7 @@ async def test_redis_failure_keeps_the_batch_in_order():
     redis.fail = False
     assert await rx.flush_once() == 3
     assert [op[1]["raw_message"] for op in redis.stream] == ["m0", "m1", "m2"]
-    assert redis.stream[0][2] == {"maxlen": rx.maxlen, "approximate": True}
+    assert redis.stream[0][2] == {"maxlen": sr.config.REDIS_STREAM_MAXLEN, "approximate": True}
 
 
 def test_source_stats_count_per_source():

@@ -22,10 +22,12 @@ immutable once written, so incremental copies are cheap.
 |---|---|---|
 | `BACKUP_DIR` | `./backups` | host directory for both |
 | `BACKUP_INTERVAL_HOURS` | `24` | Postgres dump interval |
-| `BACKUP_KEEP` | `14` | Postgres dumps kept |
+| `BACKUP_KEEP` | `14` | fallback only: the setting **Postgres Dumps Kept** (Settings > Data & retention) wins |
 | `ES_SNAPSHOT_SCHEDULE` (worker) | `0 30 1 * * ?` | SLM cron (UTC), before the daily retention purge |
-| `ES_SNAPSHOT_RETAIN_DAYS` (worker) | `14` | snapshots expire after this many days (at least 3 kept) |
+| `ES_SNAPSHOT_RETAIN_DAYS` (worker) | `14` | fallback only: the setting **Elasticsearch Snapshots Kept (days)** wins; snapshots expire after this many days (at least 3 kept) |
 | `ES_SNAPSHOTS` (worker) | `on` | `off` stops the worker from (re)creating the policy |
+
+**Upgrading:** `BACKUP_KEEP`, `ES_SNAPSHOT_RETAIN_DAYS`, `REDIS_STREAM_MAXLEN` and `DLQ_MAXLEN` are now settings in the UI, and the setting is what is used. `REDIS_STREAM_MAXLEN` seeds the setting from your environment on first start; for the other three, copy a value you had changed into Settings > Data & retention. None of them needs a restart. Settings > Platform health shows the state of the platform and has a button that restarts the workers.
 
 The worker registers the repository and the policy at startup and again on
 every daily maintenance run. A recreated cluster therefore gets them back, and

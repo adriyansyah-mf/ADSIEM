@@ -4,6 +4,7 @@ from datetime import datetime
 import redis.asyncio as aioredis
 from fastapi import HTTPException, Request
 from app.core.config import settings
+from app.services.runtime_settings import int_setting
 
 BACKPRESSURE_HEADER = "X-Ingest-Backpressure"
 _BACKLOG_TTL = 1.0  # seconds: one XLEN per second per process, not per request
@@ -38,4 +39,5 @@ async def enqueue_log(redis: aioredis.Redis, payload: dict) -> str:
     data = {k: str(v) if isinstance(v, datetime) else json.dumps(v) if isinstance(v, dict) else str(v)
             for k, v in payload.items()}
     return await redis.xadd(settings.REDIS_STREAM_KEY, data,
-                            maxlen=settings.REDIS_STREAM_MAXLEN, approximate=True)
+                            maxlen=await int_setting("redis_stream_maxlen", settings.REDIS_STREAM_MAXLEN, minimum=10_000),
+                            approximate=True)

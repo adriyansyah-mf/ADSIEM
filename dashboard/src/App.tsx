@@ -52,6 +52,7 @@ const WebProtectionPage = lazy(() => import('@/pages/WebProtectionPage'))
 const IpBlocklistPage = lazy(() => import('@/pages/IpBlocklistPage'))
 const PoliciesPage = lazy(() => import('@/pages/PoliciesPage'))
 const AuditLogsPage = lazy(() => import('@/pages/AuditLogsPage'))
+const PlatformHealthPage = lazy(() => import('@/pages/PlatformHealthPage'))
 const SoarPage = lazy(() => import('@/pages/SoarPage'))
 const SoarEditorPage = lazy(() => import('@/pages/SoarEditorPage'))
 const MitreHeatmapPage = lazy(() => import('@/pages/MitreHeatmapPage'))
@@ -120,6 +121,7 @@ export default function App() {
             <Route path="/soar" element={<ProtectedRoute minRole="analyst"><SoarPage /></ProtectedRoute>} />
             <Route path="/soar/:id" element={<ProtectedRoute minRole="analyst"><SoarEditorPage /></ProtectedRoute>} />
             <Route path="/audit-logs" element={<ProtectedRoute minRole="admin"><AuditLogsPage /></ProtectedRoute>} />
+            <Route path="/platform-health" element={<ProtectedRoute minRole="admin"><PlatformHealthPage /></ProtectedRoute>} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

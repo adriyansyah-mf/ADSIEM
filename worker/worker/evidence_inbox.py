@@ -32,6 +32,7 @@ from redis import exceptions as redis_errors
 from sqlalchemy import delete, func, null, select, update
 from sqlalchemy.exc import DBAPIError
 
+from worker.settings_cache import int_setting
 from worker.config import (DISPATCH_MAX_BACKLOG, REDIS_CONSUMER_GROUP, REDIS_STREAM_KEY,
                            REDIS_STREAM_MAXLEN)
 from worker.database import AsyncSessionLocal
@@ -129,11 +130,12 @@ async def dispatch_once(now: datetime | None = None) -> int:
         if not rows:
             return 0
         pipe = redis.pipeline(transaction=False)
+        maxlen = await int_setting("redis_stream_maxlen", REDIS_STREAM_MAXLEN, minimum=10000)
         for row in rows:
             # a trimmed reference is safe: the row is resent
             pipe.xadd(REDIS_STREAM_KEY, {"kind": EVIDENCE_KIND, "receipt_id": str(row.receipt_id),
                                          "group_id": row.group_id, "hostname": row.hostname},
-                      maxlen=REDIS_STREAM_MAXLEN, approximate=True)
+                      maxlen=maxlen, approximate=True)
         try:
             await pipe.execute()
         except Exception as exc:  # Redis down: leave the rows due, retry next round

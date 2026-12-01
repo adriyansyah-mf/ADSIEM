@@ -44,6 +44,8 @@ _NUMBER_RANGES.update({
     "retention_telemetry_days": (0, _DAYS_MAX), "retention_jobs_days": (0, _DAYS_MAX),
     "retention_archive_days": (0, _DAYS_MAX), "retention_restored_days": (0, _DAYS_MAX),
     "malware_feed_retention_days": (0, _DAYS_MAX),
+    "backup_keep": (1, _DAYS_MAX), "es_snapshot_retain_days": (1, _DAYS_MAX),
+    "redis_stream_maxlen": (10_000, 100_000_000), "dlq_maxlen": (1_000, 100_000_000),
     "es_disk_guard_percent": (0, 99), "es_disk_guard_keep_days": (1, _DAYS_MAX),
 })
 _BOOLEAN_KEYS = ("case_auto_assign",)

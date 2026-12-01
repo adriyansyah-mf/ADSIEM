@@ -50,3 +50,12 @@ async def test_out_of_range_is_refused(key, value):
     with pytest.raises(HTTPException) as exc:
         await update_setting(key, SettingUpdate(value=value), BackgroundTasks(), _DB(row), SimpleNamespace(id=None))
     assert exc.value.status_code == 422 and row.value == "7"
+
+
+@pytest.mark.parametrize("key,value", [("backup_keep", "0"), ("redis_stream_maxlen", "100"), ("dlq_maxlen", "999"),
+                                       ("es_snapshot_retain_days", "0")])
+async def test_infrastructure_numbers_have_a_floor(key, value):
+    row = _row(key, "20")
+    with pytest.raises(HTTPException):
+        await update_setting(key, SettingUpdate(value=value), BackgroundTasks(), _DB(row), SimpleNamespace(id=None))
+    assert row.value == "20"
