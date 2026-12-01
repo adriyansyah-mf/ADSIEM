@@ -35,7 +35,7 @@
 .cv-textarea { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .cv-search { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid #262B36; border-radius: 4px; background: #0A0C10; color: #8A94A6; min-width: 0; }
 .cv-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: #E8ECF2; font: inherit; outline: none; }
-.cv-seg { display: inline-flex; padding: 3px; gap: 2px; background: #14171E; border: 1px solid #262B36; border-radius: 4px; }
+.cv-seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; padding: 3px; gap: 2px; background: #14171E; border: 1px solid #262B36; border-radius: 4px; }
 .cv-seg button { height: 26px; padding: 0 12px; border: 0; border-radius: 3px; background: transparent; color: #A9B2C1; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .cv-seg button:hover { color: #E8ECF2; }
 .cv-seg button[aria-pressed="true"], .cv-seg button[aria-selected="true"] { background: #262E45; color: #E8ECF2; font-weight: 500; }
