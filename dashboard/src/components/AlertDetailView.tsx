@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import JsonHighlight from '@/components/JsonHighlight'
 import { useNavigate } from 'react-router-dom'
 import type { Alert, AlertDetail } from '@/types'
 import SeverityBadge from './SeverityBadge'
@@ -528,7 +529,7 @@ function AlertDetailBody({ alert, detail, variant, onClose }: {
           {tab === 'process' && <ProcessTree alertId={alert.id} />}
           {tab === 'table' && <DocumentTable doc={doc} onPivot={pivot} />}
           {tab === 'json' && (
-            <pre className="cv-pre" style={{ maxHeight: '65vh', overflow: 'auto', whiteSpace: 'pre' }}>{JSON.stringify(doc, null, 2)}</pre>
+            <JsonHighlight value={doc} style={{ maxHeight: '65vh', overflow: 'auto' }} />
           )}
         </div>
 
