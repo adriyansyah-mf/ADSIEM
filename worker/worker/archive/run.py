@@ -98,12 +98,11 @@ async def purge_logs_archived(root: Path, client: httpx.AsyncClient, cutoff: dat
                         log.warning("archive_gate_closed", day=day.isoformat(), in_es=count)
                         return deleted
                     await export_late(root, client, day)  # writes only ids the archive lacks
-                    archived = await asyncio.to_thread(chain.day_records, root, "logs", day)
                     gone = await delete_day(client, day)
                     deleted += gone
-                    if gone > archived:
+                    if gone > count:  # more went than ES held when the gate was checked
                         await _failed(day=day.isoformat(), reason="deleted_more_than_archived",
-                                      shortfall=gone - archived)
+                                      shortfall=gone - count)
                         return deleted
             except Exception as exc:  # noqa: BLE001
                 await _failed(day=day.isoformat(), reason=str(exc) or type(exc).__name__)
@@ -129,10 +128,11 @@ async def prune_archive(root: Path, now: datetime, client: httpx.AsyncClient) ->
     except Exception as exc:  # noqa: BLE001
         log.error("archive_prune_skipped", error=str(exc))
         return 0
-    if oldest is not None:
-        before = min(before, oldest.date())
+    # only logs still in ES hold the logs chain back; alerts are pruned by age alone
+    logs_before = before if oldest is None else min(before, oldest.date())
     async with ARCHIVE_LOCK:
-        return await asyncio.to_thread(lambda: sum(chain.prune(root, c, before) for c in chain.CHAINS))
+        return await asyncio.to_thread(lambda: sum(
+            chain.prune(root, c, logs_before if c == "logs" else before) for c in chain.CHAINS))
 
 
 async def check_links(root: Path, now: datetime) -> None:

@@ -177,7 +177,8 @@ def test_prune_never_passes_the_oldest_log_in_es(env, monkeypatch):
     called = []
     monkeypatch.setattr(chain, "prune", lambda *a, **k: called.append(a) or 0)
     go(arun.prune_archive(env.root, NOW, FakeES({D13: 2}, restored=0).client()))
-    assert called[0][2] == D13  # today - 1 day would be D15, but D13 is still in ES
+    got = {a[1]: a[2] for a in called}
+    assert got == {"logs": D13, "alerts": D15}  # logs wait for D13 in ES; alerts go by age alone
 
 
 def test_prune_skipped_when_es_unreachable(env, monkeypatch):
@@ -223,6 +224,22 @@ def test_delete_is_bounded_to_the_day(env):
     assert "early-1" in es.docs and es.days_left() == {D14, D15}  # D14 has no file: gate closed, D15 kept too
     assert go(arch_es.delete_day(es.client(), D15)) == 2  # a direct day delete never reaches D14
     assert "early-1" in es.docs
+
+
+def test_over_delete_after_an_earlier_purge_is_reported(env, monkeypatch):
+    es = FakeES({D13: 3}, restored=0)
+    go(arun.archive_finished_days(env.root, es.client(), NOW))
+    cutoff = datetime(2026, 11, 14, tzinfo=timezone.utc)
+    go(arun.purge_logs_archived(env.root, es.client(), cutoff))  # archive now holds 3 for D13, ES none
+    es.add("late-1", {"created_at": _ts(D13, 9000)})
+
+    async def greedy(client, day):
+        return 3  # the archive total (3) would hide this: ES held only 1
+
+    monkeypatch.setattr(arun, "delete_day", greedy)
+    go(arun.purge_logs_archived(env.root, es.client(), cutoff))
+    assert env.events == [("archive_failed", {"day": "2026-11-13", "reason": "deleted_more_than_archived",
+                                              "shortfall": 2})]
 
 
 def test_deleting_more_than_archived_is_reported(env, monkeypatch):
