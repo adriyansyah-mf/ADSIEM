@@ -16,7 +16,10 @@ import structlog
 from sqlalchemy import text
 
 from worker import alert_iocs, es_client, es_snapshots
+from worker import config
 from worker.archive import chain
+from worker.archive import run as archive_run
+from worker.archive.es import purge_restored
 from worker.database import AsyncSessionLocal
 from worker.settings_cache import get_setting
 
@@ -199,29 +202,65 @@ async def purge_tables() -> dict[str, int]:
     return out
 
 
+async def _snapshot_status() -> dict:
+    """Re-assert the snapshot repository/policy (a recreated cluster heals) and
+    report how fresh the last snapshot is."""
+    try:
+        if await es_snapshots.ensure(es_client._get_client()):
+            return await es_snapshots.last_status(es_client._get_client())
+    except Exception as snap_exc:  # noqa: BLE001
+        log.warning("es_snapshot_check_failed", error=str(snap_exc))
+    return {}
+
+
+async def _step(name: str, coro, default=0):
+    """An archive housekeeping step that fails must not stop the table purges."""
+    try:
+        return await coro
+    except Exception as exc:  # noqa: BLE001
+        log.error("maintenance_step_failed", step=name, error=str(exc))
+        return default
+
+
+async def maintenance_run() -> dict:
+    """One pass: archive and purge logs and alerts, expire restored logs and old
+    archive files, check the chain, purge tables. With archive_enabled=false it is
+    exactly the retention of #328: no files, no gate."""
+    logs_days = await _days("retention_logs_days", "90")
+    alerts_days = await _days("retention_alerts_days", "180")
+    out: dict = {}
+    if not await archive_run.enabled():
+        out["logs_deleted"] = await _purge_logs(logs_days)
+        out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=None)
+    else:
+        now = datetime.now(timezone.utc)
+        root = Path(config.ARCHIVE_DIR)
+        client = es_client._get_client()
+        step = await archive_run.archive_and_purge(client, now)  # reports an unusable root itself
+        out.update(logs_deleted=step["logs_deleted"], archive_days_written=step["days_written"],
+                   archive_late_parts=step["late_parts"])
+        usable = archive_run.root_usable(root)
+        out["alerts_deleted"] = 0
+        if usable:  # closed alerts leave Postgres only after they are in the archive
+            async with archive_run.ARCHIVE_LOCK:
+                out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=root)
+        out["restored_deleted"] = await _step(
+            "restored", purge_restored(client, await _days("retention_restored_days", "7")))
+        if usable:
+            out["archive_files_pruned"] = await _step("prune", archive_run.prune_archive(root, now))
+            await _step("check_links", archive_run.check_links(root))
+    out["rows_deleted"] = {k: v for k, v in (await purge_tables()).items() if v}
+    snap = await _snapshot_status()
+    out["snapshot_last_success"] = snap.get("last_success")
+    out["snapshot_last_failure"] = snap.get("last_failure")
+    return out
+
+
 async def maintenance_loop() -> None:
     await asyncio.sleep(300)  # wait 5 min after startup before first run
     while True:
         try:
-            n_logs = await _purge_logs(await _days("retention_logs_days", "90"))
-            n_alrt = await _purge_alerts(await _days("retention_alerts_days", "180"), archive_root=None)
-            tables = await purge_tables()
-
-            # re-assert the snapshot repository/policy (a recreated cluster heals) and
-            # report how fresh the last snapshot is
-            snap: dict = {}
-            try:
-                if await es_snapshots.ensure(es_client._get_client()):
-                    snap = await es_snapshots.last_status(es_client._get_client())
-            except Exception as snap_exc:  # noqa: BLE001
-                log.warning("es_snapshot_check_failed", error=str(snap_exc))
-
-            log.info("maintenance_done",
-                     logs_deleted=n_logs,
-                     alerts_deleted=n_alrt,
-                     rows_deleted={k: v for k, v in tables.items() if v},
-                     snapshot_last_success=snap.get("last_success"),
-                     snapshot_last_failure=snap.get("last_failure"))
+            log.info("maintenance_done", **await maintenance_run())
         except Exception as exc:
             log.error("maintenance_error", error=str(exc))
 
