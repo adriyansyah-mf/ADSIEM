@@ -271,7 +271,7 @@ async def test_retention_deletes_indicator_docs_of_purged_alerts(monkeypatch):
         async def __aexit__(self, *exc):
             return False
 
-        async def execute(self, statement):
+        async def execute(self, statement, params=None):
             return Result()
 
         async def commit(self):
