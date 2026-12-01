@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { X, Download, Upload } from 'lucide-react'
+import { Download, Upload } from 'lucide-react'
+import { CanvasModal } from '@/components/canvas/Modal'
 import { useImportSigmaHQ, useUploadSigmaHQ } from '@/hooks/useRules'
 import type { SigmaHQImportResult } from '@/types'
 
@@ -40,18 +41,22 @@ export default function SigmaHQImportModal({ onClose }: { onClose: () => void })
   }
 
   const chip = (active: boolean) =>
-    `px-2 py-0.5 rounded border text-xs ${active ? 'border-primary text-primary bg-primary/10' : 'border-border text-muted-foreground'}`
+    `cv-btn cv-btn--sm ${active ? 'cv-btn--on' : ''}`
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={busy ? undefined : onClose}>
-      <div className="w-full max-w-xl rounded-lg border border-border bg-card shadow-2xl" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-          <h2 className="font-semibold">Import SigmaHQ rules</h2>
-          <button onClick={onClose} disabled={busy} className="text-muted-foreground hover:text-foreground"><X size={18} /></button>
-        </div>
-
-        <div className="px-4 py-3 space-y-4 text-sm">
-          <p className="text-muted-foreground text-xs">
+    <CanvasModal title="Import SigmaHQ rules" onClose={onClose} locked={busy} width={576} footer={<>
+          <input ref={fileRef} type="file" accept=".zip" className="hidden" onChange={runUpload} />
+          <button onClick={() => fileRef.current?.click()} disabled={busy}
+            title="For servers without internet access: upload a release zip from github.com/SigmaHQ/sigma/releases"
+            className="cv-btn">
+            <Upload size={14} /> Upload zip
+          </button>
+          <button onClick={runImport} disabled={busy}
+            className="cv-btn cv-btn--primary">
+            <Download size={14} /> {busy ? 'Importing…' : 'Import latest release'}
+          </button>
+        </>}>
+          <p className="cv-muted text-xs">
             Imports the official <a className="underline" href="https://github.com/SigmaHQ/sigma" target="_blank" rel="noreferrer">SigmaHQ</a> release.
             Running it again updates rules to the latest release; rules you edited here are kept as they are.
           </p>
@@ -62,7 +67,7 @@ export default function SigmaHQImportModal({ onClose }: { onClose: () => void })
               {RULESETS.map(r => (
                 <label key={r.value} className="flex items-start gap-2 cursor-pointer">
                   <input type="radio" name="ruleset" checked={ruleset === r.value} onChange={() => setRuleset(r.value)} className="mt-1" />
-                  <span><span className="font-medium">{r.label}</span> <span className="text-muted-foreground text-xs">— {r.hint}</span></span>
+                  <span><span className="font-medium">{r.label}</span> <span className="cv-muted text-xs">— {r.hint}</span></span>
                 </label>
               ))}
             </div>
@@ -77,13 +82,13 @@ export default function SigmaHQImportModal({ onClose }: { onClose: () => void })
             <div className="flex flex-wrap gap-1">
               {STATUSES.map(s => <button key={s} onClick={() => setStatuses(toggle(statuses, s))} className={chip(statuses.includes(s))}>{s}</button>)}
             </div>
-            <p className="text-muted-foreground text-xs mt-1">
+            <p className="cv-muted text-xs mt-1">
               Other rules are imported disabled, as are rules for log sources this platform doesn't collect (cloud, macOS, …).
             </p>
           </div>
 
           {result && (
-            <div className="rounded border border-border bg-muted/30 p-3 text-xs space-y-1">
+            <div className="cv-card cv-card--accent text-xs">
               <div className="font-semibold">Imported {result.release}</div>
               <div>
                 {result.total} rules · <b>{result.created}</b> new · <b>{result.updated}</b> updated · {result.unchanged} unchanged
@@ -93,21 +98,6 @@ export default function SigmaHQImportModal({ onClose }: { onClose: () => void })
               {result.rejected_examples.map((r, i) => <div key={i} className="text-destructive font-mono break-all">{r}</div>)}
             </div>
           )}
-        </div>
-
-        <div className="flex gap-2 justify-end px-4 py-3 border-t border-border">
-          <input ref={fileRef} type="file" accept=".zip" className="hidden" onChange={runUpload} />
-          <button onClick={() => fileRef.current?.click()} disabled={busy}
-            title="For servers without internet access: upload a release zip from github.com/SigmaHQ/sigma/releases"
-            className="flex items-center gap-1 px-3 py-1.5 rounded border border-border text-sm hover:bg-muted disabled:opacity-50">
-            <Upload size={14} /> Upload zip
-          </button>
-          <button onClick={runImport} disabled={busy}
-            className="flex items-center gap-1 px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50">
-            <Download size={14} /> {busy ? 'Importing…' : 'Import latest release'}
-          </button>
-        </div>
-      </div>
-    </div>
+    </CanvasModal>
   )
 }

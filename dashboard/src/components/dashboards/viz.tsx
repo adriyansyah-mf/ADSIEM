@@ -151,7 +151,7 @@ const axisTick = { fill: 'var(--text-muted)', fontSize: 11 }
 const tooltipStyle = { background: 'var(--bg-card)', border: '1px solid var(--border-default)', fontSize: 12 }
 
 function Empty() {
-  return <p className="text-xs text-muted-foreground">No events match in this window.</p>
+  return <p className="text-xs cv-muted">No events match in this window.</p>
 }
 
 function BigNumber({ value, children }: { readonly value: number; readonly children?: ReactNode }) {
@@ -252,9 +252,9 @@ function Donut({ r, onFilter }: { readonly r: RunResult; readonly onFilter: OnFi
         {data.map((d, i) => (
           <li key={d.name} className="flex items-center gap-1.5 min-w-0">
             <span className="inline-block w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: d.name === 'Other' ? 'var(--border-default)' : color(i) }} />
-            {d.name === 'Other' ? <span className="text-muted-foreground">Other</span>
+            {d.name === 'Other' ? <span className="cv-muted">Other</span>
               : <ValueButton field={r.field} value={d.name} onFilter={onFilter} className="font-mono truncate min-w-0">{d.name}</ValueButton>}
-            <span className="ml-auto tabular-nums text-muted-foreground">{Math.round((d.value / sum) * 100)}%</span>
+            <span className="ml-auto tabular-nums cv-muted">{Math.round((d.value / sum) * 100)}%</span>
           </li>
         ))}
       </ul>
@@ -266,20 +266,20 @@ function DataTable({ r, onFilter }: { readonly r: RunResult; readonly onFilter: 
   const values = r.values ?? []
   const sum = values.reduce((a, b) => a + b.count, 0) + (r.other ?? 0) || 1
   return (
-    <table className="text-xs w-full">
-      <thead><tr className="text-left text-muted-foreground border-b border-border">
-        <th className="py-1 pr-2 font-medium">{r.field}</th><th className="py-1 pr-2 font-medium text-right">Count</th><th className="py-1 font-medium text-right">Share</th>
+    <table className="cv-table">
+      <thead><tr className="cv-muted">
+        <th>{r.field}</th><th className="is-num">Count</th><th className="is-num">Share</th>
       </tr></thead>
       <tbody>
         {values.map(v => (
-          <tr key={v.value} className="border-b border-border last:border-0">
-            <td className="py-1 pr-2 font-mono break-all"><ValueButton field={r.field} value={v.value} onFilter={onFilter}>{v.value}</ValueButton></td>
-            <td className="py-1 pr-2 text-right tabular-nums">{v.count.toLocaleString()}</td>
-            <td className="py-1 text-right tabular-nums text-muted-foreground">{((v.count / sum) * 100).toFixed(1)}%</td>
+          <tr key={v.value} className="last:border-0">
+            <td className="font-mono break-all"><ValueButton field={r.field} value={v.value} onFilter={onFilter}>{v.value}</ValueButton></td>
+            <td className="is-num tabular-nums">{v.count.toLocaleString()}</td>
+            <td className="is-num tabular-nums cv-muted">{((v.count / sum) * 100).toFixed(1)}%</td>
           </tr>
         ))}
-        {!!r.other && <tr><td className="py-1 pr-2 text-muted-foreground">Other</td><td className="py-1 pr-2 text-right tabular-nums">{r.other.toLocaleString()}</td>
-          <td className="py-1 text-right tabular-nums text-muted-foreground">{((r.other / sum) * 100).toFixed(1)}%</td></tr>}
+        {!!r.other && <tr><td className="cv-muted">Other</td><td className="is-num tabular-nums">{r.other.toLocaleString()}</td>
+          <td className="is-num tabular-nums cv-muted">{((r.other / sum) * 100).toFixed(1)}%</td></tr>}
       </tbody>
     </table>
   )
@@ -308,7 +308,7 @@ function Heatmap({ r }: { readonly r: RunResult }) {
   const max = Math.max(1, ...grid.flat())
   return (
     <div className="overflow-x-auto h-full">
-      <div className="grid gap-[2px] min-w-[420px] text-[10px] text-muted-foreground" style={{ gridTemplateColumns: '28px repeat(24, minmax(0, 1fr))' }}>
+      <div className="grid gap-[2px] min-w-[420px] text-[10px] cv-muted" style={{ gridTemplateColumns: '28px repeat(24, minmax(0, 1fr))' }}>
         <span />
         {Array.from({ length: 24 }, (_, h) => <span key={h} className="text-center">{h % 3 === 0 ? h : ''}</span>)}
         {grid.map((row, d) => [
@@ -319,20 +319,20 @@ function Heatmap({ r }: { readonly r: RunResult }) {
           )),
         ])}
       </div>
-      <p className="text-[10px] text-muted-foreground pt-1">Hours in {r.tz}</p>
+      <p className="text-[10px] cv-muted pt-1">Hours in {r.tz}</p>
     </div>
   )
 }
 
 function LatestRows({ r }: { readonly r: RunResult }) {
   return (
-    <table className="text-xs w-full">
+    <table className="cv-table">
       <tbody>{(r.rows ?? []).map(row => (
-        <tr key={row.id} className="align-top border-b border-border last:border-0">
-          <td className="py-1 pr-2 whitespace-nowrap text-muted-foreground">{format(new Date(row.created_at), 'dd MMM HH:mm:ss')}</td>
-          <td className="py-1 pr-2 whitespace-nowrap">{row.hostname ?? ''}</td>
-          <td className="py-1 pr-2 whitespace-nowrap text-muted-foreground">{row.log_type ?? ''}</td>
-          <td className="py-1 font-mono break-all">{row.message}</td>
+        <tr key={row.id} className="align-top last:border-0">
+          <td className="whitespace-nowrap cv-muted">{format(new Date(row.created_at), 'dd MMM HH:mm:ss')}</td>
+          <td className="whitespace-nowrap">{row.hostname ?? ''}</td>
+          <td className="whitespace-nowrap cv-muted">{row.log_type ?? ''}</td>
+          <td className="font-mono break-all">{row.message}</td>
         </tr>
       ))}</tbody>
     </table>
@@ -341,21 +341,21 @@ function LatestRows({ r }: { readonly r: RunResult }) {
 
 export function VizBody({ w, r, onFilter }: { readonly w: Widget; readonly r: RunResult; readonly onFilter?: OnFilter }) {
   switch (r.viz) {
-    case 'count': return <BigNumber value={r.total}><span className="text-xs text-muted-foreground">events</span></BigNumber>
+    case 'count': return <BigNumber value={r.total}><span className="text-xs cv-muted">events</span></BigNumber>
     case 'trend': {
       const up = (r.change_pct ?? 0) > 0
       return (
         <BigNumber value={r.total}>
-          {r.change_pct == null ? <span className="text-xs text-muted-foreground">nothing in the window before</span> : (
+          {r.change_pct == null ? <span className="text-xs cv-muted">nothing in the window before</span> : (
             <span className="text-xs flex items-center gap-1" style={{ color: up ? 'var(--accent-orange)' : 'var(--accent-green)' }}>
               {up ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(r.change_pct)}%
-              <span className="text-muted-foreground">vs {(r.previous ?? 0).toLocaleString()} before</span>
+              <span className="cv-muted">vs {(r.previous ?? 0).toLocaleString()} before</span>
             </span>
           )}
         </BigNumber>
       )
     }
-    case 'unique': return <BigNumber value={r.unique ?? 0}><span className="text-xs text-muted-foreground">distinct <code>{r.field}</code></span></BigNumber>
+    case 'unique': return <BigNumber value={r.unique ?? 0}><span className="text-xs cv-muted">distinct <code>{r.field}</code></span></BigNumber>
     case 'timeline':
     case 'split': return r.total ? <TimeChart w={w} r={r} onFilter={onFilter} /> : <Empty />
     case 'heatmap': return r.total ? <Heatmap r={r} /> : <Empty />

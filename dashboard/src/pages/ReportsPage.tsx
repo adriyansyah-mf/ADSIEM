@@ -132,7 +132,7 @@ function VerifyReport() {
   }
   return (
     <div className="space-y-3 max-w-2xl">
-      <p className="text-sm text-muted-foreground">
+      <p className="text-sm cv-muted">
         Pick a report PDF someone sent you. Your browser computes its SHA-256 and only that hash is sent; the file stays on
         your computer. A match means it is exactly the PDF that was finalized, not a single byte changed.
       </p>
@@ -143,19 +143,19 @@ function VerifyReport() {
       {busy && <p className="text-sm flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Checking {file}…</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {result && (result.match ? (
-        <div className="rounded border border-green-500/50 p-3 text-sm space-y-1">
+        <div className="cv-card border-green-500/50 text-sm">
           <div className="flex items-center gap-1.5 font-medium text-green-400"><FileCheck2 size={16} /> Genuine: {result.number}</div>
           <div>{result.title}</div>
-          <div className="text-xs text-muted-foreground">Finalized by {result.finalized_by_name} on {result.finalized_at && format(new Date(result.finalized_at), 'yyyy-MM-dd HH:mm')}.
+          <div className="text-xs cv-muted">Finalized by {result.finalized_by_name} on {result.finalized_at && format(new Date(result.finalized_at), 'yyyy-MM-dd HH:mm')}.
             {' '}<Link className="underline" to={`/reports/incidents/${result.id}`}>Open it</Link></div>
         </div>
       ) : (
-        <div className="rounded border border-red-500/50 p-3 text-sm space-y-1">
+        <div className="cv-card border-red-500/50 text-sm">
           <div className="flex items-center gap-1.5 font-medium text-red-400"><FileX2 size={16} /> No final report has this file</div>
-          <div className="text-xs text-muted-foreground">The file was changed after it was finalized, is a draft, or comes from another group or system.</div>
+          <div className="text-xs cv-muted">The file was changed after it was finalized, is a draft, or comes from another group or system.</div>
         </div>
       ))}
-      {hash && <p className="text-xs font-mono break-all text-muted-foreground">{file}: {hash}</p>}
+      {hash && <p className="text-xs font-mono break-all cv-muted">{file}: {hash}</p>}
     </div>
   )
 }

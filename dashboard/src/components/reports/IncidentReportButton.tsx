@@ -43,7 +43,7 @@ export default function IncidentReportButton({ caseId }: { readonly caseId: stri
                   {existing.data!.map(r => (
                     <li key={r.id}><Link className="underline" to={`/reports/incidents/${r.id}`}>
                       {r.number ?? 'Draft'} · {r.title}</Link>
-                      <span className="text-xs text-muted-foreground"> ({r.status === 'final' ? 'final' : 'draft'})</span></li>
+                      <span className="text-xs cv-muted"> ({r.status === 'final' ? 'final' : 'draft'})</span></li>
                   ))}
                 </ul>
               </div>
@@ -66,7 +66,7 @@ export default function IncidentReportButton({ caseId }: { readonly caseId: stri
                 <label className="flex items-start gap-2 text-sm cursor-pointer">
                   <input type="checkbox" className="mt-1" checked={useAi} onChange={e => setUseAi(e.target.checked)} />
                   <span>Let AI write the summary, analysis, impact and recommendations from the case's evidence.
-                    <span className="block text-xs text-muted-foreground">Without it, the draft still lists the timeline, assets, indicators, findings and actions.</span></span>
+                    <span className="block text-xs cv-muted">Without it, the draft still lists the timeline, assets, indicators, findings and actions.</span></span>
                 </label>
                 {create.isError && <p role="alert" className="text-xs text-destructive">{apiError(create.error, 'Could not write the report.')}</p>}
                 <div className="control-cluster justify-end">
@@ -75,7 +75,7 @@ export default function IncidentReportButton({ caseId }: { readonly caseId: stri
                     {create.isPending ? <><Loader2 size={14} className="animate-spin" /> Writing…</> : 'Write draft'}</button>
                 </div>
               </>
-            ) : <p className="text-sm text-muted-foreground">An analyst role is needed to write a report.</p>}
+            ) : <p className="text-sm cv-muted">An analyst role is needed to write a report.</p>}
           </div>
         </WorkspaceDialog>
       )}

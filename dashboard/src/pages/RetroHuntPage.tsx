@@ -84,7 +84,7 @@ function StatusPill({ h }: { h: RetroHunt }) {
 
 function Detail({ h }: { h: RetroHunt }) {
   if (h.status === 'failed') return <p className="text-xs text-destructive">{h.error}</p>
-  if (h.status !== 'done') return <p className="text-xs text-muted-foreground">Searching the stored logs…</p>
+  if (h.status !== 'done') return <p className="text-xs cv-muted">Searching the stored logs…</p>
   if (h.kind === 'ioc') {
     const hosts = h.results?.hosts ?? []
     if (!hosts.length) return <p className="text-xs text-emerald-400">Not seen in the last {h.days} days.</p>
@@ -94,11 +94,11 @@ function Detail({ h }: { h: RetroHunt }) {
           <div key={host.agent_id ?? host.hostname} className="space-y-1">
             <div className="flex flex-wrap gap-x-3 text-xs">
               <b>{host.hostname}</b>
-              <span className="text-muted-foreground">{host.count.toLocaleString()} lines</span>
-              <span className="text-muted-foreground">first {when(host.first_seen)} · last {when(host.last_seen)}</span>
+              <span className="cv-muted">{host.count.toLocaleString()} lines</span>
+              <span className="cv-muted">first {when(host.first_seen)} · last {when(host.last_seen)}</span>
             </div>
             {host.samples.map(s => (
-              <div key={s.event_id} className="text-[11px] font-mono text-muted-foreground break-all pl-3 border-l border-border">
+              <div key={s.event_id} className="text-[11px] font-mono cv-muted break-all pl-3 border-l border-border">
                 <span className="text-foreground/70">{s.log_type}</span> {s.line}
               </div>
             ))}
@@ -110,13 +110,13 @@ function Detail({ h }: { h: RetroHunt }) {
   const matches = h.results?.matches ?? []
   return (
     <div className="space-y-2">
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs cv-muted">
         Evaluated {h.scanned.toLocaleString()} events{h.results?.log_types ? ` of ${h.results.log_types.join(', ')}` : ''}
         {h.truncated ? ' (stopped at the limit)' : ''}. {h.matched ? `${h.matched} matched on ${h.hosts} hosts.` : 'Nothing matched.'}
       </p>
       {matches.slice(0, 50).map(m => (
         <div key={m.event_id} className="text-[11px] font-mono break-all pl-3 border-l border-border">
-          <span className="text-muted-foreground">{when(m.created_at)} · {m.hostname ?? '?'} · {m.log_type}</span>
+          <span className="cv-muted">{when(m.created_at)} · {m.hostname ?? '?'} · {m.log_type}</span>
           <div>{m.line}</div>
         </div>
       ))}
@@ -157,13 +157,13 @@ export default function RetroHuntPage() {
     <CanvasPage>
       <CanvasHeader title="Retro-hunt" sub="Search stored logs for a new indicator, or run a rule over the past." />
       <div className="cv-body space-y-5">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         Search the stored logs for an indicator learnt today, or run a rule over the past to see what it would have caught.
         Adding an IP to the IP blocklist, a domain to Web Protection or a hash to Malware hashes starts one automatically
         (Settings → retro_hunt_on_block). Every host that saw the indicator gets one alert.
       </p>
 
-      <div className="rounded-lg border border-border bg-card p-4 space-y-3">
+      <div className="cv-card">
         <div className="flex gap-1 text-sm">
           {(['ioc', 'rule'] as const).map(k => (
             <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
@@ -175,25 +175,25 @@ export default function RetroHuntPage() {
         <div className="flex flex-wrap items-end gap-3">
           {kind === 'ioc' ? <>
             <label className="space-y-1">
-              <span className="block text-xs text-muted-foreground">Type</span>
+              <span className="block text-xs cv-muted">Type</span>
               <select id="retro-ioc-type" value={iocType} onChange={e => setIocType(e.target.value)} className={input}>
                 {IOC_TYPES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </label>
             <label className="space-y-1 flex-1 min-w-[220px]">
-              <span className="block text-xs text-muted-foreground">Value</span>
+              <span className="block text-xs cv-muted">Value</span>
               <input id="retro-ioc-value" value={value} onChange={e => setValue(e.target.value)}
                 placeholder={iocType === 'ip' ? '45.129.56.138' : iocType === 'domain' ? 'c2.example.net' : ''}
                 className={`${input} w-full font-mono`} />
             </label>
           </> : <>
             <label className="space-y-1">
-              <span className="block text-xs text-muted-foreground">Find a rule</span>
+              <span className="block text-xs cv-muted">Find a rule</span>
               <input id="retro-rule-search" value={ruleQuery} onChange={e => setRuleQuery(e.target.value)}
                 placeholder="webshell, kerberoast…" className={`${input} w-56`} />
             </label>
             <label className="space-y-1 flex-1 min-w-[240px]">
-              <span className="block text-xs text-muted-foreground">Rule</span>
+              <span className="block text-xs cv-muted">Rule</span>
               <select id="retro-rule" value={ruleId} onChange={e => setRuleId(e.target.value)} className={`${input} w-full`}>
                 <option value="">Choose a rule…</option>
                 {(rules.data?.items ?? []).map(r => <option key={r.id} value={r.id}>{r.title} ({r.level})</option>)}
@@ -201,7 +201,7 @@ export default function RetroHuntPage() {
             </label>
           </>}
           <label className="space-y-1">
-            <span className="block text-xs text-muted-foreground">Days back</span>
+            <span className="block text-xs cv-muted">Days back</span>
             <input id="retro-days" type="number" min={1} max={365} value={days}
               onChange={e => setDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))} className={`${input} w-24`} />
           </label>
@@ -210,7 +210,7 @@ export default function RetroHuntPage() {
             Raise alerts
           </label>
           <button onClick={() => start.mutate()} disabled={!ready || start.isPending}
-            className="flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50">
+            className="cv-btn cv-btn--primary">
             {start.isPending ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Hunt
           </button>
         </div>
@@ -219,18 +219,18 @@ export default function RetroHuntPage() {
 
       {hunts.isLoading ? <Loader2 size={16} className="animate-spin" />
         : hunts.isError ? <p className="text-sm text-destructive">Could not load the retro-hunts.</p>
-        : !(hunts.data ?? []).length ? <p className="text-sm text-muted-foreground">No retro-hunts yet.</p> : (
-          <div className="rounded-lg border border-border divide-y divide-border">
+        : !(hunts.data ?? []).length ? <p className="text-sm cv-muted">No retro-hunts yet.</p> : (
+          <div className="cv-tablewrap cv-divided">
             {hunts.data!.map(h => (
               <div key={h.id}>
                 <button onClick={() => setOpen(open === h.id ? null : h.id)}
-                  className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-muted/40">
+                  className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-[#11151D]">
                   {open === h.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <span className="font-mono truncate min-w-0 flex-1">
                     {h.kind === 'ioc' ? `${h.ioc_type}: ${h.ioc_value}` : `rule: ${h.rule_title}`}
                   </span>
-                  <span className="text-xs text-muted-foreground hidden sm:inline">{TRIGGER[h.trigger] ?? h.trigger}</span>
-                  <span className="text-xs text-muted-foreground">{h.days}d · {when(h.created_at)}</span>
+                  <span className="text-xs cv-muted hidden sm:inline">{TRIGGER[h.trigger] ?? h.trigger}</span>
+                  <span className="text-xs cv-muted">{h.days}d · {when(h.created_at)}</span>
                   {h.alerts_created > 0 && <span className="text-xs text-red-400">{h.alerts_created} alerts</span>}
                   <StatusPill h={h} />
                 </button>

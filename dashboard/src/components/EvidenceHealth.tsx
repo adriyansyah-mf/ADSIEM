@@ -73,7 +73,7 @@ export function EvidenceHealthPanel({ agent, canManage }: { readonly agent: Agen
   const sources = h ? Object.entries(h.sources).filter(([, s]) => s.state !== 'healthy') : []
   return <section className="space-y-3" aria-label="Evidence delivery" onClick={event => event.stopPropagation()}>
     <div className="control-cluster">
-      <h3 className="text-xs font-medium text-muted-foreground">Evidence delivery</h3>
+      <h3 className="text-xs font-medium cv-muted">Evidence delivery</h3>
       <EvidenceBadge summary={e} />
       {e.status === 'not_reported'
         ? <span className="table-secondary">This agent does not report durable evidence delivery (legacy mode).</span>
@@ -96,13 +96,13 @@ export function EvidenceHealthPanel({ agent, canManage }: { readonly agent: Agen
           {h.indexed_events.toLocaleString()} events · ≈{bytes(h.indexed_events * INDEX_BYTES_PER_EVENT)}</dd></div>}
     </dl>}
     {sources.length > 0 && <div>
-      <h4 className="text-xs font-medium text-muted-foreground">Log sources needing attention</h4>
+      <h4 className="text-xs font-medium cv-muted">Log sources needing attention</h4>
       <ul className="text-sm">{sources.map(([name, s]) =>
         <li key={name} className="control-cluster"><span className="font-mono break-all">{name}</span><StatusBadge status={s.state} /><span className="table-secondary">{reasonText(s.reason)}</span></li>)}
       </ul>
     </div>}
     <div>
-      <h4 className="text-xs font-medium text-muted-foreground">Server inbox</h4>
+      <h4 className="text-xs font-medium cv-muted">Server inbox</h4>
       <div className="control-cluster">
         <p className="text-sm">{e.inbox.pending.toLocaleString()} processing · {e.inbox.dead_letter.toLocaleString()} failed
           {e.inbox.oldest_pending_at && <> · oldest received {ago(e.inbox.oldest_pending_at)}</>}</p>

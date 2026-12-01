@@ -84,7 +84,7 @@ export default function IpBlocklistPage() {
       <div className="cv-body space-y-4">
 
       {data && (
-        <div className="rounded-lg border border-border p-3 text-sm flex flex-wrap items-center gap-2">
+        <div className="cv-card flex-row text-sm flex flex-wrap items-center gap-2">
           <span className="font-medium">{superadmin ? 'Default group' : 'Your group'}:</span>
           <span className={data.mode === 'block' ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}>{MODE_LABEL[data.mode]}</span>
           <Link to="/policies" className="ml-auto text-xs underline">Change in Policies (IP IoC blocklist)</Link>
@@ -92,33 +92,33 @@ export default function IpBlocklistPage() {
       )}
 
       <form onSubmit={e => { e.preventDefault(); if (value.trim()) submit() }}
-        className="rounded-lg border border-border p-4 flex flex-wrap items-end gap-3">
+        className="cv-card flex-row flex flex-wrap items-end gap-3">
         <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">Address or CIDR</span>
+          <span className="block text-xs cv-muted">Address or CIDR</span>
           <input value={value} onChange={e => setValue(e.target.value)} placeholder="203.0.113.7 or 2001:db8::/48"
             className={`${input} w-56 font-mono`} />
         </label>
         <label className="space-y-1 flex-1 min-w-48">
-          <span className="block text-xs text-muted-foreground">Reason</span>
+          <span className="block text-xs cv-muted">Reason</span>
           <input value={reason} onChange={e => setReason(e.target.value)} placeholder="Cobalt Strike C2 from case #42"
             className={`${input} w-full`} />
         </label>
         <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">Expires after (days, empty: never)</span>
+          <span className="block text-xs cv-muted">Expires after (days, empty: never)</span>
           <input type="number" min={1} value={days} onChange={e => setDays(e.target.value)} className={`${input} w-28`} />
         </label>
         {superadmin && (
           <label className="space-y-1">
-            <span className="block text-xs text-muted-foreground">Group (* = all groups)</span>
+            <span className="block text-xs cv-muted">Group (* = all groups)</span>
             <input value={group} onChange={e => setGroup(e.target.value)} className={`${input} w-32`} />
           </label>
         )}
         <button type="submit" disabled={!value.trim() || add.isPending}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50">
+          className="cv-btn cv-btn--primary">
           <Plus size={13} /> Block
         </button>
         {add.isError && <p className="w-full text-xs text-destructive">{apiError(add.error)}</p>}
-        <p className="w-full text-xs text-muted-foreground">
+        <p className="w-full text-xs cv-muted">
           Networks broader than /16 (IPv4) or /48 (IPv6), loopback and link-local space are refused. Agents never block the SIEM server or their gateway.
         </p>
       </form>
@@ -131,41 +131,41 @@ export default function IpBlocklistPage() {
           <option value="removed">Removed</option>
           <option value="">All</option>
         </select>
-        {data && <span className="text-xs text-muted-foreground">{data.total} entries</span>}
+        {data && <span className="text-xs cv-muted">{data.total} entries</span>}
       </div>
 
       {isLoading && <Loader2 size={16} className="animate-spin" />}
       {isError && <p className="text-sm text-destructive">Could not load the blocklist.</p>}
       {data && (
-        <div className="rounded-lg border border-border overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-xs">
+        <div className="cv-tablewrap">
+          <table className="cv-table">
+            <thead>
               <tr>
-                <th className="text-left px-3 py-2">Address</th>
-                {superadmin && <th className="text-left px-3 py-2">Group</th>}
-                <th className="text-left px-3 py-2">Source</th>
-                <th className="text-left px-3 py-2">Reason</th>
-                <th className="text-left px-3 py-2">Expires</th>
-                <th className="px-3 py-2" />
+                <th>Address</th>
+                {superadmin && <th>Group</th>}
+                <th>Source</th>
+                <th>Reason</th>
+                <th>Expires</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {data.items.length === 0 && (
-                <tr><td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">No entries.</td></tr>
+                <tr><td colSpan={6} className="text-center cv-muted">No entries.</td></tr>
               )}
               {data.items.map(b => {
                 const removable = b.status === 'active' && (superadmin || b.group_id !== '*')
                 return (
-                  <tr key={b.id} className="border-t border-border">
-                    <td className="px-3 py-2 font-mono">{b.cidr.endsWith('/32') || b.cidr.endsWith('/128') ? b.cidr.split('/')[0] : b.cidr}</td>
-                    {superadmin && <td className="px-3 py-2 text-xs">{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
-                    <td className="px-3 py-2 text-xs">
+                  <tr key={b.id}>
+                    <td className="font-mono">{b.cidr.endsWith('/32') || b.cidr.endsWith('/128') ? b.cidr.split('/')[0] : b.cidr}</td>
+                    {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
+                    <td>
                       {SOURCE_LABEL[b.source] ?? b.source}
                       {b.alert_id && <Link to={`/alerts/${b.alert_id}`} className="ml-1 underline">alert</Link>}
                     </td>
-                    <td className="px-3 py-2 text-xs text-muted-foreground max-w-md truncate" title={b.reason}>{b.reason || '-'}</td>
-                    <td className="px-3 py-2 text-xs">{b.expires_at ? new Date(b.expires_at).toLocaleDateString() : 'Never'}</td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="cv-muted max-w-md truncate" title={b.reason}>{b.reason || '-'}</td>
+                    <td>{b.expires_at ? new Date(b.expires_at).toLocaleDateString() : 'Never'}</td>
+                    <td className="is-num">
                       {removable && (
                         <button onClick={() => remove.mutate(b.id)} disabled={remove.isPending} className={button}
                           title="Remove from the blocklist">

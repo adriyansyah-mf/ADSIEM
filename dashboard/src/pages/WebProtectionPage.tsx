@@ -20,10 +20,10 @@ function PolicySwitch({ group }: { group: string }) {
   if (!policy) return <Loader2 size={14} className="animate-spin" />
   const toggle = () => save.mutate({ ...policy, enabled: !policy.enabled, page_html: policy.custom_page ? policy.page_html : null })
   return (
-    <div className="rounded-lg border border-border p-4 flex flex-wrap items-center gap-3">
+    <div className="cv-card flex-row flex flex-wrap items-center gap-3">
       <div className="min-w-0">
         <div className="text-sm font-semibold">Web Protection for group {group}: {policy.enabled ? 'on' : 'off'}</div>
-        <div className="text-xs text-muted-foreground">
+        <div className="text-xs cv-muted">
           When on, agents redirect blocked domains to the block page. Agents also install a local certificate authority so the page shows on HTTPS sites.
         </div>
       </div>
@@ -53,7 +53,7 @@ function AutomationPanel({ group }: { group: string }) {
     alert_block_days: days, max_entries: max, page_html: policy.custom_page ? policy.page_html : null,
   })
   return (
-    <form onSubmit={e => { e.preventDefault(); if (valid) submit() }} className="rounded-lg border border-border p-4 space-y-3">
+    <form onSubmit={e => { e.preventDefault(); if (valid) submit() }} className="cv-card">
       <div className="text-sm font-semibold">Automatic blocking for group {group}</div>
       <div className="flex flex-wrap items-end gap-4">
         <label className="text-xs inline-flex items-center gap-1">
@@ -65,17 +65,17 @@ function AutomationPanel({ group }: { group: string }) {
           Block destinations of confirmed alerts
         </label>
         <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">Alert block lasts (days, 1-365)</span>
+          <span className="block text-xs cv-muted">Alert block lasts (days, 1-365)</span>
           <input type="number" min={1} max={365} value={draft.alert_block_days} className={`${input} w-28`}
             onChange={e => setDraft({ ...draft, alert_block_days: e.target.value })} />
         </label>
         <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">Max entries sent to agents (100-200000)</span>
+          <span className="block text-xs cv-muted">Max entries sent to agents (100-200000)</span>
           <input type="number" min={100} max={200000} value={draft.max_entries} className={`${input} w-32`}
             onChange={e => setDraft({ ...draft, max_entries: e.target.value })} />
         </label>
         <button type="submit" disabled={!valid || save.isPending}
-          className="px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50">Save</button>
+          className="cv-btn cv-btn--primary">Save</button>
       </div>
       {save.isError && <p className="text-xs text-destructive">{apiError(save.error, 'Could not save.')}</p>}
     </form>
@@ -95,19 +95,19 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
 
   return (
     <div className="space-y-3">
-      {group ? <><PolicySwitch group={group} /><AutomationPanel group={group} /></> : <p className="text-sm text-muted-foreground">Enter a group to manage its policy and block page.</p>}
+      {group ? <><PolicySwitch group={group} /><AutomationPanel group={group} /></> : <p className="text-sm cv-muted">Enter a group to manage its policy and block page.</p>}
       <form onSubmit={e => { e.preventDefault(); submit() }} className="flex flex-wrap items-end gap-2">
         <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">Domain or URL</span>
+          <span className="block text-xs cv-muted">Domain or URL</span>
           <input value={value} onChange={e => setValue(e.target.value)} placeholder="malicious.example"
             className={`${input} w-64 max-w-full font-mono`} />
         </label>
         <label className="space-y-1">
-          <span className="block text-xs text-muted-foreground">Reason</span>
+          <span className="block text-xs cv-muted">Reason</span>
           <input value={reason} onChange={e => setReason(e.target.value)} className={`${input} w-64 max-w-full`} />
         </label>
         <button type="submit" disabled={!value.trim() || block.isPending || (superadmin && !group)}
-          className="px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm font-medium inline-flex items-center gap-1 disabled:opacity-50">
+          className="cv-btn cv-btn--primary">
           <Plus size={14} /> Block
         </button>
       </form>
@@ -126,34 +126,34 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
           <option value="removed">Unblocked</option>
           <option value="suppressed">Allowlisted</option>
         </select>
-        <span className="text-xs text-muted-foreground ml-auto">{data ? `${data.total.toLocaleString()} domains` : ''}</span>
+        <span className="text-xs cv-muted ml-auto">{data ? `${data.total.toLocaleString()} domains` : ''}</span>
       </div>
 
       {isError ? <p className="text-sm text-destructive">Could not load the blocklist.</p>
         : isLoading ? <Loader2 size={16} className="animate-spin" />
-        : !data?.items.length ? <p className="text-sm text-muted-foreground">No domains here.</p> : (
-          <div className="rounded-lg border border-border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/40 text-xs text-muted-foreground uppercase">
+        : !data?.items.length ? <p className="text-sm cv-muted">No domains here.</p> : (
+          <div className="cv-tablewrap">
+            <table className="cv-table">
+              <thead>
                 <tr>
-                  <th className="text-left px-3 py-2">Domain</th>
-                  {superadmin && <th className="text-left px-3 py-2">Group</th>}
-                  <th className="text-left px-3 py-2">Source</th>
-                  <th className="text-left px-3 py-2">Reason</th>
-                  <th className="text-left px-3 py-2">Expires</th>
-                  <th className="px-3 py-2" />
+                  <th>Domain</th>
+                  {superadmin && <th>Group</th>}
+                  <th>Source</th>
+                  <th>Reason</th>
+                  <th>Expires</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {data.items.map(b => (
-                  <tr key={b.id} className="border-t border-border">
-                    <td className="px-3 py-2 font-mono text-xs break-all">{b.domain}
-                      {b.group_id === '*' && <span className="ml-1 text-muted-foreground">(all groups)</span>}</td>
-                    {superadmin && <td className="px-3 py-2 text-xs">{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
-                    <td className="px-3 py-2 text-xs">{SOURCE_LABEL[b.source] ?? b.source}</td>
-                    <td className="px-3 py-2 text-xs text-muted-foreground">{b.reason || '—'}</td>
-                    <td className="px-3 py-2 text-xs text-muted-foreground">{b.expires_at ? new Date(b.expires_at).toLocaleString() : 'never'}</td>
-                    <td className="px-3 py-2 text-right">
+                  <tr key={b.id}>
+                    <td className="font-mono break-all">{b.domain}
+                      {b.group_id === '*' && <span className="ml-1 cv-muted">(all groups)</span>}</td>
+                    {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
+                    <td>{SOURCE_LABEL[b.source] ?? b.source}</td>
+                    <td className="cv-muted">{b.reason || '—'}</td>
+                    <td className="cv-muted">{b.expires_at ? new Date(b.expires_at).toLocaleString() : 'never'}</td>
+                    <td className="is-num">
                       {b.status === 'active' && (
                         <button className={button} disabled={unblock.isPending} onClick={() => unblock.mutate(b.id)}>
                           {b.group_id === '*' ? 'Allow for my group' : 'Unblock'}
@@ -173,7 +173,7 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
           </div>
         )}
       {filter.status === 'pending' && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs cv-muted">
           Domains only an AI triage verdict vouches for. Agents don't block them until you approve; threat-intel
           matches are blocked at once.
         </p>
@@ -184,7 +184,7 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
         <div className="flex items-center gap-2 text-xs">
           <button className={button} disabled={filter.offset === 0}
             onClick={() => setFilter(f => ({ ...f, offset: Math.max(0, f.offset - BLOCK_PAGE) }))}>Previous</button>
-          <span className="text-muted-foreground">{filter.offset + 1}–{Math.min(filter.offset + BLOCK_PAGE, data.total)} of {data.total}</span>
+          <span className="cv-muted">{filter.offset + 1}–{Math.min(filter.offset + BLOCK_PAGE, data.total)} of {data.total}</span>
           <button className={button} disabled={filter.offset + BLOCK_PAGE >= data.total}
             onClick={() => setFilter(f => ({ ...f, offset: f.offset + BLOCK_PAGE }))}>Next</button>
         </div>
@@ -202,7 +202,7 @@ function Allowlist({ group, superadmin }: { group: string; superadmin: boolean }
   const [subdomains, setSubdomains] = useState(true)
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">Domains on this list are never blocked, even when a feed or an alert lists them.</p>
+      <p className="text-sm cv-muted">Domains on this list are never blocked, even when a feed or an alert lists them.</p>
       <form onSubmit={e => { e.preventDefault(); updateRule.reset(); remove.reset()
         add.mutate({ domain: domain.trim(), include_subdomains: subdomains, ...(superadmin ? { group_id: group } : {}) }, { onSuccess: () => setDomain('') }) }}
         className="flex flex-wrap items-center gap-2">
@@ -218,20 +218,20 @@ function Allowlist({ group, superadmin }: { group: string; superadmin: boolean }
       )}
       {isError ? <p className="text-sm text-destructive">Could not load the allowlist.</p>
         : isLoading ? <Loader2 size={16} className="animate-spin" /> : (
-          <div className="rounded-lg border border-border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/40 text-xs text-muted-foreground uppercase">
-                <tr><th className="text-left px-3 py-2">Domain</th>{superadmin && <th className="text-left px-3 py-2">Group</th>}<th className="text-left px-3 py-2">Scope</th><th className="px-3 py-2" /></tr>
+          <div className="cv-tablewrap">
+            <table className="cv-table">
+              <thead>
+                <tr><th>Domain</th>{superadmin && <th>Group</th>}<th>Scope</th><th /></tr>
               </thead>
               <tbody>
                 {data?.items.map(r => {
                   const editable = r.group_id !== '*' || superadmin
                   return (
                     <tr key={r.id} className={`border-t border-border ${r.enabled ? '' : 'opacity-60'}`}>
-                      <td className="px-3 py-2 font-mono text-xs">{r.domain}{r.include_subdomains ? ' + subdomains' : ''}</td>
-                      {superadmin && <td className="px-3 py-2 text-xs">{r.group_id === '*' ? 'all groups' : r.group_id}</td>}
-                      <td className="px-3 py-2 text-xs text-muted-foreground">{r.builtin ? 'Built-in' : r.group_id === '*' ? 'All groups' : 'This group'}</td>
-                      <td className="px-3 py-2 text-right space-x-1 whitespace-nowrap">
+                      <td className="font-mono">{r.domain}{r.include_subdomains ? ' + subdomains' : ''}</td>
+                      {superadmin && <td>{r.group_id === '*' ? 'all groups' : r.group_id}</td>}
+                      <td className="cv-muted">{r.builtin ? 'Built-in' : r.group_id === '*' ? 'All groups' : 'This group'}</td>
+                      <td className="is-num space-x-1 whitespace-nowrap">
                         {editable && (
                           <button className={button} disabled={updateRule.isPending}
                             onClick={() => { add.reset(); remove.reset(); updateRule.mutate({ id: r.id, enabled: !r.enabled }) }}>{r.enabled ? 'Disable' : 'Enable'}</button>
@@ -276,18 +276,18 @@ function BlockPageEditor({ group }: { group: string }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <div className="space-y-2 min-w-0">
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs cv-muted">
           HTML and CSS only. Scripts, forms and external images are removed when you save. Variables: {'{{domain}} {{reason}} {{source}} {{time}} {{hostname}} {{contact}}'}.
         </p>
         <textarea value={html} onChange={e => setHtml(e.target.value)} rows={18} aria-label="Block page HTML"
-          className="w-full bg-muted border border-border rounded px-3 py-2 text-xs font-mono" />
+          className="cv-textarea w-full font-mono" />
         <label className="block space-y-1">
-          <span className="text-xs text-muted-foreground">Contact shown as {'{{contact}}'}</span>
+          <span className="text-xs cv-muted">Contact shown as {'{{contact}}'}</span>
           <input value={contact} onChange={e => setContact(e.target.value)} className={`${input} w-full`} />
         </label>
         <div className="flex flex-wrap gap-2">
           <button className={button} disabled={preview.isPending} onClick={() => preview.mutate(html)}>Preview</button>
-          <button className="px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50"
+          <button className="cv-btn cv-btn--primary"
             disabled={save.isPending} onClick={() => save.mutate(body(html))}>Save</button>
           <button className={button} disabled={save.isPending || !policy.custom_page} onClick={() => save.mutate(body(null))}>Reset to built-in</button>
         </div>
@@ -295,7 +295,7 @@ function BlockPageEditor({ group }: { group: string }) {
         {preview.isError && <p className="text-xs text-destructive">{apiError(preview.error, 'Could not render the preview.')}</p>}
       </div>
       <div className="min-w-0">
-        <div className="text-xs text-muted-foreground mb-1">Preview with sample values</div>
+        <div className="text-xs cv-muted mb-1">Preview with sample values</div>
         <iframe title="Block page preview" sandbox="" srcDoc={preview.data ?? ''}
           className="w-full h-96 rounded border border-border bg-white" />
       </div>
@@ -318,37 +318,37 @@ function FeedsTab() {
   if (isLoading) return <Loader2 size={16} className="animate-spin" />
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
+      <p className="text-sm cv-muted">
         Feed domains are blocked for every group whose policy turns feeds on. Feeds sync on a schedule; Sync now queues one immediately.
       </p>
-      <div className="rounded-lg border border-border overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/40 text-xs text-muted-foreground uppercase">
+      <div className="cv-tablewrap">
+        <table className="cv-table">
+          <thead>
             <tr>
-              <th className="text-left px-3 py-2">Feed</th><th className="text-left px-3 py-2">Status</th>
-              <th className="text-left px-3 py-2">Last sync</th><th className="text-left px-3 py-2">Last attempt</th>
-              <th className="text-left px-3 py-2">Blocked</th><th className="text-left px-3 py-2">Allowlisted</th>
-              <th className="text-left px-3 py-2">Removed</th><th className="text-left px-3 py-2">Error</th><th className="px-3 py-2" />
+              <th>Feed</th><th>Status</th>
+              <th>Last sync</th><th>Last attempt</th>
+              <th>Blocked</th><th>Allowlisted</th>
+              <th>Removed</th><th>Error</th><th />
             </tr>
           </thead>
           <tbody>
             {data?.feeds.map(f => (
-              <tr key={f.name} className="border-t border-border align-top">
-                <td className="px-3 py-2 text-xs font-medium">{FEED_LABEL[f.name] ?? f.name}</td>
+              <tr key={f.name} className="align-top">
+                <td>{FEED_LABEL[f.name] ?? f.name}</td>
                 <td className={`px-3 py-2 text-xs ${f.status === 'ok' ? '' : f.status === 'never_run' ? 'text-muted-foreground' : 'text-red-500'}`}>
                   {FEED_STATUS[f.status] ?? f.status}</td>
-                <td className="px-3 py-2 text-xs text-muted-foreground">{when(f.last_success)}</td>
-                <td className="px-3 py-2 text-xs text-muted-foreground">{when(f.last_attempt)}</td>
-                <td className="px-3 py-2 text-xs">{num(f.entries)}</td>
-                <td className="px-3 py-2 text-xs">{num(f.suppressed)}</td>
-                <td className="px-3 py-2 text-xs">{num(f.removed)}</td>
-                <td className="px-3 py-2 text-xs text-muted-foreground break-all">
+                <td className="cv-muted">{when(f.last_success)}</td>
+                <td className="cv-muted">{when(f.last_attempt)}</td>
+                <td>{num(f.entries)}</td>
+                <td>{num(f.suppressed)}</td>
+                <td>{num(f.removed)}</td>
+                <td className="cv-muted break-all">
                   {f.error || '—'}
                   {!f.enabled_key_present && (
                     <div>No API key set. <Link to="/settings" className="underline">Add it in Settings</Link>.</div>
                   )}
                 </td>
-                <td className="px-3 py-2 text-right">
+                <td className="is-num">
                   {canSync && (
                     <button className={button} disabled={sync.isPending || !f.enabled_key_present} onClick={() => sync.mutate(f.name)}>Sync now</button>
                   )}
@@ -358,7 +358,7 @@ function FeedsTab() {
           </tbody>
         </table>
       </div>
-      {sync.isSuccess && <p className="text-xs text-muted-foreground">Sync queued; status updates within a minute.</p>}
+      {sync.isSuccess && <p className="text-xs cv-muted">Sync queued; status updates within a minute.</p>}
       {sync.isError && <p className="text-xs text-destructive">{apiError(sync.error, 'Could not queue the sync.')}</p>}
     </div>
   )
@@ -368,46 +368,46 @@ function AgentsTab({ superadmin }: { superadmin: boolean }) {
   const { data, isLoading, isError } = useAgentWebHealth()
   if (isError) return <p className="text-sm text-destructive">Could not load agent health.</p>
   if (isLoading) return <Loader2 size={16} className="animate-spin" />
-  if (!data?.items.length) return <p className="text-sm text-muted-foreground">No approved agents.</p>
+  if (!data?.items.length) return <p className="text-sm cv-muted">No approved agents.</p>
   return (
-    <div className="rounded-lg border border-border overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/40 text-xs text-muted-foreground uppercase">
+    <div className="cv-tablewrap">
+      <table className="cv-table">
+        <thead>
           <tr>
-            <th className="text-left px-3 py-2">Host</th>
-            {superadmin && <th className="text-left px-3 py-2">Group</th>}
-            <th className="text-left px-3 py-2">Status</th>
-            <th className="text-left px-3 py-2">Entries</th>
-            <th className="text-left px-3 py-2">CA</th>
-            <th className="text-left px-3 py-2">Block page server</th>
-            <th className="text-left px-3 py-2">Hosts file</th>
-            <th className="text-left px-3 py-2">Last error</th>
-            <th className="text-left px-3 py-2">Reported</th>
+            <th>Host</th>
+            {superadmin && <th>Group</th>}
+            <th>Status</th>
+            <th>Entries</th>
+            <th>CA</th>
+            <th>Block page server</th>
+            <th>Hosts file</th>
+            <th>Last error</th>
+            <th>Reported</th>
           </tr>
         </thead>
         <tbody>
           {data.items.map(a => {
             const h = a.health
             return (
-              <tr key={a.agent_id} className="border-t border-border">
-                <td className="px-3 py-2 text-xs">{a.hostname}{!a.online && <span className="ml-1 text-muted-foreground">(offline)</span>}</td>
-                {superadmin && <td className="px-3 py-2 text-xs">{a.group_id}</td>}
+              <tr key={a.agent_id}>
+                <td>{a.hostname}{!a.online && <span className="ml-1 cv-muted">(offline)</span>}</td>
+                {superadmin && <td>{a.group_id}</td>}
                 {h ? (
                   <>
-                    <td className="px-3 py-2 text-xs">{h.enabled ? 'Enabled' : 'Off'}</td>
-                    <td className="px-3 py-2 text-xs">{h.entries.toLocaleString()}</td>
-                    <td className="px-3 py-2 text-xs font-mono">
+                    <td>{h.enabled ? 'Enabled' : 'Off'}</td>
+                    <td>{h.entries.toLocaleString()}</td>
+                    <td className="font-mono">
                       {h.ca_installed ? `Installed ${h.ca_fingerprint.slice(0, 12)}` : 'Not installed'}</td>
                     <td className={`px-3 py-2 text-xs ${h.page_server.startsWith('page_unavailable') ? 'text-red-500' : ''}`}>
                       {h.page_server || '—'}</td>
                     <td className={`px-3 py-2 text-xs ${h.hosts_tampered ? 'text-red-500' : ''}`}>
                       {h.hosts_tampered ? 'Tampered' : 'OK'}</td>
-                    <td className="px-3 py-2 text-xs text-muted-foreground break-all">{h.last_error || '—'}</td>
+                    <td className="cv-muted break-all">{h.last_error || '—'}</td>
                   </>
                 ) : (
-                  <td colSpan={6} className="px-3 py-2 text-xs text-muted-foreground">No health reported yet</td>
+                  <td colSpan={6} className="cv-muted">No health reported yet</td>
                 )}
-                <td className="px-3 py-2 text-xs text-muted-foreground">
+                <td className="cv-muted">
                   {a.health_at ? new Date(a.health_at).toLocaleString() : '—'}</td>
               </tr>
             )
@@ -426,7 +426,7 @@ export default function WebProtectionPage() {
   const [draft, setDraft] = useState(initial)
   const applyGroup = () => { const g = draft.trim(); setDraft(g); setGroup(g) }
   const [tab, setTab] = useState<Tab>('blocklist')
-  const noGroup = <p className="text-sm text-muted-foreground">Enter a group to manage its policy and block page.</p>
+  const noGroup = <p className="text-sm cv-muted">Enter a group to manage its policy and block page.</p>
   return (
     <CanvasPage>
       <CanvasHeader title="Web protection" sub="Block domains on your endpoints and choose the page users see."
@@ -438,10 +438,10 @@ export default function WebProtectionPage() {
           </form>
         )} />
       <div className="cv-body space-y-4">
-      <div className="flex flex-wrap gap-1 border-b border-border">
+      <div className="cv-seg self-start flex-wrap">
         {([['blocklist', 'Blocklist'], ['allowlist', 'Allowlist'], ['page', 'Block page'], ['feeds', 'Feeds'], ['agents', 'Agents']] as const).map(([key, label]) => (
           <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}
-            className={`px-3 py-1.5 text-sm border-b-2 -mb-px ${tab === key ? 'border-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+            className="capitalize">
             {label}
           </button>
         ))}

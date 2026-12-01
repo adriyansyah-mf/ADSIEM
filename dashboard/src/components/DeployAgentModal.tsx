@@ -117,9 +117,9 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
               <div className={label_}>1. Operating system</div>
               {availableVersions.length > 0 && (
                 <div className="flex items-center gap-1.5 text-xs">
-                  <span className="text-muted-foreground">Version:</span>
+                  <span className="cv-muted">Version:</span>
                   {availableVersions.length === 1 ? (
-                    <span className="font-mono text-muted-foreground font-semibold">v{availableVersions[0]} (latest)</span>
+                    <span className="font-mono cv-muted font-semibold">v{availableVersions[0]} (latest)</span>
                   ) : (
                     <select
                       value={activeVersion}
@@ -145,8 +145,8 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
                     aria-pressed={target === t.value}
                     className={`text-left px-3 py-2 rounded border border-border ${target === t.value ? 'bg-muted' : 'bg-background'} disabled:opacity-40`}>
                     <div className="font-medium">{t.label}</div>
-                    <div className="text-xs text-muted-foreground">{p ? `v${p.version} · ${p.arch} · ${fmt(p.size_bytes)}` : 'package not built'}</div>
-                    <div className="text-xs text-muted-foreground">{t.hint}</div>
+                    <div className="text-xs cv-muted">{p ? `v${p.version} · ${p.arch} · ${fmt(p.size_bytes)}` : 'package not built'}</div>
+                    <div className="text-xs cv-muted">{t.hint}</div>
                   </button>
                 )
               })}
@@ -167,7 +167,7 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
             )}
           </div>
           {cert && (
-            <div className="rounded border border-border p-2 text-xs space-y-1">
+            <div className="cv-card text-xs">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="checkbox" checked={trusting} onChange={e => setTrustCert(e.target.checked)} />
                 <span>
@@ -176,7 +176,7 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
                 </span>
               </label>
               {trusting && (
-                <div className="text-muted-foreground break-all">
+                <div className="cv-muted break-all">
                   SHA-256 <span className="font-mono">{cert.fingerprint}</span> — compare with{' '}
                   <span className="font-mono">openssl x509 -noout -fingerprint -sha256 -in nginx/certs/cert.pem</span> on the server
                 </div>
@@ -187,18 +187,18 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
           {/* 3. Key */}
           <div>
             <div className={label_}>3. Enrollment key</div>
-            <div className="rounded border border-border p-3 space-y-2">
+            <div className="cv-card">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="col-span-2">
-                  <label className="text-xs text-muted-foreground">Label</label>
+                  <label className="text-xs cv-muted">Label</label>
                   <input aria-label="Enrollment key label" value={label} onChange={e => setLabel(e.target.value)} className={input} />
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground">Max agents (blank = ∞)</label>
+                  <label className="text-xs cv-muted">Max agents (blank = ∞)</label>
                   <input aria-label="Maximum agents" value={maxUses} onChange={e => setMaxUses(e.target.value.replace(/\D/g, ''))} placeholder="∞" className={input} />
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground">Expires in days</label>
+                  <label className="text-xs cv-muted">Expires in days</label>
                   <input aria-label="Expires in days" value={expiresDays} onChange={e => setExpiresDays(e.target.value.replace(/\D/g, ''))} placeholder="never" className={input} />
                 </div>
               </div>
@@ -218,7 +218,7 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
               <div>
-                <label className="text-xs text-muted-foreground">…or paste an existing key</label>
+                <label className="text-xs cv-muted">…or paste an existing key</label>
                 <input aria-label="Existing enrollment key" value={key} onChange={e => setKey(e.target.value)} placeholder="enrollment key" className={`${input} font-mono`} />
               </div>
             </div>
@@ -234,10 +234,10 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
                 </button>
               )}
             </div>
-            <pre className="rounded border border-border bg-muted/30 p-3 text-xs font-mono whitespace-pre-wrap break-all min-h-[3rem]">
+            <pre className="cv-pre text-xs font-mono whitespace-pre-wrap break-all min-h-[3rem]">
               {command || (pkg ? 'Create or paste an enrollment key to get the command.' : 'No package for this OS on the server yet.')}
             </pre>
-            <div className="text-xs text-muted-foreground mt-1">
+            <div className="text-xs cv-muted mt-1">
               {target === 'windows'
                 ? `${pkg?.type === 'msi' ? 'MSI: the same msiexec line works from Intune/SCCM.' : 'Zip + install.ps1.'} Installs the SIEMAgent service; config and agent.log in C:\\ProgramData\\SIEMAgent. Auditing of logons, processes and PowerShell is switched on.`
                 : 'Re-point an installed agent with: sudo siem-agent-configure --server <url> --key <key> · logs: journalctl -u siem-agent -f'}
@@ -248,18 +248,18 @@ export default function DeployAgentModal({ onClose }: { onClose: () => void }) {
           {keys.length > 0 && (
             <div>
               <div className={label_}>Active enrollment keys</div>
-              <div className="rounded border border-border divide-y divide-border">
+              <div className="cv-tablewrap cv-divided">
                 {keys.map(k => {
                   const spent = k.max_uses != null && k.use_count >= k.max_uses
                   const expired = k.expires_at != null && new Date(k.expires_at) < new Date()
                   return (
                     <div key={k.id} className="control-cluster px-3 py-2 text-xs">
                       <span className="font-medium">{k.label || '(no label)'}</span>
-                      <span className="text-muted-foreground">group {k.group_id}</span>
-                      <span className="text-muted-foreground">{k.use_count}/{k.max_uses ?? '∞'} used</span>
+                      <span className="cv-muted">group {k.group_id}</span>
+                      <span className="cv-muted">{k.use_count}/{k.max_uses ?? '∞'} used</span>
                       {k.require_approval && <span className="text-amber-400">approval</span>}
-                      {(spent || expired) && <span className="text-muted-foreground">{spent ? 'spent' : 'expired'}</span>}
-                      {k.expires_at && !expired && <span className="text-muted-foreground">expires {new Date(k.expires_at).toLocaleDateString()}</span>}
+                      {(spent || expired) && <span className="cv-muted">{spent ? 'spent' : 'expired'}</span>}
+                      {k.expires_at && !expired && <span className="cv-muted">expires {new Date(k.expires_at).toLocaleDateString()}</span>}
                       <button onClick={() => revoke.mutate(k.id)} disabled={revoke.isPending} title="Revoke" aria-label={`Revoke enrollment key ${k.label || k.id}`} className="ui-icon-button ml-auto text-destructive">
                         <Trash2 size={12} />
                       </button>

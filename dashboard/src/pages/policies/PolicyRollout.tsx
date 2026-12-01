@@ -67,49 +67,49 @@ export default function PolicyRollout({ group, staged, draft, canEdit }: {
   const busy = simulate.isPending || stage.isPending || act.isPending
 
   return (
-    <section className="space-y-3 rounded border border-border p-3" aria-label="Rollout">
+    <section className="cv-card" aria-label="Rollout">
       {staged ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <Layers size={14} aria-hidden="true" />
             <strong>A staged change runs on {RING[staged.ring]}</strong>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs cv-muted">
               {staged.rings['0'] + (staged.ring >= 1 ? staged.rings['1'] : 0)} of {staged.rings['0'] + staged.rings['1'] + staged.rings['2']} agents
               {staged.staged_by ? ` · by ${staged.staged_by}` : ''}{staged.staged_at ? ` · ${new Date(staged.staged_at).toLocaleString()}` : ''}
             </span>
           </div>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs cv-muted">
             Agents in the stage run the staged policy; the others keep the saved one. Alert exclusions in it apply to alerts
             once promoted. Set agents' rings on <Link className="underline" to="/agent-updates">Agent updates</Link>.
           </p>
           {canEdit && (
             <div className="flex flex-wrap gap-2">
-              {staged.ring === 0 && <button className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted" disabled={busy} onClick={() => act.mutate('advance')}>Widen to ring 1</button>}
-              <button className="px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50" disabled={busy}
+              {staged.ring === 0 && <button className="cv-btn" disabled={busy} onClick={() => act.mutate('advance')}>Widen to ring 1</button>}
+              <button className="cv-btn cv-btn--primary" disabled={busy}
                 onClick={() => { if (window.confirm(`Give the staged policy to every agent in ${group}?`)) act.mutate('promote') }}>Promote to all</button>
-              <button className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted" disabled={busy} onClick={() => act.mutate('discard')}>Discard</button>
+              <button className="cv-btn" disabled={busy} onClick={() => act.mutate('discard')}>Discard</button>
             </div>
           )}
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs cv-muted">
           Save applies the policy to every agent in {group}. To try it first, simulate it, then stage it to the canary ring.
         </p>
       )}
 
       <div className="flex flex-wrap gap-2">
-        <button className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-border text-sm hover:bg-muted" disabled={busy} onClick={() => simulate.mutate()}>
+        <button className="cv-btn" disabled={busy} onClick={() => simulate.mutate()}>
           <FlaskConical size={13} /> {simulate.isPending ? 'Simulating…' : 'Simulate changes'}
         </button>
         {canEdit && !staged && <>
-          <button className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted" disabled={busy} onClick={() => stage.mutate(0)}>Stage to ring 0</button>
-          <button className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted" disabled={busy} onClick={() => stage.mutate(1)}>Stage to rings 0-1</button>
+          <button className="cv-btn" disabled={busy} onClick={() => stage.mutate(0)}>Stage to ring 0</button>
+          <button className="cv-btn" disabled={busy} onClick={() => stage.mutate(1)}>Stage to rings 0-1</button>
         </>}
       </div>
 
       {sim && (
         <div className="space-y-2 text-sm" aria-live="polite">
-          {sim.unchanged ? <p className="text-muted-foreground">This is the saved policy: nothing would change.</p> : <>
+          {sim.unchanged ? <p className="cv-muted">This is the saved policy: nothing would change.</p> : <>
             <p>
               Agents that would get it: ring 0 <strong>{sim.rings['0']}</strong>, ring 1 <strong>{sim.rings['1']}</strong>, everyone else <strong>{sim.rings['2']}</strong>.
             </p>
@@ -125,7 +125,7 @@ export default function PolicyRollout({ group, staged, draft, canEdit }: {
             {sim.alerts.by_exclusion.length > 0 && (
               <ul className="list-disc pl-5 text-xs">
                 {sim.alerts.by_exclusion.map(e => <li key={`${e.kind}:${e.value}`}><code>{e.value}</code> ({e.kind}): {e.hidden} alerts</li>)}
-                {sim.alerts.samples.map(a => <li key={a.id} className="text-muted-foreground"><Link className="underline" to={`/alerts?alert=${a.id}`}>{a.title}</Link>{a.hostname ? ` · ${a.hostname}` : ''}</li>)}
+                {sim.alerts.samples.map(a => <li key={a.id} className="cv-muted"><Link className="underline" to={`/alerts?alert=${a.id}`}>{a.title}</Link>{a.hostname ? ` · ${a.hostname}` : ''}</li>)}
               </ul>
             )}
           </>}

@@ -59,7 +59,7 @@ export default function LogSourcesPage() {
       <div className="cv-body" style={{ maxWidth: 900 }}>
 
       {/* Add form */}
-      <div className="rounded-lg border border-border bg-card p-4 mb-6">
+      <div className="cv-card mb-6">
         <h2 className="text-sm font-semibold mb-3">Add Log Source</h2>
         <div className="flex flex-col gap-2">
           <input
@@ -67,13 +67,13 @@ export default function LogSourcesPage() {
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="/var/log/auth.log  or  /opt/device/*.log"
-            className="w-full px-3 py-2 rounded border border-border bg-background text-sm font-mono"
+            className="cv-input w-full font-mono"
           />
           <div className="flex gap-2">
             <select
               value={logType}
               onChange={(e) => setLogType(e.target.value)}
-              className="flex-1 px-3 py-2 rounded border border-border bg-background text-sm"
+              className="cv-select flex-1"
             >
               <option value="">— Select log type —</option>
               {LOG_TYPES.map(t => (
@@ -86,13 +86,13 @@ export default function LogSourcesPage() {
                 onChange={(e) => setCustomType(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="my_log_type"
-                className="w-40 px-3 py-2 rounded border border-border bg-background text-sm"
+                className="cv-input w-40"
               />
             )}
             <button
               onClick={handleAdd}
               disabled={addSource.isPending}
-              className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm flex items-center gap-1.5 disabled:opacity-50"
+              className="cv-btn cv-btn--primary"
             >
               <Plus size={14} />
               {addSource.isPending ? 'Adding…' : 'Add'}
@@ -107,28 +107,28 @@ export default function LogSourcesPage() {
 
       {/* Sources list */}
       <div>
-        <h2 className="text-sm font-semibold mb-2 text-muted-foreground uppercase tracking-wide">
+        <h2 className="text-sm font-semibold mb-2 cv-muted uppercase tracking-wide">
           Active Sources ({(sources ?? []).length})
         </h2>
         {isLoading ? (
-          <div className="text-muted-foreground text-sm">Loading…</div>
+          <div className="cv-muted text-sm">Loading…</div>
         ) : (sources ?? []).length === 0 ? (
-          <div className="text-muted-foreground text-sm py-8 text-center border border-dashed border-border rounded-lg">
+          <div className="cv-empty cv-card">
             No log sources configured. Add one above.
           </div>
         ) : (
           <div className="space-y-2">
             {(sources ?? []).map((s: LogSource) => (
               <div key={s.id}
-                className="flex items-center justify-between px-4 py-3 rounded-lg border border-border bg-card">
+                className="cv-card flex-row items-center justify-between">
                 <div>
                   <div className="font-mono text-sm">{s.path}</div>
-                  <div className="text-xs text-muted-foreground mt-0.5">{s.log_type}</div>
+                  <div className="text-xs cv-muted mt-0.5">{s.log_type}</div>
                 </div>
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() => updateSource.mutate({ sourceId: s.id, data: { ...s, is_enabled: !s.is_enabled } })}
-                    className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    className="flex items-center gap-1 text-xs cv-muted hover:text-foreground"
                     title={s.is_enabled ? 'Disable' : 'Enable'}
                   >
                     {s.is_enabled
@@ -150,7 +150,7 @@ export default function LogSourcesPage() {
         )}
       </div>
 
-      <p className="mt-6 text-xs text-muted-foreground">
+      <p className="mt-6 text-xs cv-muted">
         Changes are picked up by the agent on the next heartbeat (default every 30 s).
         Glob patterns are supported, e.g. <span className="font-mono">/opt/device/*.log</span> for daily-rotating files.
       </p>

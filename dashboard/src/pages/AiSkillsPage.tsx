@@ -80,7 +80,7 @@ export default function AiSkillsPage() {
       <CanvasHeader title="AI skills" sub="Procedures the AI investigator loads when a case matches them."
         actions={canManage && <button type="button" onClick={() => setForm({ name: '', description: '', content: TEMPLATE })} className="cv-btn cv-btn--primary"><Plus size={13} /> New skill</button>} />
       <div className="cv-body space-y-5">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         Procedures for kinds of attack. In <b>Investigate with AI</b> the investigator is shown every enabled skill's
         name and description, loads the ones that fit the case (shown as "Loaded skill" in the run's Activity), and
         follows them while still citing evidence for every claim. Built-in skills are updated with the platform: turn
@@ -88,41 +88,41 @@ export default function AiSkillsPage() {
       </p>
 
       {form && (
-        <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-          <p className="text-xs text-muted-foreground uppercase font-semibold">{form.id ? `Edit ${form.name}` : 'New skill'}</p>
+        <div className="cv-card">
+          <p className="text-xs cv-muted uppercase font-semibold">{form.id ? `Edit ${form.name}` : 'New skill'}</p>
           {!form.id && (
             <label className="block space-y-1">
-              <span className="text-xs text-muted-foreground">Name (lowercase, hyphens), what the AI calls it by</span>
+              <span className="text-xs cv-muted">Name (lowercase, hyphens), what the AI calls it by</span>
               <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="phishing-investigation"
-                className="w-full max-w-md bg-muted border border-border rounded px-3 py-2 text-sm font-mono" />
+                className="cv-input w-full max-w-md font-mono" />
               {form.name && !nameOk && <span className="text-xs text-destructive">3-80 lowercase letters, digits and hyphens</span>}
             </label>
           )}
           <label className="block space-y-1">
-            <span className="text-xs text-muted-foreground">When to use it: the AI chooses skills by this text, so name the alerts and signs it covers</span>
+            <span className="text-xs cv-muted">When to use it: the AI chooses skills by this text, so name the alerts and signs it covers</span>
             <textarea value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} rows={2}
-              className="w-full bg-muted border border-border rounded px-3 py-2 text-sm" />
+              className="cv-textarea w-full" />
           </label>
           <label className="block space-y-1">
-            <span className="text-xs text-muted-foreground">Instructions (Markdown): steps, which tools and artifacts to run, true/false positive criteria, what the report must cover</span>
+            <span className="text-xs cv-muted">Instructions (Markdown): steps, which tools and artifacts to run, true/false positive criteria, what the report must cover</span>
             <textarea value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} rows={16}
-              className="w-full bg-muted border border-border rounded px-3 py-2 text-xs font-mono" />
+              className="cv-textarea w-full font-mono" />
           </label>
           {save.isError && <p className="text-xs text-destructive">{apiError(save.error, 'Could not save the skill.')}</p>}
           <div className="flex gap-2">
             <button onClick={() => save.mutate({ ...form, name: form.name.trim().toLowerCase() })}
               disabled={save.isPending || !nameOk || form.description.trim().length < 10 || form.content.trim().length < 20}
-              className="px-3 py-1.5 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50">
+              className="cv-btn cv-btn--primary">
               {save.isPending ? <Loader2 size={14} className="animate-spin" /> : 'Save'}
             </button>
-            <button onClick={() => { setForm(null); save.reset() }} className="px-3 py-1.5 rounded border border-border text-sm">Cancel</button>
+            <button onClick={() => { setForm(null); save.reset() }} className="cv-btn">Cancel</button>
           </div>
         </div>
       )}
 
       {isError ? <p className="text-sm text-destructive">Could not load the skills.</p>
         : isLoading ? <Loader2 size={16} className="animate-spin" />
-        : skills.length === 0 ? <p className="text-sm text-muted-foreground">No skills yet.</p> : (
+        : skills.length === 0 ? <p className="text-sm cv-muted">No skills yet.</p> : (
           <div className="space-y-2">
             {skills.map(s => (
               <div key={s.id} className={`rounded-lg border border-border bg-card ${s.is_enabled ? '' : 'opacity-60'}`}>
@@ -130,30 +130,30 @@ export default function AiSkillsPage() {
                   <button onClick={() => setOpen(open === s.id ? null : s.id)} className="flex-1 min-w-0 text-left">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-sm font-semibold">{s.name}</span>
-                      <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded border border-border text-muted-foreground">
+                      <span className="cv-chip cv-chip--muted">
                         {s.origin === 'builtin' ? 'built-in' : 'custom'}
                       </span>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">{s.description}</p>
+                    <p className="text-xs cv-muted mt-1">{s.description}</p>
                   </button>
                   {canManage && (
                     <div className="flex items-center gap-1 shrink-0">
                       <button title={s.is_enabled ? 'Turn off' : 'Turn on'} disabled={toggle.isPending} onClick={() => toggle.mutate(s)}
-                        className="p-1.5 rounded hover:bg-muted">
+                        className="cv-icon-btn">
                         {s.is_enabled ? <ToggleRight size={18} className="text-emerald-400" /> : <ToggleLeft size={18} />}
                       </button>
                       {s.origin === 'builtin' ? (
-                        <button title="Save a copy to change it" className="p-1.5 rounded hover:bg-muted"
+                        <button title="Save a copy to change it" className="cv-icon-btn"
                           onClick={() => setForm({ name: `${s.name}-custom`.slice(0, 80), description: s.description, content: s.content })}>
                           <Copy size={14} />
                         </button>
                       ) : (
                         <>
-                          <button title="Edit" className="p-1.5 rounded hover:bg-muted"
+                          <button title="Edit" className="cv-icon-btn"
                             onClick={() => setForm({ id: s.id, name: s.name, description: s.description, content: s.content })}>
                             <Edit2 size={14} />
                           </button>
-                          <button title="Delete" className="p-1.5 rounded hover:bg-muted text-destructive" disabled={remove.isPending}
+                          <button title="Delete" className="cv-icon-btn cv-icon-btn--danger" disabled={remove.isPending}
                             onClick={() => remove.mutate(s.id)}>
                             <Trash2 size={14} />
                           </button>

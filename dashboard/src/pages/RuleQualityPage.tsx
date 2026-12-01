@@ -42,15 +42,15 @@ const LEVELS = ['informational', 'low', 'medium', 'high', 'critical']
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-lg border border-border bg-card px-4 py-3 min-w-[140px]">
-      <div className="text-xs text-muted-foreground">{label}</div>
+    <div className="cv-card min-w-[140px]">
+      <div className="text-xs cv-muted">{label}</div>
       <div className="text-xl font-semibold tabular-nums">{typeof value === 'number' ? value.toLocaleString() : value}</div>
     </div>
   )
 }
 
 function FpBar({ rate }: { rate: number | null }) {
-  if (rate === null) return <span className="text-xs text-muted-foreground">not triaged</span>
+  if (rate === null) return <span className="text-xs cv-muted">not triaged</span>
   const pct = Math.round(rate * 100)
   const tone = pct >= 80 ? 'bg-red-500' : pct >= 50 ? 'bg-amber-500' : 'bg-emerald-500'
   return (
@@ -93,7 +93,7 @@ export default function RuleQualityPage() {
           </select>
         </>} />
       <div className="cv-body space-y-5">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         False-positive rate is alerts closed as false positive out of all triaged alerts. A level override changes the
         severity of new alerts from the rule (the worker picks it up on its next rule reload) without editing the rule,
         so an imported rule still updates.
@@ -109,40 +109,40 @@ export default function RuleQualityPage() {
             <Stat label="Closed as false positive" value={`${quality.data.false_positives.toLocaleString()} (${fpShare}%)`} />
           </div>
           {override.isError && <p className="text-xs text-destructive">Could not change the level. Changing it needs permission to edit rules.</p>}
-          {!items.length ? <p className="text-sm text-muted-foreground">{onlyAdvice ? 'No rule needs tuning.' : 'No rule raised an alert in this period.'}</p> : (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-sm">
-                <thead className="text-xs text-muted-foreground text-left">
-                  <tr className="border-b border-border">
+          {!items.length ? <p className="text-sm cv-muted">{onlyAdvice ? 'No rule needs tuning.' : 'No rule raised an alert in this period.'}</p> : (
+            <div className="cv-tablewrap">
+              <table className="cv-table">
+                <thead>
+                  <tr>
                     {['Rule', 'Level', 'Alerts', 'Per day', 'False positive', 'Untriaged', 'Suppressed', 'Last alert'].map(h =>
-                      <th key={h} className="px-3 py-2 font-medium whitespace-nowrap">{h}</th>)}
+                      <th key={h} className="whitespace-nowrap">{h}</th>)}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {items.map(i => (
                     <tr key={i.rule_id} className="align-top">
-                      <td className="px-3 py-2 min-w-[240px]">
-                        <div className="font-medium">{i.title}{!i.is_enabled && <span className="ml-2 text-xs text-muted-foreground">(disabled)</span>}</div>
+                      <td className="min-w-[240px]">
+                        <div className="font-medium">{i.title}{!i.is_enabled && <span className="ml-2 text-xs cv-muted">(disabled)</span>}</div>
                         {i.advice.map(a => <div key={a} className="text-xs text-amber-500 mt-0.5">{a}</div>)}
                       </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
+                      <td className="whitespace-nowrap">
                         {canTune ? (
                           <select aria-label={`Level for ${i.title}`} value={i.level_override ?? i.level} disabled={override.isPending}
                             onChange={e => override.mutate({ id: i.rule_id, level: e.target.value === i.level ? null : e.target.value })}
-                            className="bg-muted border border-border rounded px-2 py-1 text-xs">
+                            className="cv-select">
                             {LEVELS.map(l => <option key={l} value={l}>{l}{l === i.level ? ' (rule)' : ''}</option>)}
                           </select>
                         ) : <SeverityBadge severity={i.level_override ?? i.level} />}
-                        {i.level_override && <div className="text-[11px] text-muted-foreground mt-0.5">rule says {i.level}</div>}
+                        {i.level_override && <div className="text-[11px] cv-muted mt-0.5">rule says {i.level}</div>}
                       </td>
-                      <td className="px-3 py-2 tabular-nums">{i.alerts.toLocaleString()}{i.duplicates > 0 &&
-                        <div className="text-[11px] text-muted-foreground">+{i.duplicates.toLocaleString()} dup</div>}</td>
-                      <td className="px-3 py-2 tabular-nums">{i.alerts_per_day}</td>
-                      <td className="px-3 py-2"><FpBar rate={i.fp_rate} />
-                        <div className="text-[11px] text-muted-foreground">{i.false_positives} FP · {i.resolved} real</div></td>
-                      <td className="px-3 py-2 tabular-nums">{i.untriaged.toLocaleString()}</td>
-                      <td className="px-3 py-2 tabular-nums">{i.suppressed_hits ? i.suppressed_hits.toLocaleString() : '—'}</td>
-                      <td className="px-3 py-2 whitespace-nowrap text-xs text-muted-foreground">
+                      <td className="tabular-nums">{i.alerts.toLocaleString()}{i.duplicates > 0 &&
+                        <div className="text-[11px] cv-muted">+{i.duplicates.toLocaleString()} dup</div>}</td>
+                      <td className="tabular-nums">{i.alerts_per_day}</td>
+                      <td><FpBar rate={i.fp_rate} />
+                        <div className="text-[11px] cv-muted">{i.false_positives} FP · {i.resolved} real</div></td>
+                      <td className="tabular-nums">{i.untriaged.toLocaleString()}</td>
+                      <td className="tabular-nums">{i.suppressed_hits ? i.suppressed_hits.toLocaleString() : '—'}</td>
+                      <td className="whitespace-nowrap cv-muted">
                         {i.last_alert_at ? formatDistanceToNow(new Date(i.last_alert_at), { addSuffix: true }) : '—'}</td>
                     </tr>
                   ))}

@@ -35,10 +35,10 @@ function WatchPathsPanel() {
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card p-4 space-y-3">
+    <div className="cv-card">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold">Watch Paths</h2>
-        <span className="text-xs text-muted-foreground">Agents update on next heartbeat (~30s)</span>
+        <span className="text-xs cv-muted">Agents update on next heartbeat (~30s)</span>
       </div>
 
       <div className="flex gap-2">
@@ -47,12 +47,12 @@ function WatchPathsPanel() {
           onChange={e => setNewPath(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && handleAdd()}
           placeholder="/path/to/watch"
-          className="flex-1 bg-muted border border-border rounded px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary"
+          className="cv-input flex-1 font-mono"
         />
         <button
           onClick={handleAdd}
           disabled={addPath.isPending || !newPath.trim()}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-primary-foreground text-xs font-medium disabled:opacity-50"
+          className="cv-btn cv-btn--primary"
         >
           <Plus size={12} /> Add
         </button>
@@ -60,7 +60,7 @@ function WatchPathsPanel() {
 
       <div className="space-y-1">
         {paths.map(p => <WatchPathRow key={p.id} path={p} onToggle={() => togglePath.mutate(p.id)} onDelete={() => deletePath.mutate(p.id)} />)}
-        {paths.length === 0 && <p className="text-xs text-muted-foreground py-2">No paths configured.</p>}
+        {paths.length === 0 && <p className="text-xs cv-muted py-2">No paths configured.</p>}
       </div>
     </div>
   )
@@ -70,10 +70,10 @@ function WatchPathRow({ path, onToggle, onDelete }: { path: FimWatchPath; onTogg
   return (
     <div className={`flex items-center gap-2 px-3 py-1.5 rounded border text-sm ${path.is_enabled ? 'border-border bg-muted/20' : 'border-border/40 bg-muted/5 opacity-60'}`}>
       <span className="flex-1 font-mono text-xs">{path.path}</span>
-      <button onClick={onToggle} className="text-muted-foreground hover:text-foreground transition-colors" title={path.is_enabled ? 'Disable' : 'Enable'}>
+      <button onClick={onToggle} className="cv-muted hover:text-foreground transition-colors" title={path.is_enabled ? 'Disable' : 'Enable'}>
         {path.is_enabled ? <ToggleRight size={16} className="text-emerald-400" /> : <ToggleLeft size={16} />}
       </button>
-      <button onClick={onDelete} className="text-muted-foreground hover:text-destructive transition-colors" title="Remove">
+      <button onClick={onDelete} className="cv-muted hover:text-destructive transition-colors" title="Remove">
         <Trash2 size={14} />
       </button>
     </div>
@@ -135,38 +135,38 @@ export default function FimPage() {
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder="Filter by path…"
-          className="flex-1 bg-muted border border-border rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+          className="cv-input flex-1"
         />
         {filterType && (
-          <button onClick={() => setFilterType('')} className="text-xs px-3 py-1.5 rounded bg-muted hover:bg-muted/80 border border-border">
+          <button onClick={() => setFilterType('')} className="cv-btn cv-btn--sm">
             Clear: {filterType}
           </button>
         )}
       </div>
 
       {/* Event table */}
-      <div className="rounded border border-border bg-card overflow-auto shadow-[0_0_0_1px_hsl(var(--primary)/0.06)]">
-        <table className="w-full text-sm">
-          <thead className="bg-muted text-muted-foreground">
+      <div className="cv-tablewrap">
+        <table className="cv-table">
+          <thead>
             <tr>
-              <th className="px-4 py-2 text-left font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">Time</th>
-              <th className="px-4 py-2 text-left font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">Type</th>
-              <th className="px-4 py-2 text-left font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">Path</th>
-              <th className="px-4 py-2 text-left font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">SHA-256</th>
-              <th className="px-4 py-2 text-right font-semibold uppercase tracking-wider text-[11px] whitespace-nowrap">Size</th>
+              <th className="tracking-wider text-[11px] whitespace-nowrap">Time</th>
+              <th className="tracking-wider text-[11px] whitespace-nowrap">Type</th>
+              <th className="tracking-wider text-[11px] whitespace-nowrap">Path</th>
+              <th className="tracking-wider text-[11px] whitespace-nowrap">SHA-256</th>
+              <th className="is-num tracking-wider text-[11px] whitespace-nowrap">Size</th>
             </tr>
           </thead>
           <tbody>
-            {isLoading && <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">Loading…</td></tr>}
+            {isLoading && <tr><td colSpan={5} className="text-center cv-muted">Loading…</td></tr>}
             {!isLoading && filtered.length === 0 && (
-              <tr><td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">No FIM events yet.</td></tr>
+              <tr><td colSpan={5} className="text-center cv-muted">No FIM events yet.</td></tr>
             )}
             {filtered.map(ev => <FimRow key={ev.id} ev={ev} />)}
           </tbody>
         </table>
       </div>
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs cv-muted">
         Showing {filtered.length} events · Refreshes every 15s
       </p>
       </div>
@@ -178,27 +178,27 @@ function FimRow({ ev }: { ev: FimEvent }) {
   const [expanded, setExpanded] = useState(false)
   return (
     <>
-      <tr className="border-t border-border transition-colors cursor-pointer hover:bg-white/[0.06] hover:border-l-2 hover:border-l-cyan-500/40" onClick={() => setExpanded(x => !x)}>
-        <td className="px-4 py-2 font-mono text-xs text-muted-foreground whitespace-nowrap">
+      <tr className="transition-colors cursor-pointer hover:border-l-2 hover:border-l-cyan-500/40" onClick={() => setExpanded(x => !x)}>
+        <td className="font-mono cv-muted whitespace-nowrap">
           {format(new Date(ev.detected_at), 'MM-dd HH:mm:ss')}
         </td>
-        <td className="px-4 py-2"><TypeBadge type={ev.event_type} /></td>
-        <td className="px-4 py-2 font-mono text-xs max-w-sm truncate">{ev.path}</td>
-        <td className="px-4 py-2 font-mono text-xs text-muted-foreground">
+        <td><TypeBadge type={ev.event_type} /></td>
+        <td className="font-mono max-w-sm truncate">{ev.path}</td>
+        <td className="font-mono cv-muted">
           {ev.sha256 ? ev.sha256.slice(0, 16) + '…' : '—'}
         </td>
-        <td className="px-4 py-2 text-right text-xs text-muted-foreground">
+        <td className="is-num cv-muted">
           {ev.size_bytes != null ? formatBytes(ev.size_bytes) : '—'}
         </td>
       </tr>
       {expanded && (
-        <tr className="border-t border-border bg-muted/20">
-          <td colSpan={5} className="px-6 py-3">
+        <tr>
+          <td colSpan={5}>
             <div className="grid grid-cols-2 gap-4 text-xs">
-              <div><span className="text-muted-foreground">Full path: </span><span className="font-mono">{ev.path}</span></div>
-              {ev.sha256 && <div><span className="text-muted-foreground">SHA-256: </span><span className="font-mono break-all">{ev.sha256}</span></div>}
-              <div><span className="text-muted-foreground">Agent ID: </span><span className="font-mono">{ev.agent_id}</span></div>
-              <div><span className="text-muted-foreground">Detected: </span><span>{format(new Date(ev.detected_at), 'yyyy-MM-dd HH:mm:ss')}</span></div>
+              <div><span className="cv-muted">Full path: </span><span className="font-mono">{ev.path}</span></div>
+              {ev.sha256 && <div><span className="cv-muted">SHA-256: </span><span className="font-mono break-all">{ev.sha256}</span></div>}
+              <div><span className="cv-muted">Agent ID: </span><span className="font-mono">{ev.agent_id}</span></div>
+              <div><span className="cv-muted">Detected: </span><span>{format(new Date(ev.detected_at), 'yyyy-MM-dd HH:mm:ss')}</span></div>
             </div>
           </td>
         </tr>
