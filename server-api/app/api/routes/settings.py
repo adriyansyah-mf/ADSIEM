@@ -37,6 +37,17 @@ async def list_settings(
 _SEVERITIES = ("info", "low", "medium", "high", "critical")
 # whole-number settings and their range (services/investigation_debate.py: MAX_AGENTS, MAX_ROUNDS)
 _NUMBER_RANGES = {"investigation_debate_agents": (0, 6), "investigation_debate_rounds": (1, 3)}
+# retention and disk-guard days: a worker reads a broken value as "keep forever", so typos are refused
+_DAYS_MAX = 3650
+_NUMBER_RANGES.update({
+    "retention_logs_days": (0, _DAYS_MAX), "retention_alerts_days": (0, _DAYS_MAX),
+    "retention_telemetry_days": (0, _DAYS_MAX), "retention_jobs_days": (0, _DAYS_MAX),
+    "retention_archive_days": (0, _DAYS_MAX), "retention_restored_days": (0, _DAYS_MAX),
+    "malware_feed_retention_days": (0, _DAYS_MAX),
+    "backup_keep": (1, _DAYS_MAX), "es_snapshot_retain_days": (1, _DAYS_MAX),
+    "redis_stream_maxlen": (10_000, 100_000_000), "dlq_maxlen": (1_000, 100_000_000),
+    "es_disk_guard_percent": (0, 99), "es_disk_guard_keep_days": (1, _DAYS_MAX),
+})
 _BOOLEAN_KEYS = ("case_auto_assign",)
 
 

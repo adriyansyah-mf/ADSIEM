@@ -21,6 +21,15 @@ mkdir -p "$DUMPS" "$SNAPSHOTS"
 chown 1000:0 "$SNAPSHOTS"
 chmod 0770 "$SNAPSHOTS"
 
+# BACKUP_KEEP from the environment is the fallback; the UI setting (backup_keep) wins
+keep_count() {
+    n=$(psql -Atqc "SELECT value FROM platform_settings WHERE key = 'backup_keep'" 2>/dev/null || true)
+    case "$n" in
+        ''|*[!0-9]*|0) echo "$KEEP" ;;
+        *) echo "$n" ;;
+    esac
+}
+
 dump_once() {
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     target="$DUMPS/adsiem-$stamp.dump"
@@ -28,7 +37,7 @@ dump_once() {
         mv "$target.partial" "$target"
         echo "backup.sh: postgres dump $target ($(du -h "$target" | cut -f1))"
         # keep the newest $KEEP dumps
-        ls -1t "$DUMPS"/adsiem-*.dump 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
+        ls -1t "$DUMPS"/adsiem-*.dump 2>/dev/null | tail -n +"$(( $(keep_count) + 1 ))" | while read -r old; do
             rm -f "$old" && echo "backup.sh: removed old dump $old"
         done
         date -u +%s > "$DUMPS/.last-success"

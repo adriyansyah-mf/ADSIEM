@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { useTasks, useCreateTask, useFleetHunts, useCreateFleetHunt } from '@/hooks/useTasks'
 import { useBuiltinArtifacts } from '@/hooks/useArtifacts'
+import JsonHighlight from '@/components/JsonHighlight'
 import type { Agent, AgentTask } from '@/types'
 
 const TASK_ICONS: Record<string, string> = {
@@ -164,7 +165,7 @@ function TaskResult({ task }: { task: AgentTask }) {
   }
 
   // generic JSON fallback (also covers yara_scan)
-  return <pre className="cv-pre text-xs font-mono max-h-60 overflow-auto">{JSON.stringify(result, null, 2)}</pre>
+  return <JsonHighlight value={result} style={{ maxHeight: 240, overflow: 'auto', fontSize: 12 }} />
 }
 
 function TaskCard({ task }: { task: AgentTask }) {

@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Download, Loader2, ShieldAlert, ShieldCheck 
 import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
 import { format, subDays, subHours } from 'date-fns'
 import { api } from '@/api/client'
+import JsonHighlight from '@/components/JsonHighlight'
 
 // Append-only, hash-chained audit log (server-api/app/api/routes/audit_logs.py,
 // services/audit_chain.py). Nothing here edits or deletes an entry.
@@ -187,7 +188,7 @@ export default function AuditLogsPage() {
                             <dt className="cv-muted">Entry</dt><dd className="font-mono break-all">{log.seq ? `#${log.seq} · ${log.hash}` : 'written before the chain existed'}</dd>
                           </dl>
                           {Object.keys(log.detail ?? {}).length > 0 && (
-                            <pre className="whitespace-pre-wrap break-all font-mono text-[11px] bg-background/60 rounded p-2">{JSON.stringify(log.detail, null, 2)}</pre>
+                            <JsonHighlight value={log.detail} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 11 }} />
                           )}
                         </td>
                       </tr>

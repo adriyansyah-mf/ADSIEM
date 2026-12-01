@@ -17,6 +17,16 @@ async def settings_with_prefix(prefix: str) -> dict[str, str]:
     return {k[len(prefix):]: v for k, v in _cache.items() if k.startswith(prefix) and v}
 
 
+async def int_setting(key: str, default: int, minimum: int = 0) -> int:
+    """A whole-number setting. A missing, broken or too-small value gives `default`:
+    these set sizes and counts, and a guess from a typo is worse than the default."""
+    try:
+        value = int(await get_setting(key, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return value if value >= minimum else default
+
+
 async def get_setting(key: str, default: str = "") -> str:
     global _cache, _fetched_at
     if time.monotonic() - _fetched_at > _TTL:

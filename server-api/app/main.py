@@ -20,6 +20,7 @@ from app.api.routes.evidence import router as evidence_router
 from app.api.routes.iocs import router as iocs_router
 from app.api.routes.agent_updates import router as agent_updates_router
 from app.api.routes.settings import router as settings_router
+from app.api.routes.platform_health import router as platform_health_router
 from app.api.routes.hygiene import router as hygiene_router
 from app.api.routes.ueba import router as ueba_router
 from app.api.routes.fim import router as fim_router
@@ -138,6 +139,10 @@ _DEFAULT_SETTINGS = [
     ("archive_enabled",         "true", False, "Write every finished day of logs, and every closed alert before it is deleted, to a gzip file with a checksum chain in BACKUP_DIR/archive. Logs are deleted only after they are archived. false = retention as before, no archive"),
     ("retention_archive_days",  "365",  False, "Delete archive files older than N days (0=keep forever). Restore a day with: docker compose exec worker python -m worker.archive restore YYYY-MM-DD"),
     ("retention_restored_days", "7",    False, "Logs restored from the archive are deleted again after N days (0=keep until deleted by hand)"),
+    ("backup_keep",             "14",   False, "How many Postgres dumps the backup service keeps; older ones are deleted after each dump (1-3650)"),
+    ("es_snapshot_retain_days", "14",   False, "Elasticsearch snapshots older than N days are deleted (1-3650). Snapshots are a short-term safety net: the log archive keeps history"),
+    ("redis_stream_maxlen",     str(settings.REDIS_STREAM_MAXLEN), False, "Most log lines the Redis queue holds before the oldest are dropped (10000-100000000). A bigger queue rides out longer worker outages but needs more Redis memory"),
+    ("dlq_maxlen",              "200000", False, "Most log lines the dead-letter queue holds for retry before the oldest are dropped (1000-100000000)"),
     ("es_disk_guard_percent",   "85",   False, "When Elasticsearch disk usage reaches this percent, delete the oldest days of logs until it is below (0=off). Elasticsearch stops ingest at its 95% flood stage"),
     ("es_disk_guard_keep_days", "3",    False, "The disk guard never deletes logs newer than this many days"),
     ("retro_hunt_on_block",     "true", False, "Adding an IP, domain or hash to a blocklist searches the stored logs for it (retro-hunt) and alerts on every host that saw it (true / false)"),
@@ -748,7 +753,7 @@ app.add_middleware(
 for router in [
     auth.router, users.router, agents.router, ingest.router,
     logs.router, events.router, alerts.router, rules.router,
-    decoders.router, webhooks.router, system.router, cases_router, settings_router, hygiene_router, ueba_router, fim_router, hunts_router, watchlist_router,
+    decoders.router, webhooks.router, system.router, cases_router, settings_router, platform_health_router, hygiene_router, ueba_router, fim_router, hunts_router, watchlist_router,
     tasks_router, fleet_router, artifacts_router, yara_router, yara_capability_router,
     flows_router, flow_artifacts_router, agent_flows_router,
     enrollment_tokens_router, audit_logs_router,
