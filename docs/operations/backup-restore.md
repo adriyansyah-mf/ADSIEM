@@ -114,6 +114,20 @@ chain (`seq` is write order, so a late part of an old day sits at the end).
 There are two chains, `logs` and `alerts`. A `.gz` without its `.sum` does not
 exist as far as the worker is concerned.
 
+**Access.** The files hold raw logs and alerts with their notes, in clear text.
+The worker creates them with the default umask, so anyone who can read
+`BACKUP_DIR` on the host can read them. Restrict the directory to root and the
+account the worker runs as (for example `chmod 750 "$BACKUP_DIR"` with that
+group), and do the same on any copy.
+
+**Filesystem.** Every worker replica writes to the same archive. One writer at a
+time per chain is enforced with an exclusive `flock` on `archive/.lock-logs` and
+`archive/.lock-alerts`, so `BACKUP_DIR` must be a local filesystem, or one that
+honours `flock`. NFS may not: two replicas could then write the same `seq` and
+break the chain. On such storage, run one worker replica, or keep the archive on
+local disk and copy it off the host (below). The lock files are empty and safe
+to leave in place.
+
 ### Verify
 
 ```bash
@@ -143,6 +157,20 @@ twice is safe, and prints `restored <n> documents from <k> files`. Every
 restored document carries `restored_at`: normal retention never counts or
 deletes it, and the maintenance run deletes it again `retention_restored_days`
 after `restored_at`. Restore covers logs only. Alerts are read from the files, as below.
+
+Restoring a day that is still in Elasticsearch overwrites those documents in
+place (same `_id`) and marks them restored too. They then leave with the
+restored documents, `retention_restored_days` after the restore, which can be
+sooner than `retention_logs_days` would have removed them. Nothing is lost: the
+archive still holds them, and a further restore brings them back.
+
+Do not count on the Elasticsearch disk guard to free restored documents. It
+picks what to delete by the oldest log that is *not* restored, so a restored day
+newer than that is reached only after older live days are gone, and with only
+restored documents left it deletes nothing and reports `blocked`. The
+maintenance run's restored-log expiry is what frees them. If a large restore
+fills the disk, lower `retention_restored_days` or delete the restored
+documents by hand.
 
 ### Read a day without Elasticsearch
 
@@ -176,14 +204,15 @@ Under **Settings**, "Data & retention":
 
 | Health event | Meaning | What happens to data |
 |---|---|---|
-| `archive_failed` | a day could not be archived (directory missing or read-only, disk full, count mismatch) | logs newer than the last archived day are not purged and closed alerts are kept, so Elasticsearch and Postgres keep growing. Fix the cause: the next daily run retries |
+| `archive_failed` | a day could not be archived (directory missing or read-only, disk full, count mismatch). `reason=backup_disk_low`: the backup disk lacked room for the next day (its estimate plus 1 GiB), so the backfill stopped. `chain=alerts`: closed alerts could not be archived | logs newer than the last archived day are not purged and closed alerts are kept, so Elasticsearch and Postgres keep growing. Fix the cause: the next daily run retries |
 | `archive_skipped_disk_full` | the Elasticsearch disk guard had to free space and the backup disk had no room (the day's estimate plus 1 GiB) | the oldest day was deleted **without** an archive copy and cannot be restored. Free space on `BACKUP_DIR` |
 | `archive_chain_broken` | the daily link check found a missing or altered `.sum` | nothing is deleted because of it. Run `verify` to see which file |
 
 Each one raises a SIEM alert at level `high` (`rules/siem_archive.yaml`). The
 hourly disk guard archives the oldest day before it deletes it. If archiving
 fails for any other reason it still deletes, because a full Elasticsearch disk
-stops ingest, and reports `archive_failed`.
+stops ingest, and reports `archive_failed`. That includes `reason=lock_timeout`:
+another replica held the logs chain for more than 300 seconds.
 
 ### Copy it off the host
 
