@@ -65,12 +65,14 @@ archive/2026/Nov/logs-13.2.ndjson.gz    (late part, see below)
 archive/2026/Nov/alerts-13.ndjson.gz    archive/2026/Nov/alerts-13.sum
 ```
 
-- **Chains.** There are two: `logs` and `alerts`. A file's place in its chain is the order
-  of (date, part).
+- **Chains.** There are two: `logs` and `alerts`. A file's place in its chain is its `seq`
+  in the `.sum`, the order in which files were written. Date order would not work: a late
+  part of an old day is written after newer days.
 - **Day boundaries.** Days are UTC, and the `logs` date comes from `created_at`, which is the
   ingest time (`consumer.py`).
 - **Alert files.** An alert file holds the alerts purged on that day. The file is named by
-  purge date, not by when the alert was created.
+  purge date, not by when the alert was created. A second purge on the same day (a restart)
+  writes the next part, `alerts-13.2.ndjson.gz`. Files are never appended to once written.
 
 ### File content
 
@@ -87,6 +89,7 @@ Plain text, one `key: value` per line:
 
 ```
 file: logs-13.ndjson.gz
+seq: 412
 records: 1834221
 first: 2026-11-13T00:00:00.004Z
 last: 2026-11-13T23:59:59.871Z
@@ -95,8 +98,9 @@ previous: logs-12.sum
 previous_sha256: <hex of that .sum file>
 ```
 
-The oldest file still on disk is the chain's anchor, and its `previous` cannot be checked.
-Deleting old archives moves the anchor forward. That is expected, and verify reports it.
+`previous` is the file with `seq - 1`. The file with the lowest `seq` still on disk is the
+chain's anchor, and its `previous` cannot be checked. Deleting old archives moves the anchor
+forward. That is expected, and verify reports it.
 
 ### When it runs
 
@@ -114,10 +118,12 @@ The archive step runs inside `maintenance_loop`, before any purge.
    - **Late arrivals.** Before deleting a day, compare the ES count with the archived
      count. If ES holds more, write the extra documents as the next part
      (`logs-13.2.ndjson.gz`) and add it to the chain.
-3. **Alerts.** `_purge_alerts` first selects the batch it is about to delete, appends it to
-   today's alert file, and only then deletes. If the write fails, nothing is deleted.
-4. **Archive age.** Files older than `retention_archive_days` are deleted, the `.gz` and
-   `.sum` together.
+3. **Alerts.** `_purge_alerts` first selects every alert it is about to delete, writes them
+   to today's alert file (or the next part), and only then deletes those ids. If the write
+   fails, nothing is deleted.
+4. **Archive age.** Files are deleted from the anchor forward, in `seq` order, while their
+   date is older than `retention_archive_days`, the `.gz` and `.sum` together. Deletion stops
+   at the first file that is young enough, so a late part never leaves a hole in the chain.
 
 The first run on an existing install backfills every day still in ES. This can take a long
 time, so it is done one day at a time, and progress is logged.
@@ -132,6 +138,7 @@ because stopping ingest is worse.
 - Otherwise it deletes the day without archiving, and emits the health event
   `archive_skipped_disk_full`. That event becomes a SIEM alert, the same way
   `siem_es_disk_pressure` does today.
+- If archiving fails for any other reason, it still deletes, and emits `archive_failed`.
 
 ### Restore
 
