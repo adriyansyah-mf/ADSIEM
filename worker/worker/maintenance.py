@@ -1,19 +1,81 @@
 # worker/worker/maintenance.py
-"""Data retention: purge old logs (Elasticsearch) and closed alerts (Postgres) on a daily schedule."""
+"""Data retention, once a day: logs in Elasticsearch, alerts, and the Postgres
+tables that grow with activity (RETENTION). audit_logs is never deleted.
+
+Alerts are deleted only when closed/resolved and not part of a case that is
+still being worked (open, in_review, escalated). Cases themselves, and what
+cascades from them (investigations, notes, tasks), are kept."""
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 
 import structlog
-from sqlalchemy import delete
+from sqlalchemy import text
 
 from worker import alert_iocs, es_client, es_snapshots
 from worker.database import AsyncSessionLocal
-from worker.models import Alert
 from worker.settings_cache import get_setting
 
 log = structlog.get_logger()
 
 RUN_INTERVAL = 86400  # once per day
+BATCH = 5000          # rows per DELETE, so one run never holds a long lock
+
+# A case in one of these statuses is finished: its alerts may age out.
+CLOSED_CASE = "('resolved', 'closed')"
+
+
+@dataclass(frozen=True)
+class Retention:
+    table: str
+    setting: str   # platform setting holding the age in days (0 = keep forever)
+    default: str
+    where: str     # rows that may go; :cutoff is now - days
+
+
+RETENTION: tuple[Retention, ...] = (
+    # host telemetry and detections
+    Retention("fim_events", "retention_telemetry_days", "90", "created_at < :cutoff"),
+    Retention("lateral_edges", "retention_telemetry_days", "90", "last_seen < :cutoff"),
+    Retention("host_vulnerabilities", "retention_telemetry_days", "90",
+              "resolved_at IS NOT NULL AND resolved_at < :cutoff"),
+    # the newest snapshot of every agent stays: hygiene and the vuln scan read it
+    Retention("hygiene_snapshots", "retention_telemetry_days", "90",
+              "collected_at < :cutoff AND id NOT IN ("
+              "SELECT DISTINCT ON (agent_id) id FROM hygiene_snapshots ORDER BY agent_id, collected_at DESC)"),
+    Retention("ueba_anomalies", "retention_telemetry_days", "90",
+              "detected_at < :cutoff AND (case_id IS NULL OR case_id IN ("
+              f"SELECT id FROM cases WHERE status IN {CLOSED_CASE}))"),
+    # finished jobs and their output (steps, rows and logs cascade)
+    Retention("agent_tasks", "retention_jobs_days", "30", "completed_at < :cutoff"),
+    Retention("flows", "retention_jobs_days", "30", "completed_at < :cutoff"),
+    Retention("soar_playbook_runs", "retention_jobs_days", "30", "finished_at < :cutoff"),
+    Retention("soar_case_events", "retention_jobs_days", "30", "processed_at < :cutoff"),
+    Retention("retro_hunts", "retention_jobs_days", "30", "finished_at < :cutoff"),
+    Retention("webhook_deliveries", "retention_jobs_days", "30",
+              "status IN ('delivered', 'failed') AND created_at < :cutoff"),
+)
+
+# Alerts tied to a case that is still being worked are kept, whatever their age.
+ALERT_WHERE = (
+    "status IN ('closed', 'resolved') AND created_at < :cutoff"
+    " AND NOT EXISTS (SELECT 1 FROM case_alerts ca JOIN cases c ON c.id = ca.case_id"
+    f"  WHERE ca.alert_id = alerts.id AND c.status NOT IN {CLOSED_CASE})"
+    " AND NOT EXISTS (SELECT 1 FROM cases c"
+    f"  WHERE c.alert_id = alerts.id AND c.status NOT IN {CLOSED_CASE})"
+)
+
+
+def _cutoff(days: int) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=days)
+
+
+async def _days(setting: str, default: str) -> int:
+    try:
+        return int(await get_setting(setting, default))
+    except (TypeError, ValueError):
+        log.warning("retention_setting_invalid", setting=setting)
+        return 0  # a broken value keeps data rather than guessing
 
 
 async def _purge_logs(days: int) -> int:
@@ -22,44 +84,64 @@ async def _purge_logs(days: int) -> int:
     if days <= 0:
         return 0
     from worker.es_disk_guard import delete_before
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    return await delete_before(es_client._get_client(), cutoff)
+    return await delete_before(es_client._get_client(), _cutoff(days))
 
 
 async def _purge_alerts(days: int) -> int:
-    """Closed/resolved alerts older than `days`, with their alert_iocs documents."""
+    """Closed/resolved alerts older than `days` outside active cases, with their
+    alert_iocs documents."""
     if days <= 0:
         return 0
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            delete(Alert)
-            .where(Alert.status.in_(["closed", "resolved"]))
-            .where(Alert.created_at < cutoff)
-            .returning(Alert.id)
-        )
-        deleted = [str(i) for i in result.scalars().all()]
-        await db.commit()
+    deleted: list[str] = []
+    while True:
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(text(
+                "DELETE FROM alerts WHERE id IN ("
+                f"SELECT id FROM alerts WHERE {ALERT_WHERE} LIMIT :n) RETURNING id"),
+                {"cutoff": _cutoff(days), "n": BATCH})
+            ids = [str(i) for i in result.scalars().all()]
+            await db.commit()
+        deleted += ids
+        if len(ids) < BATCH:
+            break
     await alert_iocs.delete_for_alerts(deleted)
     return len(deleted)
+
+
+async def _purge_table(rule: Retention, days: int) -> int:
+    if days <= 0:
+        return 0
+    total = 0
+    while True:
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(text(
+                f"DELETE FROM {rule.table} WHERE ctid IN ("
+                f"SELECT ctid FROM {rule.table} WHERE {rule.where} LIMIT :n)"),
+                {"cutoff": _cutoff(days), "n": BATCH})
+            await db.commit()
+        total += result.rowcount or 0
+        if (result.rowcount or 0) < BATCH:
+            return total
+
+
+async def purge_tables() -> dict[str, int]:
+    """One pass over RETENTION; a failing table is logged and the rest still run."""
+    out: dict[str, int] = {}
+    for rule in RETENTION:
+        try:
+            out[rule.table] = await _purge_table(rule, await _days(rule.setting, rule.default))
+        except Exception as exc:  # noqa: BLE001
+            log.error("retention_table_failed", table=rule.table, error=str(exc))
+    return out
 
 
 async def maintenance_loop() -> None:
     await asyncio.sleep(300)  # wait 5 min after startup before first run
     while True:
         try:
-            raw_days  = int(await get_setting("retention_raw_logs_days",  "30"))
-            evt_days  = int(await get_setting("retention_events_days",    "90"))
-            alrt_days = int(await get_setting("retention_alerts_days",   "180"))
-
-            # raw_message + decoded_fields now live in the same ES document, so a
-            # single purge applies — use the longer of the two settings so nothing
-            # is deleted earlier than the old separate "events" retention did.
-            log_days = max(raw_days, evt_days)
-            n_evt = await _purge_logs(log_days)
-
-            # only delete closed/resolved alerts older than threshold
-            n_alrt = await _purge_alerts(alrt_days)
+            n_logs = await _purge_logs(await _days("retention_logs_days", "90"))
+            n_alrt = await _purge_alerts(await _days("retention_alerts_days", "180"))
+            tables = await purge_tables()
 
             # re-assert the snapshot repository/policy (a recreated cluster heals) and
             # report how fresh the last snapshot is
@@ -71,8 +153,9 @@ async def maintenance_loop() -> None:
                 log.warning("es_snapshot_check_failed", error=str(snap_exc))
 
             log.info("maintenance_done",
-                     logs_deleted=n_evt,
+                     logs_deleted=n_logs,
                      alerts_deleted=n_alrt,
+                     rows_deleted={k: v for k, v in tables.items() if v},
                      snapshot_last_success=snap.get("last_success"),
                      snapshot_last_failure=snap.get("last_failure"))
         except Exception as exc:

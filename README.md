@@ -471,8 +471,10 @@ model to keep inference on-prem.
 - Live alerts over WebSocket, an event stream over SSE, and Prometheus `/metrics`.
 - `pg_dump` backups every `BACKUP_INTERVAL_HOURS` (default 24), and an Elasticsearch snapshot
   policy.
-- Separate retention periods for raw logs, events and closed alerts (**Settings**, 0 = keep),
-  plus an hourly Elasticsearch disk guard.
+- Daily retention (**Settings**, 0 = keep): logs, closed alerts (never those of a case still
+  being worked), host telemetry (FIM, lateral edges, resolved vulnerabilities, UEBA anomalies,
+  old hygiene snapshots) and finished jobs (agent tasks, flows, SOAR runs, retro-hunts, webhook
+  deliveries). Audit logs are never deleted. Plus an hourly Elasticsearch disk guard.
 - **Rule quality** (`/rule-quality`): per rule, how often it fires, how often analysts close
   it as a false positive, and when it last fired. Override a rule's level, and give
   suppressions an expiry with a hit count.
