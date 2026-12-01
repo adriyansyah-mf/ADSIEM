@@ -131,20 +131,40 @@ _DEFAULT_SETTINGS = [
     ("smtp_from",         "",          False, "From address (defaults to smtp_user if empty)"),
     ("smtp_to",           "",          False, "Comma-separated recipient email addresses"),
     ("smtp_min_severity", "high",      False, "Minimum severity to email (info/low/medium/high/critical)"),
-    ("retention_raw_logs_days",  "30",  False, "Delete raw_logs older than N days (0=disabled)"),
-    ("retention_events_days",    "90",  False, "Delete events older than N days (0=disabled)"),
-    ("retention_alerts_days",   "180",  False, "Delete closed alerts older than N days (0=disabled)"),
+    ("retention_logs_days",      "90",  False, "Delete logs (raw message and decoded fields) older than N days (0=keep forever)"),
+    ("retention_alerts_days",   "180",  False, "Delete closed/resolved alerts older than N days, except alerts of a case that is not resolved/closed yet (0=keep forever)"),
+    ("retention_telemetry_days", "90",  False, "Delete FIM events, lateral movement edges, resolved vulnerabilities, UEBA anomalies outside active cases and older hygiene snapshots (the newest per host stays) older than N days (0=keep forever)"),
+    ("retention_jobs_days",      "30",  False, "Delete finished agent tasks, flows, SOAR runs, retro-hunts and webhook deliveries older than N days (0=keep forever). Audit logs are never deleted"),
     ("es_disk_guard_percent",   "85",   False, "When Elasticsearch disk usage reaches this percent, delete the oldest days of logs until it is below (0=off). Elasticsearch stops ingest at its 95% flood stage"),
     ("es_disk_guard_keep_days", "3",    False, "The disk guard never deletes logs newer than this many days"),
     ("retro_hunt_on_block",     "true", False, "Adding an IP, domain or hash to a blocklist searches the stored logs for it (retro-hunt) and alerts on every host that saw it (true / false)"),
     ("retro_hunt_days",         "30",   False, "How many days back a retro-hunt searches by default (1-365)"),
 ]
 
+async def _merge_log_retention(db) -> None:
+    """Raw logs and events became one Elasticsearch document, so their two retention
+    settings became retention_logs_days. It takes the longer of the old values, the
+    age the purge already used, so nothing starts being deleted earlier."""
+    from app.models.models import PlatformSetting
+    old = [s for k in ("retention_raw_logs_days", "retention_events_days")
+           if (s := await db.get(PlatformSetting, k)) is not None]
+    if not old:
+        return
+    if await db.get(PlatformSetting, "retention_logs_days") is None:
+        values = [int(s.value) for s in old if (s.value or "").strip().lstrip("-").isdigit()]
+        days = str(max(max(values, default=90), 0))
+        description = next(d for k, _, _, d in _DEFAULT_SETTINGS if k == "retention_logs_days")
+        db.add(PlatformSetting(key="retention_logs_days", value=days, is_secret=False, description=description))
+    for s in old:
+        await db.delete(s)
+
+
 async def _seed_settings() -> None:
     from sqlalchemy import select
     from app.core.database import AsyncSessionLocal
     from app.models.models import PlatformSetting
     async with AsyncSessionLocal() as db:
+        await _merge_log_retention(db)
         for key, default, is_secret, description in _DEFAULT_SETTINGS:
             existing = await db.get(PlatformSetting, key)
             if existing is None:
