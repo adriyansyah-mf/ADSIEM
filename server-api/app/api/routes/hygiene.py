@@ -1,6 +1,5 @@
+from collections import defaultdict
 from typing import Annotated
-import httpx
-import asyncio
 import json
 from uuid import UUID
 
@@ -11,98 +10,55 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_agent, get_current_user, require_permission, get_scoped_group
-from app.core.http_client import get_http_client
 from app.core.limiter import _real_ip
-from app.models.models import Agent, AgentTask, HygieneSnapshot, User
+from app.core.redis_client import get_redis
+from app.models.models import Agent, AgentTask, HostVulnerability, HygieneSnapshot, User
 from app.services import posture_cis
 from app.schemas.schemas import HygieneSnapshotIn, HygieneSnapshotOut
 
 router = APIRouter(tags=["hygiene"])
 
-OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
-OSV_QUERY_URL = "https://api.osv.dev/v1/query"
-_ECOSYSTEM_MAP = {"dpkg": "Debian", "apk": "Alpine", "rpm": "Red Hat"}
+SCAN_STATE_KEY = "siem:vuln_scan:state"  # worker/worker/vuln_scan.py
+CVES_PER_PACKAGE = 5
 
 
-def _cvss_severity(cvss_vector: str) -> str:
-    parts = {k: v for part in cvss_vector.split("/") if ":" in part for k, v in [part.split(":", 1)]}
-    c, i, a = parts.get("C", "N"), parts.get("I", "N"), parts.get("A", "N")
-    high_count = sum(1 for x in (c, i, a) if x == "H")
-    if high_count >= 2 or (high_count == 1 and parts.get("S") == "C"):
-        return "HIGH"
-    if high_count == 1 or any(x == "L" for x in (c, i, a)):
-        return "MEDIUM"
-    return "LOW"
+def _vuln_item(row) -> dict:
+    return {"id": row.cve_id, "summary": (row.title or "")[:200], "severity": (row.severity or "unknown").upper()}
 
 
-def _parse_vuln(v: dict) -> dict:
-    db_sev = (v.get("database_specific") or {}).get("severity", "")
-    cvss_entries = v.get("severity") or []
-    cvss_vec = next((s["score"] for s in cvss_entries if s.get("type", "").startswith("CVSS")), "")
-    if db_sev:
-        sev = db_sev.upper()
-    elif cvss_vec:
-        sev = _cvss_severity(cvss_vec)
-    else:
-        sev = "UNKNOWN"
-    description = v.get("summary") or v.get("details") or ""
-    return {"id": v.get("id", ""), "summary": description[:200], "severity": sev}
+def vuln_report(packages: list[dict], rows: list) -> list[dict]:
+    """Stored findings (host_vulnerabilities) per snapshot package. The scanner
+    keys Linux findings by source package (openssl for libssl3), so a package
+    matches on source_name, then name. Findings no listed package owns (the
+    Windows build, package "Windows") come first, as their own entry."""
+    by_package: dict[str, list] = defaultdict(list)
+    for r in rows:
+        by_package[r.package].append(r)
+
+    def entry(package: dict, found: list) -> dict:
+        worst = sorted(found, key=lambda r: (r.cvss is None, -(r.cvss or 0), r.cve_id))
+        return {"package": package, "vulns": [_vuln_item(r) for r in worst[:CVES_PER_PACKAGE]],
+                "vuln_count": len({r.cve_id for r in found})}
+
+    listed, matched = [], set()
+    for p in packages:
+        if not isinstance(p, dict):
+            continue
+        key = str(p.get("source_name") or p.get("name") or "")
+        if key in by_package:
+            matched.add(key)
+            listed.append(entry({"name": p.get("name", ""), "version": p.get("version", ""),
+                                 "source": p.get("source", "")}, by_package[key]))
+    unlisted = [entry({"name": key, "version": found[0].installed_version or "", "source": found[0].source}, found)
+                for key, found in sorted(by_package.items()) if key not in matched]
+    return unlisted + listed
 
 
-async def _query_osv(packages: list[dict]) -> list[dict]:
-    if not packages:
-        return []
-    vulnerable = []
+async def _last_scan() -> str | None:
     try:
-        client = get_http_client()
-        # Phase 1: batch query to find which packages have vulns
-        queries = [
-            {
-                "package": {
-                    "name": p["name"],
-                    "ecosystem": _ECOSYSTEM_MAP.get(p.get("source", ""), "Debian"),
-                },
-                "version": p.get("version", ""),
-            }
-            for p in packages
-        ]
-        chunk = 100
-        pkg_vuln_ids: list[tuple[dict, list[str]]] = []
-        for i in range(0, len(queries), chunk):
-            resp = await client.post(OSV_BATCH_URL, json={"queries": queries[i: i + chunk]})
-            resp.raise_for_status()
-            for j, result in enumerate(resp.json().get("results", [])):
-                ids = [v["id"] for v in result.get("vulns", []) if "id" in v]
-                if ids:
-                    pkg_vuln_ids.append((packages[i + j], ids))
-
-        # Phase 2: fetch full detail for each unique vuln ID (capped to avoid too many calls)
-        all_ids = list({vid for _, ids in pkg_vuln_ids for vid in ids[:5]})
-        id_detail: dict[str, dict] = {}
-        sem = asyncio.Semaphore(10)
-
-        async def fetch_one(vid: str) -> None:
-            async with sem:
-                try:
-                    r = await client.get(f"https://api.osv.dev/v1/vulns/{vid}")
-                    if r.status_code == 200:
-                        id_detail[vid] = r.json()
-                except Exception:
-                    pass
-
-        await asyncio.gather(*[fetch_one(vid) for vid in all_ids])
-
-        for pkg, ids in pkg_vuln_ids:
-            vuln_items = [_parse_vuln(id_detail[vid]) for vid in ids[:5] if vid in id_detail]
-            vulnerable.append({
-                "package": pkg,
-                "vulns": vuln_items,
-                "vuln_count": len(ids),
-            })
-    except Exception as exc:
-        import structlog
-        structlog.get_logger().warning("osv_query_failed", error=str(exc))
-    return vulnerable
+        return (await (await get_redis()).hgetall(SCAN_STATE_KEY)).get("last_attempt") or None
+    except Exception:  # noqa: BLE001 — the findings still show without the scan time
+        return None
 
 
 MAX_NETWORK_BYTES = 64 * 1024
@@ -241,25 +197,29 @@ async def get_agent_vulns(
     group_filter: Annotated[str | None, Depends(get_scoped_group)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Query osv.dev for known CVEs in the agent's installed packages."""
-    q = select(HygieneSnapshot).where(HygieneSnapshot.agent_id == agent_id)
+    """The host's open vulnerabilities as the last scheduled scan stored them
+    (worker/vuln_scan.py, every vuln_scan_hours), per installed package."""
+    try:
+        agent_uuid = UUID(agent_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No hygiene snapshot found")
+    q = select(HygieneSnapshot).where(HygieneSnapshot.agent_id == agent_uuid)
     if group_filter is not None:
         q = q.where(HygieneSnapshot.group_id == group_filter)
     snap = (await db.execute(q.order_by(desc(HygieneSnapshot.collected_at)).limit(1))).scalar_one_or_none()
     if not snap:
         raise HTTPException(status_code=404, detail="No hygiene snapshot found")
-    # OSV covers Linux distro packages; Windows programs (source "windows") have no
-    # ecosystem there and would only produce false matches against Debian names.
-    packages = [p for p in (snap.packages or []) if p.get("source") in _ECOSYSTEM_MAP]
-    if not packages:
-        return {"agent_id": agent_id, "package_count": 0, "vulnerable": [], "checked_at": None}
-
-    vulnerable = await _query_osv(packages)
+    rows = (await db.execute(select(HostVulnerability).where(
+        HostVulnerability.agent_id == agent_uuid, HostVulnerability.group_id == snap.group_id,
+        HostVulnerability.resolved_at.is_(None)))).scalars().all()
+    packages = snap.packages or []
+    vulnerable = vuln_report(packages, rows)
     return {
         "agent_id": agent_id,
         "package_count": len(packages),
         "vulnerable_count": len(vulnerable),
         "vulnerable": vulnerable,
+        "checked_at": await _last_scan(),
     }
 
 

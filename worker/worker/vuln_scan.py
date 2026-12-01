@@ -302,7 +302,7 @@ async def _due(redis) -> bool:
         return True
     if (await get_setting("vuln_scan_enabled", "true")).lower() == "false":
         return False
-    hours = max(1, int((await get_setting("vuln_scan_hours", "6")) or 6))
+    hours = max(1, int((await get_setting("vuln_scan_hours", "24")) or 24))
     last = (await redis.hgetall(STATE_KEY)).get("last_attempt")
     try:
         return last is None or datetime.now(timezone.utc) - datetime.fromisoformat(last) >= timedelta(hours=hours)

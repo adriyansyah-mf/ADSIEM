@@ -1,12 +1,34 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { emitToast } from '@/hooks/useToast'
+import { apiError } from '@/hooks/useWebProtection'
 import type { Decoder, PaginatedResponse } from '@/types'
 
-export function useDecoders(page = 1, pageSize = 25) {
+export interface DecoderFilter {
+  q?: string
+  enabled?: boolean
+}
+
+export function useDecoders(page = 1, pageSize = 25, filter: DecoderFilter = {}) {
   return useQuery<PaginatedResponse<Decoder>>({
-    queryKey: ['decoders', page, pageSize],
-    queryFn: () => api.get('/api/decoders', { params: { page, page_size: pageSize } }).then(r => r.data),
+    queryKey: ['decoders', page, pageSize, filter],
+    queryFn: () => api.get('/api/decoders', {
+      params: { page, page_size: pageSize, q: filter.q || undefined, enabled: filter.enabled },
+    }).then(r => r.data),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useToggleDecoder() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, is_enabled }: { id: string; is_enabled: boolean }) =>
+      api.put(`/api/decoders/${id}`, { is_enabled }).then(r => r.data),
+    onSuccess: (_d, v) => {
+      qc.invalidateQueries({ queryKey: ['decoders'] })
+      emitToast(v.is_enabled ? 'Decoder enabled' : 'Decoder disabled', 'success')
+    },
+    onError: (e) => emitToast(apiError(e, 'Failed to change decoder'), 'error'),
   })
 }
 
@@ -18,7 +40,7 @@ export function useCreateDecoder() {
       qc.invalidateQueries({ queryKey: ['decoders'] })
       emitToast('Decoder created', 'success')
     },
-    onError: () => emitToast('Failed to create decoder', 'error'),
+    onError: (e) => emitToast(apiError(e, 'Failed to create decoder'), 'error'),
   })
 }
 
@@ -31,7 +53,7 @@ export function useUpdateDecoder() {
       qc.invalidateQueries({ queryKey: ['decoders'] })
       emitToast('Decoder saved', 'success')
     },
-    onError: () => emitToast('Failed to save decoder', 'error'),
+    onError: (e) => emitToast(apiError(e, 'Failed to save decoder'), 'error'),
   })
 }
 
@@ -43,7 +65,7 @@ export function useDeleteDecoder() {
       qc.invalidateQueries({ queryKey: ['decoders'] })
       emitToast('Decoder deleted', 'success')
     },
-    onError: () => emitToast('Failed to delete decoder', 'error'),
+    onError: (e) => emitToast(apiError(e, 'Failed to delete decoder'), 'error'),
   })
 }
 
