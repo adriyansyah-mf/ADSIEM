@@ -139,12 +139,19 @@ function NetworkSection({ net }: { net: HostNetwork }) {
 function PackagesTab({ snap, agentId }: { snap: HygieneSnapshot; agentId: string }) {
   const [search, setSearch] = useState('')
   const [showVulnOnly, setShowVulnOnly] = useState(false)
-  const { data: vulnReport, isLoading: vulnLoading } = useAgentVulns(agentId, snap.packages.length > 0)
+  const { data: vulnReport, isLoading: vulnLoading } = useAgentVulns(agentId, true)
 
   const vulnMap = new Map<string, VulnerablePackage>()
   vulnReport?.vulnerable.forEach(v => vulnMap.set(v.package.name, v))
 
-  const filtered = snap.packages.filter(p => {
+  // findings no listed package owns, e.g. the Windows build itself
+  const listed = new Set(snap.packages.map(p => p.name))
+  const rows: InstalledPackage[] = [
+    ...(vulnReport?.vulnerable ?? []).filter(v => !listed.has(v.package.name)).map(v => v.package),
+    ...snap.packages,
+  ]
+
+  const filtered = rows.filter(p => {
     if (showVulnOnly && !vulnMap.has(p.name)) return false
     if (search && !p.name.toLowerCase().includes(search.toLowerCase())) return false
     return true
@@ -154,7 +161,7 @@ function PackagesTab({ snap, agentId }: { snap: HygieneSnapshot; agentId: string
 
   return (
     <div>
-      {/* OSV summary bar */}
+      {/* Vulnerability summary (stored by the scheduled scan) */}
       <div style={{
         padding: '8px 10px', borderRadius: '4px', marginBottom: '10px',
         background: vuln_count > 0 ? 'rgba(255,68,68,0.07)' : 'rgba(0,255,136,0.06)',
@@ -163,17 +170,21 @@ function PackagesTab({ snap, agentId }: { snap: HygieneSnapshot; agentId: string
       }}>
         <div style={{ fontFamily: 'Share Tech Mono, monospace', fontSize: '10px' }}>
           {vulnLoading ? (
-            <span style={{ color: 'var(--text-muted)' }}>Querying osv.dev...</span>
+            <span style={{ color: 'var(--text-muted)' }}>Loading vulnerabilities...</span>
           ) : vulnReport ? (
             <>
-              <span style={{ color: 'var(--text-muted)' }}>{vulnReport.package_count} packages scanned · </span>
+              <span style={{ color: 'var(--text-muted)' }}>{vulnReport.package_count} packages · </span>
               <span style={{ color: vuln_count > 0 ? 'var(--accent-red)' : 'var(--accent-green)', fontWeight: 700 }}>
                 {vuln_count} vulnerable
               </span>
-              <span style={{ color: 'var(--text-muted)' }}> via osv.dev</span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                {vulnReport.checked_at
+                  ? ` · last scan ${new Date(vulnReport.checked_at).toLocaleString()}`
+                  : ' · not scanned yet (runs daily)'}
+              </span>
             </>
           ) : (
-            <span style={{ color: 'var(--text-muted)' }}>{snap.packages.length} packages · OSV scan pending</span>
+            <span style={{ color: 'var(--text-muted)' }}>{snap.packages.length} packages · vulnerabilities unavailable</span>
           )}
         </div>
         {vuln_count > 0 && (
@@ -209,7 +220,7 @@ function PackagesTab({ snap, agentId }: { snap: HygieneSnapshot; agentId: string
       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: '340px', overflowY: 'auto' }}>
         {filtered.length === 0 ? (
           <div style={{ color: 'var(--text-muted)', fontFamily: 'Share Tech Mono, monospace', fontSize: '10px', textAlign: 'center', padding: '12px 0' }}>
-            {snap.packages.length === 0 ? 'No packages collected yet' : 'No matches'}
+            {rows.length === 0 ? 'No packages collected yet' : 'No matches'}
           </div>
         ) : filtered.map((pkg: InstalledPackage, i: number) => {
           const vuln = vulnMap.get(pkg.name)

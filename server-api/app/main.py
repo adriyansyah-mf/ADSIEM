@@ -72,6 +72,11 @@ structlog.configure(
     ],
 )
 
+# vuln_scan_hours was "6" under this description; _seed_settings moves such an
+# untouched row to the daily default once, by changing the description with it.
+VULN_SCAN_HOURS_OLD_DESC = "Hours between vulnerability scans of every host"
+VULN_SCAN_HOURS_DESC = "Hours between vulnerability scans of every host (default 24: once a day)"
+
 _DEFAULT_SETTINGS = [
     ("org_name",           "",                          False, "Organization name shown on generated PDF reports"),
     ("ninerouter_api_key", "",                          True,  "9router API key for AI analyst — generate via POST /api/keys against the 9router dashboard API (see docs/PROJECT_OVERVIEW.md)"),
@@ -108,7 +113,7 @@ _DEFAULT_SETTINGS = [
     ("vuln_intel_enabled", "true",                    False, "Download CISA KEV, FIRST EPSS and Microsoft's monthly security update data once a day to prioritise vulnerabilities (only downloads, nothing is sent) (true/false)"),
     ("vuln_msrc_months",   "6",                       False, "How many monthly Microsoft security releases to keep for Windows patch checks (1-24); older fixes are covered by newer cumulative updates"),
     ("vuln_scan_enabled",  "true",                    False, "Match hosts' installed packages (OSV.dev, sends package names and versions, no host names) and Windows builds (Microsoft data) to known vulnerabilities (true/false)"),
-    ("vuln_scan_hours",    "6",                       False, "Hours between vulnerability scans of every host"),
+    ("vuln_scan_hours",    "24",                      False, VULN_SCAN_HOURS_DESC),
     ("malware_feed_retention_days", "180",             False, "Feed hashes not seen again for this many days stop being checked (0 = keep forever)"),
     ("malware_hash_learn_yara", "true",                False, "Add the SHA-256 of every file that matches a critical YARA rule to the known-malware set, so every agent knows it (true/false)"),
     ("malware_hash_action", "detect",                  False, "What agents do with a known-malware hash: off, detect (critical alert), or block (also kill the process at start and quarantine the file written in a watched directory)"),
@@ -144,6 +149,11 @@ async def _seed_settings() -> None:
             existing = await db.get(PlatformSetting, key)
             if existing is None:
                 db.add(PlatformSetting(key=key, value=default, is_secret=is_secret, description=description))
+        scan = await db.get(PlatformSetting, "vuln_scan_hours")
+        if scan is not None and scan.description == VULN_SCAN_HOURS_OLD_DESC:
+            if scan.value == "6":
+                scan.value = "24"
+            scan.description = VULN_SCAN_HOURS_DESC
         await db.commit()
 
 async def _migrate_ueba_columns() -> None:

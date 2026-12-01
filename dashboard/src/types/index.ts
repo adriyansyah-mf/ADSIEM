@@ -401,6 +401,7 @@ export interface HygieneVulnReport {
   package_count: number
   vulnerable_count: number
   vulnerable: VulnerablePackage[]
+  checked_at: string | null  // last scheduled vulnerability scan
 }
 
 export interface DiskPartition {

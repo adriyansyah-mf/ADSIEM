@@ -88,3 +88,31 @@ async def test_other_group_unscanned_and_bad_id(env):
     env.fake_redis.state.clear()
     out = (await env.api.get(f"/api/hygiene/{env.agents['blue']}/vulns")).json()
     assert out["checked_at"] is None
+
+
+async def test_scan_moves_to_daily_once(evidence_api):
+    """The old default (6 hours) becomes 24 at startup, once: a 6 an admin sets
+    afterwards stays."""
+    from app.main import VULN_SCAN_HOURS_DESC, VULN_SCAN_HOURS_OLD_DESC, _seed_settings
+    from app.models.models import PlatformSetting
+
+    async def value():
+        async with evidence_api.sessions() as db:
+            row = await db.get(PlatformSetting, "vuln_scan_hours")
+            return row.value, row.description
+
+    await _seed_settings()
+    assert await value() == ("24", VULN_SCAN_HOURS_DESC)  # fresh install
+
+    async with evidence_api.sessions() as db:
+        row = await db.get(PlatformSetting, "vuln_scan_hours")
+        row.value, row.description = "6", VULN_SCAN_HOURS_OLD_DESC  # an install seeded before this change
+        await db.commit()
+    await _seed_settings()
+    assert await value() == ("24", VULN_SCAN_HOURS_DESC)
+
+    async with evidence_api.sessions() as db:
+        (await db.get(PlatformSetting, "vuln_scan_hours")).value = "6"  # admin's choice
+        await db.commit()
+    await _seed_settings()
+    assert await value() == ("6", VULN_SCAN_HOURS_DESC)
