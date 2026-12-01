@@ -71,17 +71,22 @@ async def disk_percent(client: httpx.AsyncClient) -> float | None:
 
 async def oldest_log(client: httpx.AsyncClient) -> datetime | None:
     resp = await client.post(f"/{es_client.LOGS_INDEX}/_search",
-                             json={"size": 0, "aggs": {"oldest": {"min": {"field": "created_at"}}}})
+                             json={"size": 0, "query": {"bool": {"must_not": [{"exists": {"field": "restored_at"}}]}},
+                                   "aggs": {"oldest": {"min": {"field": "created_at"}}}})
     resp.raise_for_status()
     value = resp.json().get("aggregations", {}).get("oldest", {}).get("value")
     return datetime.fromtimestamp(value / 1000, tz=timezone.utc) if value is not None else None
 
 
-async def delete_before(client: httpx.AsyncClient, cutoff: datetime) -> int:
-    """Delete logs created before cutoff; returns how many were deleted."""
+async def delete_before(client: httpx.AsyncClient, cutoff: datetime, *, keep_restored: bool = False) -> int:
+    """Delete logs created before cutoff; returns how many were deleted.
+    keep_restored spares documents restored from the archive (they carry restored_at)."""
+    query: dict = {"range": {"created_at": {"lt": cutoff.isoformat()}}}
+    if keep_restored:
+        query = {"bool": {"filter": [query], "must_not": [{"exists": {"field": "restored_at"}}]}}
     out = await run_task(client, f"/{es_client.LOGS_INDEX}/_delete_by_query",
                          params={"conflicts": "proceed", "slices": "auto"},
-                         json={"query": {"range": {"created_at": {"lt": cutoff.isoformat()}}}})
+                         json={"query": query})
     return int(out.get("deleted", 0))
 
 
