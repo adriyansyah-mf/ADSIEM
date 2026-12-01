@@ -99,6 +99,19 @@ async def test_file_is_written_before_any_delete(env, tmp_path, monkeypatch):
     assert {r["id"] for r in rows} == set(ids) and set(iocs) == set(ids)
 
 
+async def test_alert_pages_are_parsed_off_the_event_loop(env, tmp_path, monkeypatch):
+    import threading
+    threads = []
+    real = json.loads
+
+    def spy(s, *a, **kw):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real(s, *a, **kw)
+    monkeypatch.setattr(maintenance.json, "loads", spy)
+    assert await maintenance._purge_alerts(30, archive_root=tmp_path) == 3
+    assert len(threads) == 3 and not any(threads)  # every alert row parsed in a worker thread
+
+
 async def test_write_failure_deletes_nothing(env, tmp_path, monkeypatch):
     _, events, iocs = env
 

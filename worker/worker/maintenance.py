@@ -102,6 +102,10 @@ ALERT_DOC = (
 )
 
 
+def _docs(rows) -> list[dict]:
+    return [json.loads(r[1]) for r in rows]
+
+
 async def _purge_alerts(days: int, *, archive_root: Path | None) -> int:
     """Closed/resolved alerts older than `days` outside active cases, with their
     alert_iocs documents. With `archive_root`, they are first written (with their
@@ -128,7 +132,7 @@ async def _purge_alerts(days: int, *, archive_root: Path | None) -> int:
                     return
                 selected.extend(r[0] for r in rows)
                 after = rows[-1][0]
-                yield [json.loads(r[1]) for r in rows]
+                yield await asyncio.to_thread(_docs, rows)  # a page of alerts and notes is big: off the loop
                 if len(rows) < BATCH:
                     return
 

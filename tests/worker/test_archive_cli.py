@@ -71,6 +71,20 @@ def test_restore_http_error(root, monkeypatch, capsys):
     assert closed == [1]
 
 
+def test_restore_error_without_message_names_the_error(root, monkeypatch, capsys):
+    class C:
+        async def aclose(self):
+            pass
+
+    async def boom(r, client, day):
+        raise cli.arch_es.ArchiveError()
+
+    monkeypatch.setattr(cli.es_client, "_get_client", lambda: C())
+    monkeypatch.setattr(cli.arch_es, "restore_day", boom)
+    assert cli.main(["restore", D13.isoformat(), "--root", str(root)]) == 1
+    assert "restore failed: ArchiveError" in capsys.readouterr().err
+
+
 def test_restore_no_file_is_usage_error(tmp_path, capsys):
     assert cli.main(["restore", D13.isoformat(), "--root", str(tmp_path)]) == 2
     assert "no archive file" in capsys.readouterr().err

@@ -65,7 +65,7 @@ async def _restore(root: Path, day: date) -> int:
     try:
         n = await arch_es.restore_day(root, client, day)
     except (httpx.HTTPError, arch_es.ArchiveError) as exc:
-        print(f"restore failed: {exc or type(exc).__name__}", file=sys.stderr)
+        print(f"restore failed: {str(exc) or type(exc).__name__}", file=sys.stderr)
         return 1
     finally:
         await client.aclose()
