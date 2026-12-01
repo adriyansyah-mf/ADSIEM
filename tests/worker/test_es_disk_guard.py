@@ -264,6 +264,36 @@ def test_a_day_with_a_file_gets_export_late_not_a_count_check(tmp_path, monkeypa
     assert len(late) == 1 and exported == [] and events == []
 
 
+def test_hook_gives_up_on_a_held_lock_and_the_guard_still_deletes(tmp_path, monkeypatch):
+    from worker import config
+    from worker.archive import run as arun
+    from worker.archive.lock import archive_lock
+    monkeypatch.setattr(config, "ARCHIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(arun, "LOCK_TIMEOUT", 0.2)
+    events = []
+
+    async def report(event, **f):
+        events.append((event, f))
+    monkeypatch.setattr(arun, "report", report)
+    es = FakeES(days=10)
+
+    async def go():
+        async with archive_lock(tmp_path, "logs"):  # a backfill elsewhere holds it
+            async with httpx.AsyncClient(transport=httpx.MockTransport(es.handler), base_url="http://es") as client:
+                return await guard_mod.guard(client, 85.0, 3, max_days=3, now=NOW,
+                                             before_delete=arun.archive_before_delete)
+    result = _LOOP.run_until_complete(go())
+    assert result["days_deleted"] == 3
+    oldest = (NOW - timedelta(days=9)).date()
+    assert events == [("archive_failed", {"reason": "lock_timeout", "day": (oldest + timedelta(days=i)).isoformat()})
+                      for i in range(3)]
+
+
+def test_default_lock_timeout_is_300s():
+    from worker.archive import run as arun
+    assert arun.LOCK_TIMEOUT == 300
+
+
 @pytest.mark.parametrize("enabled,expect_hook", [("raise", False), (True, True), (False, False)])
 def test_loop_passes_the_hook_only_when_archive_enabled(monkeypatch, enabled, expect_hook):
     from worker.archive import run as arun

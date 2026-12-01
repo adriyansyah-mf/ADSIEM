@@ -2,8 +2,8 @@
 
 Order: export every finished UTC day that has no file, then purge logs through
 a gate that lets a day go only when the archive holds every document ES
-counted for it. All writers of the archive hold ARCHIVE_LOCK, so two of them
-never pick the same seq."""
+counted for it. Every writer of a chain holds archive_lock(root, chain), across
+worker replicas, so two of them never pick the same seq."""
 from __future__ import annotations
 
 import asyncio
@@ -18,13 +18,14 @@ import structlog
 from worker import config, es_client
 from worker.archive import chain
 from worker.archive.es import day_bounds, day_count, delete_day, export_day, export_late
+from worker.archive.lock import LockTimeout, archive_lock
 from worker.es_disk_guard import oldest_log
 from worker.settings_cache import get_setting
 
 log = structlog.get_logger()
 
 FINISH_DELAY = timedelta(hours=2)  # a day is finished once DLQ retries have landed
-ARCHIVE_LOCK = asyncio.Lock()      # held by every writer of the archive
+LOCK_TIMEOUT = 300                 # seconds the disk guard waits for the logs lock
 
 
 async def enabled() -> bool:
@@ -81,7 +82,7 @@ async def archive_before_delete(day: date) -> None:
             await _failed(reason="archive_dir_unavailable", day=iso)
             return
         client = es_client._get_client()
-        async with ARCHIVE_LOCK:
+        async with archive_lock(root, "logs", timeout=LOCK_TIMEOUT):
             if await _day_sums(root, day):
                 await export_late(root, client, day)  # ids, not counts: only what the archive lacks
             elif await day_count(client, day) > 0:
@@ -92,6 +93,8 @@ async def archive_before_delete(day: date) -> None:
                     await report("archive_skipped_disk_full", day=iso, estimate_bytes=estimate)
                     return
                 await export_day(root, client, day)
+    except LockTimeout:  # another replica is writing the chain; the delete cannot wait for it
+        await _failed(reason="lock_timeout", day=iso)
     except Exception as exc:  # noqa: BLE001
         await _failed(day=iso, reason=str(exc) or type(exc).__name__)
 
@@ -110,7 +113,7 @@ async def archive_finished_days(root: Path, client: httpx.AsyncClient, now: date
     written = 0
     day = oldest.date()
     while day_bounds(day)[1] <= now - FINISH_DELAY:
-        async with ARCHIVE_LOCK:
+        async with archive_lock(root, "logs"):
             try:
                 if not await _day_sums(root, day) and await day_count(client, day) > 0:
                     s = await export_day(root, client, day)
@@ -134,7 +137,7 @@ async def purge_logs_archived(root: Path, client: httpx.AsyncClient, cutoff: dat
     deleted = 0
     day = oldest.date()
     while day_bounds(day)[1] <= cutoff:
-        async with ARCHIVE_LOCK:
+        async with archive_lock(root, "logs"):
             try:
                 count = await day_count(client, day)
                 if count > 0:
@@ -174,7 +177,7 @@ async def prune_archive(root: Path, now: datetime, client: httpx.AsyncClient) ->
         return 0
     # only logs still in ES hold the logs chain back; alerts are pruned by age alone
     logs_before = before if oldest is None else min(before, oldest.date())
-    async with ARCHIVE_LOCK:
+    async with archive_lock(root, "alerts"), archive_lock(root, "logs"):  # lock.CHAIN_ORDER: never deadlocks
         return await asyncio.to_thread(lambda: sum(
             chain.prune(root, c, logs_before if c == "logs" else before) for c in chain.CHAINS))
 

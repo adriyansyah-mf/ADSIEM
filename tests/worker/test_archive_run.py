@@ -14,7 +14,7 @@ import yaml
 from tests.worker.test_archive_es import D13, D14, FakeES as BaseES, _ts
 from worker import maintenance
 from worker.agent_health import health_line
-from worker.archive import chain, es as arch_es, run as arun
+from worker.archive import chain, es as arch_es, lock as arch_lock, run as arun
 from worker.decoder_engine import DecoderEngine
 from worker.sigma_engine import SigmaEngine
 
@@ -181,6 +181,37 @@ def test_prune_never_passes_the_oldest_log_in_es(env, monkeypatch):
     assert got == {"logs": D13, "alerts": D15}  # logs wait for D13 in ES; alerts go by age alone
 
 
+def test_prune_takes_both_locks_alerts_first(env, monkeypatch):
+    from contextlib import asynccontextmanager
+    taken = []
+
+    @asynccontextmanager
+    async def fake_lock(root, name, **kw):
+        taken.append(("enter", name))
+        yield
+        taken.append(("exit", name))
+    monkeypatch.setattr(arun, "archive_lock", fake_lock)
+    monkeypatch.setattr(chain, "prune", lambda *a, **k: taken.append(("prune", a[1])) or 0)
+    go(arun.prune_archive(env.root, NOW, FakeES({}).client()))
+    assert taken == [("enter", "alerts"), ("enter", "logs"), ("prune", "logs"), ("prune", "alerts"),
+                     ("exit", "logs"), ("exit", "alerts")]
+
+
+def test_writers_hold_the_logs_lock(env, monkeypatch):
+    seen = []
+    real = chain.write
+
+    async def spy(root, name, *a, **k):
+        seen.append((name, arch_lock.locked(root, name)))
+        return await real(root, name, *a, **k)
+    monkeypatch.setattr(chain, "write", spy)
+    es = FakeES({D13: 2, D14: 2})
+    go(arun.archive_finished_days(env.root, es.client(), NOW))
+    es.add("late-1", {"created_at": _ts(D13, 5000), "raw_message": "late"})
+    go(arun.purge_logs_archived(env.root, es.client(), datetime(2026, 11, 14, tzinfo=timezone.utc)))
+    assert len(seen) == 3 and seen == [("logs", True)] * 3
+
+
 def test_prune_skipped_when_es_unreachable(env, monkeypatch):
     called = []
     monkeypatch.setattr(chain, "prune", lambda *a, **k: called.append(a) or 0)
@@ -294,7 +325,7 @@ def test_maintenance_enabled_order(env, monkeypatch):
         return {"days_written": 1, "logs_deleted": 2, "late_parts": 0}
 
     async def alerts(days, *, archive_root):
-        order.append(("alerts", archive_root, arun.ARCHIVE_LOCK.locked()))
+        order.append(("alerts", archive_root, arch_lock.locked(archive_root, "alerts")))
         return 0
 
     async def rest(client, days):
@@ -323,6 +354,64 @@ def test_maintenance_enabled_order(env, monkeypatch):
     out = go(maintenance.maintenance_run())
     assert order == ["archive", ("alerts", env.root, True), "restored", "prune", "links", "tables"]
     assert out["archive_days_written"] == 1 and out["restored_deleted"] == 4 and out["archive_files_pruned"] == 2
+
+
+def test_maintenance_alert_archive_failure_is_reported_and_the_run_goes_on(env, monkeypatch):
+    order = []
+
+    async def a(client, now):
+        return {"days_written": 0, "logs_deleted": 0, "late_parts": 0}
+
+    async def alerts(days, *, archive_root):
+        raise OSError(28, "No space left on device")
+
+    async def rest(client, days):
+        order.append("restored")
+        return 0
+
+    async def prune(root, now, client):
+        order.append("prune")
+        return 0
+
+    async def links(root, now):
+        order.append("links")
+
+    async def tables():
+        order.append("tables")
+        return {}
+
+    async def snap():
+        order.append("snapshot")
+        return {}
+
+    monkeypatch.setattr(arun, "archive_and_purge", a)
+    monkeypatch.setattr(maintenance, "_purge_alerts", alerts)
+    monkeypatch.setattr(maintenance, "purge_restored", rest)
+    monkeypatch.setattr(arun, "prune_archive", prune)
+    monkeypatch.setattr(arun, "check_links", links)
+    monkeypatch.setattr(maintenance, "purge_tables", tables)
+    monkeypatch.setattr(maintenance, "_snapshot_status", snap)
+    monkeypatch.setattr(maintenance.es_client, "_get_client", lambda: None)
+    out = go(maintenance.maintenance_run())
+    assert order == ["restored", "prune", "links", "tables", "snapshot"]
+    assert out["alerts_deleted"] == 0
+    assert env.events == [("archive_failed", {"chain": "alerts", "reason": "[Errno 28] No space left on device"})]
+
+
+def test_maintenance_alert_failure_without_message_names_the_error(env, monkeypatch):
+    async def alerts(days, *, archive_root):
+        raise ValueError()
+    monkeypatch.setattr(arun, "archive_and_purge",
+                        lambda c, n: _ret({"days_written": 0, "logs_deleted": 0, "late_parts": 0}))
+    monkeypatch.setattr(maintenance, "_purge_alerts", alerts)
+    monkeypatch.setattr(maintenance, "purge_restored", lambda c, d: _ret(0))
+    monkeypatch.setattr(arun, "prune_archive", lambda r, n, c: _ret(0))
+    monkeypatch.setattr(arun, "check_links", lambda r, n: _ret(None))
+    monkeypatch.setattr(maintenance, "purge_tables", lambda: _ret({}))
+    monkeypatch.setattr(maintenance, "_snapshot_status", lambda: _ret({}))
+    monkeypatch.setattr(maintenance.es_client, "_get_client", lambda: None)
+    go(maintenance.maintenance_run())
+    assert env.events == [("archive_failed", {"chain": "alerts", "reason": "ValueError"})]
 
 
 def test_maintenance_unavailable_dir_skips_log_and_alert_purge(env, monkeypatch, tmp_path):

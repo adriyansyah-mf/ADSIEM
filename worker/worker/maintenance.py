@@ -20,6 +20,7 @@ from worker import config
 from worker.archive import chain
 from worker.archive import run as archive_run
 from worker.archive.es import purge_restored
+from worker.archive.lock import archive_lock
 from worker.database import AsyncSessionLocal
 from worker.settings_cache import get_setting
 
@@ -243,8 +244,11 @@ async def maintenance_run() -> dict:
         usable = archive_run.root_usable(root)
         out["alerts_deleted"] = 0
         if usable:  # closed alerts leave Postgres only after they are in the archive
-            async with archive_run.ARCHIVE_LOCK:
-                out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=root)
+            try:
+                async with archive_lock(root, "alerts"):
+                    out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=root)
+            except Exception as exc:  # noqa: BLE001 - nothing was deleted; the rest of the run goes on
+                await archive_run._failed(chain="alerts", reason=str(exc) or type(exc).__name__)
         out["restored_deleted"] = await _step(
             "restored", purge_restored(client, await _days("retention_restored_days", "7")))
         if usable:
