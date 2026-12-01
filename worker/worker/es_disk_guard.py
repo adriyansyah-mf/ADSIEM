@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import structlog
@@ -95,8 +96,10 @@ async def expunge(client: httpx.AsyncClient) -> None:
 
 
 async def guard(client: httpx.AsyncClient, threshold: float, keep_days: int, *,
-                max_days: int = MAX_DAYS_PER_RUN, now: datetime | None = None) -> dict:
-    """Free disk by deleting the oldest days of logs while usage is at or above threshold."""
+                max_days: int = MAX_DAYS_PER_RUN, now: datetime | None = None,
+                before_delete: Callable[[date], Awaitable[None]] | None = None) -> dict:
+    """Free disk by deleting the oldest days of logs while usage is at or above threshold.
+    before_delete(day) is awaited before each day goes; its errors are logged, never stop the delete."""
     now = now or datetime.now(timezone.utc)
     keep_from = now - timedelta(days=max(keep_days, 0))
     before = await disk_percent(client)
@@ -113,6 +116,11 @@ async def guard(client: httpx.AsyncClient, threshold: float, keep_days: int, *,
         if day_end > keep_from:
             result["status"] = "blocked"  # only the protected newest days are left
             break
+        if before_delete is not None:
+            try:
+                await before_delete(day_end.date() - timedelta(days=1))
+            except Exception as exc:  # noqa: BLE001
+                log.error("es_disk_guard_hook_failed", error=str(exc))
         result["documents_deleted"] += await delete_before(client, day_end)
         await expunge(client)
         result["days_deleted"] += 1
@@ -146,7 +154,9 @@ async def es_disk_guard_loop() -> None:
             threshold = float(await get_setting("es_disk_guard_percent", "85") or 0)
             keep_days = int(await get_setting("es_disk_guard_keep_days", "3") or 3)
             if threshold > 0:
-                result = await guard(es_client._get_client(), threshold, keep_days)
+                from worker.archive import run as archive_run  # lazy: archive imports this module
+                hook = archive_run.archive_before_delete if await archive_run.enabled() else None
+                result = await guard(es_client._get_client(), threshold, keep_days, before_delete=hook)
                 if result["status"] != "ok":
                     log.warning("es_disk_guard", **result)
                     await _report(result, threshold)

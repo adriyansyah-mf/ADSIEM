@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime, timedelta
+import shutil
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import structlog
 
-from worker import config
+from worker import config, es_client
 from worker.archive import chain
 from worker.archive.es import day_bounds, day_count, delete_day, export_day, export_late
 from worker.es_disk_guard import oldest_log
@@ -50,6 +51,49 @@ async def report(event: str, **fields) -> None:
 async def _failed(**fields) -> None:
     log.error("archive_failed", **fields)
     await report("archive_failed", **fields)
+
+
+ROOM_MARGIN = 1 << 30  # the backup disk keeps this much free beyond the estimate
+GZIP_RATIO = 8         # NDJSON gzips to about an eighth of its size in ES
+
+
+async def _estimate_bytes(client: httpx.AsyncClient, day: date) -> int:
+    """About what the day's file will weigh: its share of the logs index, over GZIP_RATIO."""
+    resp = await client.get(f"/{es_client.LOGS_INDEX}/_stats/store")
+    resp.raise_for_status()
+    store = int(resp.json()["_all"]["primaries"]["store"]["size_in_bytes"])
+    resp = await client.post(f"/{es_client.LOGS_INDEX}/_count", json={
+        "query": {"bool": {"must_not": [{"exists": {"field": "restored_at"}}]}}})
+    resp.raise_for_status()
+    total = int(resp.json()["count"])
+    if total == 0:
+        return 0
+    return int(store * await day_count(client, day) / total / GZIP_RATIO)
+
+
+async def archive_before_delete(day: date) -> None:
+    """Disk-guard hook: put the day in the archive before the guard frees it, or say
+    why it could not. Never raises: under disk pressure the delete happens regardless."""
+    iso = day.isoformat()
+    try:
+        root = Path(config.ARCHIVE_DIR)
+        if not root_usable(root):
+            await _failed(reason="archive_dir_unavailable", day=iso)
+            return
+        client = es_client._get_client()
+        async with ARCHIVE_LOCK:
+            if await _day_sums(root, day):
+                await export_late(root, client, day)  # ids, not counts: only what the archive lacks
+            elif await day_count(client, day) > 0:
+                estimate = await _estimate_bytes(client, day)
+                free = (await asyncio.to_thread(shutil.disk_usage, root)).free
+                if free < estimate + ROOM_MARGIN:
+                    log.warning("archive_skipped_disk_full", day=iso, estimate_bytes=estimate, free_bytes=free)
+                    await report("archive_skipped_disk_full", day=iso, estimate_bytes=estimate)
+                    return
+                await export_day(root, client, day)
+    except Exception as exc:  # noqa: BLE001
+        await _failed(day=iso, reason=str(exc) or type(exc).__name__)
 
 
 async def _day_sums(root: Path, day) -> list:
