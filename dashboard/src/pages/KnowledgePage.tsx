@@ -81,7 +81,7 @@ function NoteForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
       <textarea style={{ ...input, minHeight: '110px', ...mono }} value={d.content}
         placeholder="What the AI should know: what is normal here, why it alerts, when it would still be suspicious."
         onChange={e => setD({ ...d, content: e.target.value })} />
-      <div className="text-xs text-muted-foreground">
+      <div className="text-xs cv-muted">
         Scope (optional, comma separated): a note with a scope is always given to the AI for alerts on those
         IPs / hosts / users / rules. Without one it is found by meaning.
       </div>
@@ -136,9 +136,9 @@ function NotesTab({ draft, setDraft }: { draft: Draft | null; setDraft: (d: Draf
           onClick={() => setDraft(emptyDraft())}><Plus size={13} /> NEW NOTE</button>
       </div>
       {draft && <NoteForm key={draft.id ?? 'new'} draft={draft} onClose={() => setDraft(null)} />}
-      {isLoading && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {isLoading && <div className="text-sm cv-muted">Loading…</div>}
       {!isLoading && notes.length === 0 && (
-        <div className="text-sm text-muted-foreground">
+        <div className="text-sm cv-muted">
           No notes yet. Write down what is normal in this environment — known scanners, scheduled jobs, apps that
           look like attacks — and the AI will take it into account when triaging.
         </div>
@@ -157,7 +157,7 @@ function NotesTab({ draft, setDraft }: { draft: Draft | null; setDraft: (d: Draf
                   style={{ color: n.indexed ? 'var(--accent-green)' : 'var(--text-muted)', display: 'inline-flex' }}>
                   {n.indexed ? <CheckCircle2 size={13} /> : <CircleDashed size={13} />}
                 </span>
-                <span className="ml-auto text-xs text-muted-foreground">
+                <span className="ml-auto text-xs cv-muted">
                   {n.group_id === '*' ? 'all groups · ' : ''}{formatDistanceToNow(new Date(n.updated_at ?? n.created_at), { addSuffix: true })}
                 </span>
                 <button title="Edit" onClick={() => edit(n)}><Pencil size={13} /></button>
@@ -202,7 +202,7 @@ function ReferenceTab() {
           <div className="flex items-center gap-2 flex-wrap">
             <b>{s.name}</b>
             <a href={s.url} target="_blank" rel="noreferrer" className="text-xs" style={{ color: 'var(--accent-cyan)' }}>github</a>
-            <span className="text-xs text-muted-foreground">{s.license}</span>
+            <span className="text-xs cv-muted">{s.license}</span>
             <button style={{ ...btn, marginLeft: 'auto' }} disabled={sync.isPending} onClick={() => sync.mutate()}>
               <RefreshCw size={13} /> SYNC NOW
             </button>
@@ -211,10 +211,10 @@ function ReferenceTab() {
             <span>{s.entries} sections · {s.indexed} embedded</span>
             <span>status: <b>{s.status ?? 'never synced'}</b></span>
             {s.last_sync && <span>last sync {formatDistanceToNow(new Date(s.last_sync), { addSuffix: true })}</span>}
-            {s.added != null && s.last_sync && <span className="text-muted-foreground">+{s.added} / ~{s.updated} / −{s.removed}</span>}
+            {s.added != null && s.last_sync && <span className="cv-muted">+{s.added} / ~{s.updated} / −{s.removed}</span>}
           </div>
           {s.error && <div className="text-sm mt-1" style={{ color: 'var(--accent-red)' }}>{s.error}</div>}
-          <div className="text-xs text-muted-foreground mt-2">
+          <div className="text-xs cv-muted mt-2">
             Payload techniques the AI compares web and injection alerts against, to tell real attempts from requests
             that only look similar. Refreshed weekly; the download URL is in Settings (knowledge_pat_url).
           </div>
@@ -243,11 +243,11 @@ function LearnedTab({ makeNote }: { makeNote: (d: Draft) => void }) {
   const items = data?.items ?? []
   return (
     <div>
-      <div className="text-sm text-muted-foreground mb-3">
+      <div className="text-sm cv-muted mb-3">
         Ratings analysts gave AI verdicts on alerts and cases. The AI is reminded of similar ones when it triages —
         especially the ones marked wrong. Turn a correction into a note to make it explicit and scoped.
       </div>
-      {items.length === 0 && <div className="text-sm text-muted-foreground">No feedback yet.</div>}
+      {items.length === 0 && <div className="text-sm cv-muted">No feedback yet.</div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         {items.map(f => (
           <div key={f.id} style={card}>
@@ -255,13 +255,13 @@ function LearnedTab({ makeNote }: { makeNote: (d: Draft) => void }) {
               <span style={{ color: f.rating === 'incorrect' ? 'var(--accent-red)' : 'var(--accent-green)', fontWeight: 700 }}>
                 {f.rating === 'incorrect' ? 'WRONG' : 'RIGHT'}
               </span>
-              <span className="text-muted-foreground">{f.entity_type}</span>
+              <span className="cv-muted">{f.entity_type}</span>
               <span style={mono}>AI: {f.ai_verdict ?? '—'}{f.correct_verdict ? ` → should be ${f.correct_verdict}` : ''}</span>
               <span title={f.in_ai_memory ? 'Embedded: used in triage' : 'Not embedded yet (retried hourly)'}
                 style={{ color: f.in_ai_memory ? 'var(--accent-green)' : 'var(--accent-yellow)', display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px' }}>
                 {f.in_ai_memory ? <CheckCircle2 size={12} /> : <CircleDashed size={12} />} {f.in_ai_memory ? 'in AI memory' : 'pending'}
               </span>
-              <span className="ml-auto text-xs text-muted-foreground">{formatDistanceToNow(new Date(f.created_at), { addSuffix: true })}</span>
+              <span className="ml-auto text-xs cv-muted">{formatDistanceToNow(new Date(f.created_at), { addSuffix: true })}</span>
               <button style={{ ...btn, padding: '2px 8px' }} onClick={() => makeNote({
                 ...emptyDraft(),
                 title: f.context.split('\n')[0].slice(0, 200),
@@ -269,7 +269,7 @@ function LearnedTab({ makeNote }: { makeNote: (d: Draft) => void }) {
               })}><Plus size={12} /> MAKE NOTE</button>
             </div>
             <div className="text-sm" style={{ marginTop: '4px', whiteSpace: 'pre-wrap' }}>{f.context}</div>
-            {f.note && <div className="text-sm text-muted-foreground" style={{ marginTop: '2px' }}>Analyst: {f.note}</div>}
+            {f.note && <div className="text-sm cv-muted" style={{ marginTop: '2px' }}>Analyst: {f.note}</div>}
           </div>
         ))}
       </div>
@@ -286,7 +286,7 @@ function TestTab() {
   const out = run.data
   return (
     <div>
-      <div className="text-sm text-muted-foreground mb-2">
+      <div className="text-sm cv-muted mb-2">
         Paste an alert (title, IP, host, request) to see which notes and payload reference the AI would get.
       </div>
       <textarea style={{ ...input, minHeight: '90px', ...mono }} value={textValue} onChange={e => setText(e.target.value)}
@@ -303,7 +303,7 @@ function TestTab() {
           {out.notes.map(n => (
             <div key={n.id} style={card}>
               <b className="text-sm">{n.title}</b>
-              <span className="text-xs text-muted-foreground" style={{ marginLeft: '8px' }}>
+              <span className="text-xs cv-muted" style={{ marginLeft: '8px' }}>
                 {n.matched?.length ? `matches ${n.matched.join(', ')}` : `similarity ${n.score}`}
               </span>
               <div className="text-sm" style={{ whiteSpace: 'pre-wrap' }}>{n.content}</div>
@@ -312,7 +312,7 @@ function TestTab() {
           <span style={label}>Payload reference ({out.references.length})</span>
           {out.references.map(r => (
             <div key={r.id} style={card}>
-              <b className="text-sm">{r.title}</b><span className="text-xs text-muted-foreground" style={{ marginLeft: '8px' }}>similarity {r.score}</span>
+              <b className="text-sm">{r.title}</b><span className="text-xs cv-muted" style={{ marginLeft: '8px' }}>similarity {r.score}</span>
               <pre style={{ ...mono, fontSize: '11px', whiteSpace: 'pre-wrap', margin: '4px 0 0' }}>{r.text}</pre>
             </div>
           ))}

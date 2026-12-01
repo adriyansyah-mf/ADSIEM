@@ -70,9 +70,9 @@ function UninstallTokenDialog({ agent, onClose }: { readonly agent: Agent; reado
     <p>Agent 1.8.0+ requires this token to remove the package. Share it only with an authorized endpoint administrator.</p>
     {query.isPending ? <QueryState kind="loading" title="Loading uninstall token…" />
       : query.isError ? <QueryState kind="error" title="Could not load the token" onRetry={() => { void query.refetch() }} />
-        : <div className="space-y-4"><code className="block rounded border border-border bg-background p-3 break-all">{query.data.token}</code>
+        : <div className="space-y-4"><code className="cv-pre break-all">{query.data.token}</code>
           {([['Windows · PowerShell as Administrator', query.data.commands.windows], ['Debian / Ubuntu', query.data.commands.debian], ['RHEL / Fedora', query.data.commands.rhel]] as const).map(([os, command]) =>
-            <div key={os}><h3 className="text-xs font-medium mb-2 text-muted-foreground">{os}</h3><pre className="rounded border border-border bg-background p-3 text-xs whitespace-pre-wrap break-all mb-0">{command}</pre></div>)}
+            <div key={os}><h3 className="text-xs font-medium mb-2 cv-muted">{os}</h3><pre className="cv-pre text-xs whitespace-pre-wrap break-all mb-0">{command}</pre></div>)}
         </div>}
   </WorkspaceDialog>
 }
@@ -103,12 +103,12 @@ function FileScanDialog({ agent, onClose }: { readonly agent: Agent; readonly on
       <div className="space-y-2">
         {SCAN_KINDS.map(k => <label key={k.value} className="flex items-start gap-2 cursor-pointer">
           <input type="radio" name="scan-kind" checked={kind === k.value} onChange={() => setKind(k.value)} className="mt-1" />
-          <span><span className="block text-sm font-medium">{k.label}</span><span className="block text-xs text-muted-foreground">{k.hint}</span></span>
+          <span><span className="block text-sm font-medium">{k.label}</span><span className="block text-xs cv-muted">{k.hint}</span></span>
         </label>)}
       </div>
       {kind === 'custom' && <textarea value={paths} onChange={e => setPaths(e.target.value)} rows={4}
-        placeholder={'C:\\Users\\Public\\\n/srv/upload'} className="w-full bg-muted border border-border rounded px-2 py-1.5 text-sm font-mono" />}
-      <p className="text-xs text-muted-foreground">Uses the agent's engines: known-malware hashes and variants, YARA rules, static ML, and the files inside archives. Group policy exclusions apply; nothing found is quarantined unless the policy says block.</p>
+        placeholder={'C:\\Users\\Public\\\n/srv/upload'} className="cv-textarea w-full font-mono" />}
+      <p className="text-xs cv-muted">Uses the agent's engines: known-malware hashes and variants, YARA rules, static ML, and the files inside archives. Group policy exclusions apply; nothing found is quarantined unless the policy says block.</p>
       {mutation.isError && <p role="alert" className="text-destructive">Could not queue the scan. Check your permissions and try again.</p>}
       <div className="control-cluster justify-end">
         <button className="ui-button" disabled={mutation.isPending} onClick={onClose}>Cancel</button>

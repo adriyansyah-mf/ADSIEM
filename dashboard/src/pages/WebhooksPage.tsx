@@ -31,28 +31,28 @@ export default function WebhooksPage() {
         actions={<button type="button" onClick={() => setShowForm(true)} className="cv-btn cv-btn--primary"><Plus size={14} /> New webhook</button>} />
       <div className="cv-body">
       {showForm && (
-        <div className="mb-4 p-4 rounded border border-border bg-card space-y-3">
+        <div className="cv-card mb-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs mb-1">Name</label>
               <input value={form.name} onChange={(e) => setForm(p => ({ ...p, name: e.target.value }))}
-                className="w-full px-3 py-1.5 rounded border border-border bg-background text-sm" />
+                className="cv-input w-full" />
             </div>
             <div>
               <label className="block text-xs mb-1">URL</label>
               <input value={form.url} onChange={(e) => setForm(p => ({ ...p, url: e.target.value }))}
                 placeholder="https://hooks.example.com/..."
-                className="w-full px-3 py-1.5 rounded border border-border bg-background text-sm" />
+                className="cv-input w-full" />
             </div>
           </div>
           <div className="flex gap-2">
             <button onClick={() => { createWebhook.mutate(form); setShowForm(false); setForm({ name: '', url: '' }) }}
-              className="px-4 py-1.5 rounded bg-primary text-primary-foreground text-sm">Create</button>
-            <button onClick={() => setShowForm(false)} className="px-4 py-1.5 rounded border border-border text-sm">Cancel</button>
+              className="cv-btn cv-btn--primary">Create</button>
+            <button onClick={() => setShowForm(false)} className="cv-btn">Cancel</button>
           </div>
         </div>
       )}
-      {isLoading ? <div className="text-muted-foreground">Loading...</div> : (
+      {isLoading ? <div className="cv-muted">Loading...</div> : (
         <DataTable columns={columns} data={data?.items ?? []} total={data?.total ?? 0}
           page={page} pageSize={pageSize} onPageChange={setPage}
           onPageSizeChange={(s) => { setPageSize(s); setPage(1) }} />

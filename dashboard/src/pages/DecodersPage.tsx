@@ -43,8 +43,8 @@ function DecoderTestPanel({
   }
 
   return (
-    <div className="border-t border-border px-4 py-3 space-y-2 bg-muted/20">
-      <div className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
+    <div className="border-t border-border px-4 py-3 space-y-2 bg-[#0F1218]">
+      <div className="text-xs font-semibold cv-muted uppercase tracking-widest">
         Test Panel — Paste Raw Log
       </div>
       <textarea
@@ -52,13 +52,13 @@ function DecoderTestPanel({
         onChange={(e) => setRawLog(e.target.value)}
         placeholder="Paste a raw log line here..."
         rows={2}
-        className="w-full px-3 py-2 rounded border border-border bg-background text-sm font-mono focus:outline-none focus:ring-1 focus:ring-primary resize-y"
+        className="cv-textarea w-full font-mono resize-y"
       />
       <div className="flex items-center gap-3">
         <button
           onClick={handleTest}
           disabled={testDecoder.isPending || !rawLog.trim()}
-          className="px-4 py-1.5 rounded border border-border text-sm hover:bg-muted disabled:opacity-40"
+          className="cv-btn"
         >
           {testDecoder.isPending ? 'Testing…' : 'Run Test'}
         </button>
@@ -69,7 +69,7 @@ function DecoderTestPanel({
         )}
       </div>
       {result?.matched && result.decoded_fields && (
-        <pre className="text-xs font-mono text-muted-foreground bg-background rounded border border-border px-3 py-2 overflow-auto">
+        <pre className="cv-pre cv-muted">
           {JSON.stringify(result.decoded_fields, null, 2)}
         </pre>
       )}
@@ -126,23 +126,23 @@ export default function DecodersPage() {
     { key: 'enabled', header: 'Enabled', render: (r: Decoder) => (
       <button onClick={(e) => { e.stopPropagation(); toggleDecoder.mutate({ id: r.id, is_enabled: !r.is_enabled }) }}
         title={r.is_enabled ? 'Disable' : 'Enable'} aria-label={`${r.is_enabled ? 'Disable' : 'Enable'} ${r.name}`}
-        disabled={toggleDecoder.isPending} className="p-1 rounded hover:bg-muted transition-colors disabled:opacity-50">
-        {r.is_enabled ? <ToggleRight size={16} className="text-primary" /> : <ToggleLeft size={16} className="text-muted-foreground" />}
+        disabled={toggleDecoder.isPending} className="cv-icon-btn">
+        {r.is_enabled ? <ToggleRight size={16} className="text-primary" /> : <ToggleLeft size={16} className="cv-muted" />}
       </button>
     )},
     { key: 'updated_at', header: 'Updated', render: (r: Decoder) => (
-      <span className="text-xs text-muted-foreground" title={new Date(r.updated_at).toLocaleString()}>
+      <span className="text-xs cv-muted" title={new Date(r.updated_at).toLocaleString()}>
         {formatDistanceToNow(new Date(r.updated_at), { addSuffix: true })}
       </span>
     )},
     { key: 'actions', header: '', render: (r: Decoder) => (
       <div className="flex gap-1 justify-end" onClick={(e) => e.stopPropagation()}>
         <button onClick={() => open(r)} title="Edit" aria-label={`Edit ${r.name}`}
-          className="p-1 rounded hover:bg-muted transition-colors"><Pencil size={14} /></button>
+          className="cv-icon-btn"><Pencil size={14} /></button>
         <button onClick={() => {
           if (window.confirm(`Delete decoder "${r.name}"? Logs it decoded will no longer get its fields.`)) deleteDecoder.mutate(r.id)
         }} title="Delete" aria-label={`Delete ${r.name}`}
-          className="p-1 rounded hover:bg-muted text-destructive transition-colors"><Trash2 size={14} /></button>
+          className="cv-icon-btn cv-icon-btn--danger"><Trash2 size={14} /></button>
       </div>
     )},
   ]
@@ -152,28 +152,27 @@ export default function DecodersPage() {
       <CanvasHeader title="Decoders"
         sub="Parsers that turn raw log lines into fields rules can match."
         actions={<>
-          {data && <span className="text-sm text-muted-foreground">{data.total.toLocaleString()} total</span>}
+          {data && <span className="text-sm cv-muted">{data.total.toLocaleString()} total</span>}
           <button type="button" onClick={() => { setCreating(true); setYamlContent(DEFAULT_DECODER) }}
             className="cv-btn cv-btn--primary"><Plus size={14} /> New decoder</button>
         </>} />
       <div className="cv-body space-y-5">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         For each log, the enabled decoders of its log type are tried by priority, lowest first, and the first that matches
         is used. Name, log type, priority and enabled are read from the YAML. Workers pick up changes within a minute.
       </p>
 
-      <div className="flex flex-wrap gap-1 border-b border-border" role="tablist">
+      <div className="cv-seg self-start flex-wrap" role="tablist">
         {SHOWN.map(tab => (
           <button key={tab.key} role="tab" aria-selected={shown === tab.key}
             onClick={() => { setShown(tab.key); setPage(1) }}
-            className={`px-3 py-1.5 text-sm border-b-2 -mb-px ${shown === tab.key
-              ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+            className="capitalize">
             {tab.label}
           </button>
         ))}
       </div>
 
-      {isLoading ? <div className="text-muted-foreground text-sm">Loading…</div> : (
+      {isLoading ? <div className="cv-muted text-sm">Loading…</div> : (
         <DataTable
           columns={columns}
           data={data?.items ?? []}

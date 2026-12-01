@@ -78,12 +78,15 @@ function ConfirmButton({ icon, label, confirm, danger, disabled, onConfirm }: {
   const [armed, setArmed] = useState(false)
   if (armed) {
     return (
-      <div className="rounded border border-amber-700 bg-amber-900/20 p-2 text-xs space-y-2 w-full">
-        <div className="flex gap-1.5"><AlertTriangle size={13} className="shrink-0 text-amber-400" /> {confirm}</div>
-        <div className="flex gap-2 justify-end">
-          <button onClick={() => setArmed(false)} className="px-2 py-1 rounded border border-border hover:bg-muted">Cancel</button>
-          <button onClick={() => { setArmed(false); onConfirm() }}
-            className={`px-2 py-1 rounded font-semibold ${danger ? 'bg-red-700 text-white' : 'bg-primary text-primary-foreground'}`}>
+      <div className="cv-banner cv-small" role="alertdialog" aria-label={label}
+        style={{ width: '100%', flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+        <div className="cv-row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 6 }}>
+          <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }} /> <span>{confirm}</span>
+        </div>
+        <div className="cv-row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" onClick={() => setArmed(false)} className="cv-btn cv-btn--sm">Cancel</button>
+          <button type="button" onClick={() => { setArmed(false); onConfirm() }}
+            className={`cv-btn cv-btn--sm ${danger ? 'cv-btn--danger' : 'cv-btn--primary'}`}>
             {label}
           </button>
         </div>
@@ -91,8 +94,8 @@ function ConfirmButton({ icon, label, confirm, danger, disabled, onConfirm }: {
     )
   }
   return (
-    <button onClick={() => setArmed(true)} disabled={disabled}
-      className="flex items-center gap-1.5 rounded border border-border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-40">
+    <button type="button" onClick={() => setArmed(true)} disabled={disabled}
+      className={`cv-btn cv-btn--sm ${danger ? 'cv-btn--danger' : ''}`}>
       {icon} {label}
     </button>
   )
@@ -103,20 +106,20 @@ function Row({ n, selected, onSelect, indent, last }: {
 }) {
   const c = n.counts ?? {}
   return (
-    <button onClick={onSelect}
-      className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs ${selected ? 'bg-primary/15 ring-1 ring-primary' : 'hover:bg-muted'}`}
+    <button type="button" onClick={onSelect} aria-current={selected}
+      className={`pt-row ${selected ? 'is-active' : ''}`}
       style={{ paddingLeft: 8 + indent * 18 }}>
-      {indent > 0 && <span className="text-muted-foreground font-mono">{last ? '└' : '├'}</span>}
-      {n.anchor ? <Star size={12} className="shrink-0 fill-amber-400 text-amber-400" />
-        : <span className={`h-2 w-2 shrink-0 rounded-full ${n.synthetic ? 'border border-muted-foreground' : 'bg-muted-foreground'}`} />}
-      <span className={`truncate font-medium ${n.synthetic ? 'text-muted-foreground' : ''}`}>{n.image ? base(n.image) : 'unknown'}</span>
-      <span className="text-muted-foreground font-mono">{n.pid}</span>
-      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted-foreground">
-        {!!c.malware && <span className="flex items-center gap-0.5 text-red-400"><ShieldX size={11} />{c.malware}</span>}
-        {!!c.file && <span className="flex items-center gap-0.5"><FileText size={11} />{c.file}</span>}
-        {!!c.network && <span className="flex items-center gap-0.5"><Network size={11} />{c.network}</span>}
-        {!!c.dns && <span className="flex items-center gap-0.5"><Globe size={11} />{c.dns}</span>}
-        {!!c.access && <span className="flex items-center gap-0.5 text-amber-400"><Syringe size={11} />{c.access}</span>}
+      {indent > 0 && <span className="cv-muted cv-mono">{last ? '└' : '├'}</span>}
+      {n.anchor ? <Star size={12} className="pt-anchor" style={{ flexShrink: 0 }} />
+        : <span className={`pt-dot ${n.synthetic ? 'pt-dot--synthetic' : ''}`} />}
+      <span className={`pt-row__name ${n.synthetic ? 'cv-muted' : ''}`}>{n.image ? base(n.image) : 'unknown'}</span>
+      <span className="cv-muted cv-mono">{n.pid}</span>
+      <span className="pt-row__counts cv-muted">
+        {!!c.malware && <span className="cv-t-bad"><ShieldX size={11} />{c.malware}</span>}
+        {!!c.file && <span><FileText size={11} />{c.file}</span>}
+        {!!c.network && <span><Network size={11} />{c.network}</span>}
+        {!!c.dns && <span><Globe size={11} />{c.dns}</span>}
+        {!!c.access && <span className="cv-t-warn"><Syringe size={11} />{c.access}</span>}
         {n.exited && <span title={`exited ${when(n.exited)}`}>✕</span>}
       </span>
     </button>
@@ -125,8 +128,8 @@ function Row({ n, selected, onSelect, indent, last }: {
 
 function EventLine({ e }: { e: TreeEvent }) {
   const icon = e.kind === 'file' ? <FileText size={11} /> : e.kind === 'dns' ? <Globe size={11} />
-    : e.kind === 'malware' ? <ShieldX size={11} className="text-red-400" />
-      : e.kind === 'access' ? <Syringe size={11} className="text-amber-400" /> : <Network size={11} />
+    : e.kind === 'malware' ? <ShieldX size={11} className="cv-t-bad" />
+      : e.kind === 'access' ? <Syringe size={11} className="cv-t-warn" /> : <Network size={11} />
   const text = e.kind === 'file' ? `${e.action || 'file'} ${e.path}`
     : e.kind === 'dns' ? `${e.query}${e.answers ? ` → ${e.answers}` : ''}`
       : e.kind === 'malware' ? `known malware ${e.label} (${e.action}) ${e.path ?? ''}`
@@ -134,10 +137,10 @@ function EventLine({ e }: { e: TreeEvent }) {
           : `opened ${e.target} (${e.action})`)
           : `${e.direction === 'inbound' ? '←' : '→'} ${e.destination}${e.port ? `:${e.port}` : ''}`
   return (
-    <div className="flex gap-2 text-xs">
-      <span className="shrink-0 text-muted-foreground font-mono">{when(e.time).split(' ').pop()}</span>
-      <span className="shrink-0 pt-0.5">{icon}</span>
-      <span className="break-all font-mono">{text}</span>
+    <div className="cv-row cv-small" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+      <span className="cv-mono cv-muted" style={{ flexShrink: 0 }}>{when(e.time).split(' ').pop()}</span>
+      <span style={{ flexShrink: 0, paddingTop: 2 }}>{icon}</span>
+      <span className="cv-mono">{text}</span>
     </div>
   )
 }
@@ -165,33 +168,33 @@ function Details({ n, agent }: { n: ProcessNode; agent: TreeAgent | null }) {
   const busy = task.isPending || addHash.isPending || isolate.isPending
 
   return (
-    <div className="space-y-3">
-      <div>
-        <div className="flex items-center gap-1.5 font-semibold break-all">
-          {n.anchor && <Star size={13} className="shrink-0 fill-amber-400 text-amber-400" />}{n.image || 'unknown image'}
+    <div className="cv-stack" style={{ gap: 12 }}>
+      <div className="cv-stack" style={{ gap: 6 }}>
+        <div className="cv-row" style={{ gap: 6, fontWeight: 600, overflowWrap: 'anywhere', flexWrap: 'nowrap' }}>
+          {n.anchor && <Star size={13} className="pt-anchor" style={{ flexShrink: 0 }} />}{n.image || 'unknown image'}
         </div>
-        {n.command_line && <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{n.command_line}</pre>}
+        {n.command_line && <pre className="cv-pre">{n.command_line}</pre>}
       </div>
-      <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-muted-foreground">PID</dt><dd className="font-mono">{n.pid || '?'}{n.ppid ? ` (parent ${n.ppid})` : ''}</dd>
-        {n.user && <><dt className="text-muted-foreground">User</dt><dd className="font-mono">{n.user}{n.integrity ? ` · ${n.integrity}` : ''}</dd></>}
-        {n.start && <><dt className="text-muted-foreground">Started</dt><dd>{when(n.start)}</dd></>}
-        {n.exited && <><dt className="text-muted-foreground">Exited</dt><dd>{when(n.exited)}{n.exit_code ? ` (code ${n.exit_code})` : ''}</dd></>}
-        {n.sha256 && <>
-          <dt className="text-muted-foreground">SHA-256</dt>
-          <dd><button onClick={() => { navigator.clipboard?.writeText(n.sha256); setCopied(true); setTimeout(() => setCopied(false), 1200) }}
-            className="inline-flex items-center gap-1 font-mono break-all text-left hover:underline">{n.sha256}
-            {copied ? <Check size={11} className="text-primary" /> : <Copy size={11} className="opacity-50" />}</button></dd>
-        </>}
-      </dl>
+      <div className="cv-kv">
+        <div><span>PID</span><span className="cv-mono">{n.pid || '?'}{n.ppid ? ` (parent ${n.ppid})` : ''}</span></div>
+        {n.user && <div><span>User</span><span className="cv-mono">{n.user}{n.integrity ? ` · ${n.integrity}` : ''}</span></div>}
+        {n.start && <div><span>Started</span><span>{when(n.start)}</span></div>}
+        {n.exited && <div><span>Exited</span><span>{when(n.exited)}{n.exit_code ? ` (code ${n.exit_code})` : ''}</span></div>}
+        {n.sha256 && <div>
+          <span>SHA-256</span>
+          <span><button type="button" title="Copy SHA-256" className="cv-btn--link cv-mono" style={{ display: 'inline', textAlign: 'right' }}
+            onClick={() => { navigator.clipboard?.writeText(n.sha256); setCopied(true); setTimeout(() => setCopied(false), 1200) }}>
+            {n.sha256} {copied ? <Check size={11} style={{ display: 'inline' }} /> : <Copy size={11} style={{ display: 'inline', opacity: 0.6 }} />}</button></span>
+        </div>}
+      </div>
       {n.synthetic && (
-        <p className="text-xs text-muted-foreground">No process start was recorded for this one; it is shown from what its child or the alert says.</p>
+        <p className="cv-small cv-muted" style={{ margin: 0 }}>No process start was recorded for this one; it is shown from what its child or the alert says.</p>
       )}
 
       {agent && (
-        <div className="space-y-2 border-t border-border pt-3">
-          <div className="text-xs font-semibold text-muted-foreground">Respond on {agent.hostname}</div>
-          <div className="flex flex-wrap gap-2">
+        <div className="cv-stack pt-section" style={{ gap: 8 }}>
+          <h3 className="cv-h3">Respond on {agent.hostname}</h3>
+          <div className="cv-row">
             <ConfirmButton icon={<Skull size={13} />} label="Kill process" danger disabled={!real || !!n.exited || busy}
               confirm={`Kill PID ${n.pid} on ${agent.hostname}? The agent kills whatever process has this PID now; if ${base(n.image)} already exited, the PID may belong to something else.`}
               onConfirm={() => task.mutate({ task_type: 'kill_process', params: { pid: Number(n.pid) } })} />
@@ -202,20 +205,20 @@ function Details({ n, agent }: { n: ProcessNode; agent: TreeAgent | null }) {
               confirm="Add this SHA-256 to Malware hashes? Every agent then detects it, or blocks it if the action is block."
               onConfirm={() => addHash.mutate()} />
             {agent.is_isolated ? (
-              <span className="flex items-center gap-1.5 rounded border border-red-800 px-2.5 py-1.5 text-xs text-red-300"><ShieldOff size={13} /> Host isolated</span>
+              <span className="cv-chip cv-chip--bad" style={{ padding: '4px 8px' }}><ShieldOff size={13} /> Host isolated</span>
             ) : (
               <ConfirmButton icon={<ShieldOff size={13} />} label="Isolate host" danger disabled={busy}
                 confirm={`Cut ${agent.hostname} off the network except the SIEM server? Users and services on it lose connectivity until you lift isolation on the Agents page.`}
                 onConfirm={() => isolate.mutate()} />
             )}
           </div>
-          {!n.sha256 && <p className="text-xs text-muted-foreground">No SHA-256 for this process (only Sysmon and known-malware events carry one).</p>}
+          {!n.sha256 && <p className="cv-small cv-muted" style={{ margin: 0 }}>No SHA-256 for this process (only Sysmon and known-malware events carry one).</p>}
         </div>
       )}
 
       {(n.events?.length ?? 0) > 0 && (
-        <div className="space-y-1 border-t border-border pt-3">
-          <div className="text-xs font-semibold text-muted-foreground">Activity</div>
+        <div className="cv-stack pt-section">
+          <h3 className="cv-h3">Activity</h3>
           {n.events!.map(e => <EventLine key={e.id} e={e} />)}
         </div>
       )}
@@ -249,23 +252,23 @@ export default function ProcessTree({ alertId }: { alertId: string }) {
     return out
   }, [data])
 
-  if (isLoading) return <div className="p-4"><Loader2 size={16} className="animate-spin" /></div>
-  if (error || !data) return <p className="p-4 text-sm text-destructive">Could not load the process tree.</p>
+  if (isLoading) return <div className="cv-empty" aria-busy="true"><Loader2 size={16} className="animate-spin" style={{ display: 'inline' }} /></div>
+  if (error || !data) return <p className="cv-empty cv-t-bad">Could not load the process tree.</p>
   if (data.nodes.length === 0) {
-    return <p className="p-4 text-sm text-muted-foreground">{data.notes[0] ?? 'No process to show.'}</p>
+    return <p className="cv-empty">{data.notes[0] ?? 'No process to show.'}</p>
   }
   const current = data.nodes.find(n => n.id === (selected ?? data.anchor)) ?? data.nodes[0]
 
   return (
-    <div className="space-y-3 p-4">
-      {data.notes.map(t => <p key={t} className="text-xs text-muted-foreground">{t}</p>)}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <div className="space-y-0.5 rounded-lg border border-border p-2">
+    <div className="cv-stack" style={{ gap: 12 }}>
+      {data.notes.map(t => <p key={t} className="cv-small cv-muted" style={{ margin: 0 }}>{t}</p>)}
+      <div className="pt-layout">
+        <div className="cv-card" style={{ padding: 6, gap: 2 }}>
           {rows.map(({ n, indent, last }) => (
             <Row key={n.id} n={n} indent={indent} last={last} selected={n.id === current.id} onSelect={() => setSelected(n.id)} />
           ))}
         </div>
-        <div className="rounded-lg border border-border p-3">
+        <div className="cv-card">
           <Details key={current.id} n={current} agent={data.agent} />
         </div>
       </div>

@@ -67,7 +67,7 @@ function duration(f: Flow): string {
 }
 
 function Cell({ value }: { value: unknown }) {
-  if (value === null || value === undefined) return <span className="text-muted-foreground">—</span>
+  if (value === null || value === undefined) return <span className="cv-muted">—</span>
   if (typeof value === 'object') {
     const text = JSON.stringify(value)
     return <span title={text}>{text.length > 120 ? text.slice(0, 120) + '…' : text}</span>
@@ -111,7 +111,7 @@ function FlowResultsView({ flowId, sources, active }: { flowId: string; sources:
           <div className="ml-auto flex gap-2">
             {(['csv', 'json'] as const).map(fmt => (
               <button key={fmt} onClick={() => downloadFlowResults(flowId, source, fmt)}
-                className="flex items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:border-primary hover:text-primary">
+                className="cv-btn cv-btn--sm">
                 <Download size={11} /> {fmt.toUpperCase()}
               </button>
             ))}
@@ -119,30 +119,30 @@ function FlowResultsView({ flowId, sources, active }: { flowId: string; sources:
         )}
       </div>
 
-      {isLoading && <p className="text-xs text-muted-foreground">Loading…</p>}
+      {isLoading && <p className="text-xs cv-muted">Loading…</p>}
       {data && data.total === 0 && (
-        <p className="py-6 text-center text-sm text-muted-foreground">
+        <p className="py-6 text-center text-sm cv-muted">
           {active ? 'Waiting for rows…' : 'No rows (nothing collected, or every row was filtered out by the artifact).'}
         </p>
       )}
       {data && data.total > 0 && (
         <>
-          <div className="max-h-[480px] overflow-auto rounded border border-border">
-            <table className="w-full text-xs font-mono">
-              <thead className="sticky top-0 bg-card">
-                <tr className="border-b border-border text-muted-foreground">
-                  {columns.map(c => <th key={c} className="whitespace-nowrap px-2 py-1.5 text-left font-semibold">{c}</th>)}
-                  {hasFileData && <th className="px-2 py-1.5" />}
+          <div className="cv-tablewrap max-h-[480px] overflow-auto">
+            <table className="cv-table font-mono">
+              <thead className="sticky top-0">
+                <tr className="cv-muted">
+                  {columns.map(c => <th key={c} className="whitespace-nowrap">{c}</th>)}
+                  {hasFileData && <th />}
                 </tr>
               </thead>
               <tbody>
                 {data.rows.map((row, i) => (
-                  <tr key={offset + i} className="border-b border-border/40 align-top hover:bg-muted/20">
+                  <tr key={offset + i} className="align-top">
                     {columns.map(c => (
-                      <td key={c} className="max-w-[420px] break-all px-2 py-1"><Cell value={c === 'Data' ? `${String(row[c] ?? '').length} base64 chars` : row[c]} /></td>
+                      <td key={c} className="max-w-[420px] break-all"><Cell value={c === 'Data' ? `${String(row[c] ?? '').length} base64 chars` : row[c]} /></td>
                     ))}
                     {hasFileData && (
-                      <td className="px-2 py-1">
+                      <td>
                         <button className="flex items-center gap-1 text-primary hover:underline"
                           onClick={() => saveBase64(String(row.Path ?? 'file').split('/').pop() || 'file', String(row.Data ?? ''))}>
                           <Download size={11} /> file
@@ -154,13 +154,13 @@ function FlowResultsView({ flowId, sources, active }: { flowId: string; sources:
               </tbody>
             </table>
           </div>
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <div className="flex items-center justify-between text-xs cv-muted">
             <span>Rows {offset + 1}–{offset + data.rows.length} of {data.total}</span>
             <div className="flex gap-2">
               <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 500))}
-                className="rounded border border-border px-2 py-0.5 disabled:opacity-40">Prev</button>
+                className="cv-btn cv-btn--sm">Prev</button>
               <button disabled={offset + 500 >= data.total} onClick={() => setOffset(offset + 500)}
-                className="rounded border border-border px-2 py-0.5 disabled:opacity-40">Next</button>
+                className="cv-btn cv-btn--sm">Next</button>
             </div>
           </div>
         </>
@@ -175,27 +175,27 @@ function FlowDetailPanel({ flowId, agentName }: { flowId: string; agentName: str
   const active = !!flow && ACTIVE.includes(flow.status)
   const { data: logs = [] } = useFlowLogs(flowId, active)
   const cancel = useCancelFlow()
-  if (!flow) return <div className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">Loading flow…</div>
+  if (!flow) return <div className="cv-card text-sm cv-muted">Loading flow…</div>
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-card p-4">
+    <div className="cv-card">
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-mono text-sm font-bold">{flow.artifact}</span>
         <StatusPill status={flow.status} />
-        <span className="text-xs text-muted-foreground">on {agentName} · {flow.total_rows} rows · {duration(flow)}</span>
+        <span className="text-xs cv-muted">on {agentName} · {flow.total_rows} rows · {duration(flow)}</span>
         {active && (
           <button onClick={() => cancel.mutate(flow.id)} disabled={cancel.isPending}
-            className="ml-auto flex items-center gap-1 rounded border border-red-400/40 px-2 py-1 text-xs text-red-400 hover:bg-red-400/10 disabled:opacity-50">
+            className="cv-btn cv-btn--sm cv-btn--danger ml-auto">
             <Ban size={12} /> Cancel
           </button>
         )}
       </div>
       {flow.error && <p className="rounded bg-destructive/10 px-2 py-1 text-xs text-destructive">{flow.error}</p>}
 
-      <div className="flex gap-1 border-b border-border">
+      <div className="cv-seg self-start flex-wrap">
         {(['results', 'logs', 'request'] as const).map(t => (
-          <button key={t} onClick={() => setTab(t)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-xs font-medium capitalize ${tab === t ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+          <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}
+            className="capitalize">
             {t}{t === 'logs' && logs.length ? ` (${logs.length})` : ''}
           </button>
         ))}
@@ -206,7 +206,7 @@ function FlowDetailPanel({ flowId, agentName }: { flowId: string; agentName: str
         <div className="max-h-[420px] space-y-0.5 overflow-auto font-mono text-xs">
           {logs.map((l, i) => (
             <div key={i} className="flex gap-3">
-              <span className="shrink-0 text-muted-foreground">{format(new Date(l.ts), 'HH:mm:ss')}</span>
+              <span className="shrink-0 cv-muted">{format(new Date(l.ts), 'HH:mm:ss')}</span>
               <span className={`w-10 shrink-0 uppercase ${l.level === 'error' ? 'text-red-400' : l.level === 'warn' ? 'text-yellow-400' : 'text-muted-foreground'}`}>{l.level}</span>
               <span className="break-all">{l.message}</span>
             </div>
@@ -216,12 +216,12 @@ function FlowDetailPanel({ flowId, agentName }: { flowId: string; agentName: str
       {tab === 'request' && (
         <div className="grid gap-3 lg:grid-cols-2">
           <div>
-            <p className="mb-1 text-xs uppercase text-muted-foreground">Sent to agent</p>
-            <pre className="max-h-[420px] overflow-auto rounded bg-muted/20 p-2 text-xs">{JSON.stringify(flow.request, null, 2)}</pre>
+            <p className="mb-1 text-xs uppercase cv-muted">Sent to agent</p>
+            <pre className="cv-pre max-h-[420px] overflow-auto text-xs">{JSON.stringify(flow.request, null, 2)}</pre>
           </div>
           <div>
-            <p className="mb-1 text-xs uppercase text-muted-foreground">Artifact (as run) · params {JSON.stringify(flow.params)}</p>
-            <pre className="max-h-[420px] overflow-auto rounded bg-muted/20 p-2 text-xs">{flow.artifact_content}</pre>
+            <p className="mb-1 text-xs uppercase cv-muted">Artifact (as run) · params {JSON.stringify(flow.params)}</p>
+            <pre className="cv-pre max-h-[420px] overflow-auto text-xs">{flow.artifact_content}</pre>
           </div>
         </div>
       )}
@@ -402,11 +402,11 @@ function ArtifactsTab({ artifacts }: { artifacts: FlowArtifact[] }) {
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm cv-muted">
           Artifacts compile to plugin calls on the agent; each source can filter its rows with a Sigma <code>detection</code> block on the server.
         </p>
         <button onClick={() => setEditing({ content: NEW_ARTIFACT_TEMPLATE })}
-          className="flex shrink-0 items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">
+          className="cv-btn cv-btn--primary shrink-0">
           <Plus size={14} /> New artifact
         </button>
       </div>
@@ -416,28 +416,28 @@ function ArtifactsTab({ artifacts }: { artifacts: FlowArtifact[] }) {
             <div className="flex items-center gap-2">
               <button onClick={() => setOpen(open === a.name ? null : a.name)} className="flex min-w-0 items-center gap-2 text-left">
                 {open === a.name ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                <FileCode size={14} className="shrink-0 text-muted-foreground" />
+                <FileCode size={14} className="shrink-0 cv-muted" />
                 <span className="truncate font-mono text-sm font-semibold">{a.name}</span>
               </button>
               {a.builtin
-                ? <span className="rounded border border-border px-1.5 text-[10px] uppercase text-muted-foreground">built-in</span>
+                ? <span className="cv-chip cv-chip--muted">built-in</span>
                 : <span className="rounded border border-primary/40 px-1.5 text-[10px] uppercase text-primary">custom</span>}
               {a.error && <span className="text-xs text-destructive">invalid: {a.error}</span>}
-              <span className="ml-auto hidden text-xs text-muted-foreground md:inline">
+              <span className="ml-auto hidden text-xs cv-muted md:inline">
                 {a.sources.map(s => s.plugin).join(', ')}
               </span>
               {!a.builtin && (
                 <>
-                  <button title="Edit" onClick={() => setEditing({ name: a.name, content: a.content })} className="text-muted-foreground hover:text-primary"><Pencil size={14} /></button>
+                  <button title="Edit" onClick={() => setEditing({ name: a.name, content: a.content })} className="cv-muted hover:text-primary"><Pencil size={14} /></button>
                   <button title="Delete" onClick={() => { if (window.confirm(`Delete artifact ${a.name}?`)) del.mutate(a.name) }}
-                    className="text-muted-foreground hover:text-destructive"><Trash2 size={14} /></button>
+                    className="cv-muted hover:text-destructive"><Trash2 size={14} /></button>
                 </>
               )}
             </div>
-            <p className="ml-11 mt-1 whitespace-pre-line text-xs text-muted-foreground">{a.description}</p>
+            <p className="ml-11 mt-1 whitespace-pre-line text-xs cv-muted">{a.description}</p>
             {open === a.name && (
               <div className="ml-11 mt-2 space-y-2">
-                <pre className="max-h-80 overflow-auto rounded bg-muted/20 p-2 text-xs">{a.content}</pre>
+                <pre className="cv-pre max-h-80 overflow-auto text-xs">{a.content}</pre>
                 {a.builtin && (
                   <button onClick={() => setEditing({ content: a.content.replace(/^name:\s*(\S+)/m, 'name: Custom.$1') })}
                     className="text-xs text-primary hover:underline">Copy as custom artifact</button>

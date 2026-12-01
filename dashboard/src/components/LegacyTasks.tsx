@@ -17,7 +17,7 @@ function StatusIcon({ status }: { status: string }) {
   if (status === 'done') return <CheckCircle size={13} className="text-emerald-400" />
   if (status === 'failed') return <XCircle size={13} className="text-red-400" />
   if (status === 'dispatched' || status === 'running') return <Loader2 size={13} className="text-blue-400 animate-spin" />
-  return <Clock size={13} className="text-muted-foreground" />
+  return <Clock size={13} className="cv-muted" />
 }
 
 function TaskResult({ task }: { task: AgentTask }) {
@@ -29,20 +29,20 @@ function TaskResult({ task }: { task: AgentTask }) {
     const procs = result as unknown as Array<{ pid: number; name: string; cmdline: string; state: string; uid: string; vmrss_kb: string }>
     return (
       <div className="overflow-x-auto">
-        <table className="w-full text-xs font-mono">
-          <thead><tr className="border-b border-border text-muted-foreground">
-            <th className="text-left py-1 pr-3">PID</th><th className="text-left py-1 pr-3">NAME</th>
-            <th className="text-left py-1 pr-3">STATE</th><th className="text-left py-1 pr-3">UID</th>
-            <th className="text-left py-1 pr-3">MEM(KB)</th><th className="text-left py-1">CMDLINE</th>
+        <table className="cv-table font-mono">
+          <thead><tr className="cv-muted">
+            <th>PID</th><th>NAME</th>
+            <th>STATE</th><th>UID</th>
+            <th>MEM(KB)</th><th>CMDLINE</th>
           </tr></thead>
           <tbody>{(Array.isArray(result) ? result : []).map((p: typeof procs[0], i: number) => (
-            <tr key={i} className="border-b border-border/40 hover:bg-muted/20">
-              <td className="py-0.5 pr-3 text-accent-cyan">{p.pid}</td>
-              <td className="py-0.5 pr-3 font-bold">{p.name}</td>
-              <td className="py-0.5 pr-3">{p.state}</td>
-              <td className="py-0.5 pr-3">{p.uid}</td>
-              <td className="py-0.5 pr-3">{p.vmrss_kb}</td>
-              <td className="py-0.5 text-muted-foreground truncate max-w-[300px]">{p.cmdline}</td>
+            <tr key={i}>
+              <td className="text-accent-cyan">{p.pid}</td>
+              <td className="font-bold">{p.name}</td>
+              <td>{p.state}</td>
+              <td>{p.uid}</td>
+              <td>{p.vmrss_kb}</td>
+              <td className="cv-muted truncate max-w-[300px]">{p.cmdline}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -53,16 +53,16 @@ function TaskResult({ task }: { task: AgentTask }) {
   if (task.task_type === 'users_list') {
     const users = result as unknown as Array<{ username: string; uid: string; gid: string; home_dir: string; shell: string }>
     return (
-      <table className="w-full text-xs font-mono">
-        <thead><tr className="border-b border-border text-muted-foreground">
-          <th className="text-left py-1 pr-3">USERNAME</th><th className="text-left py-1 pr-3">UID</th>
-          <th className="text-left py-1 pr-3">GID</th><th className="text-left py-1 pr-3">HOME</th><th className="text-left py-1">SHELL</th>
+      <table className="cv-table font-mono">
+        <thead><tr className="cv-muted">
+          <th>USERNAME</th><th>UID</th>
+          <th>GID</th><th>HOME</th><th>SHELL</th>
         </tr></thead>
         <tbody>{(Array.isArray(result) ? result : []).map((u: typeof users[0], i: number) => (
-          <tr key={i} className="border-b border-border/40">
-            <td className="py-0.5 pr-3 font-bold text-accent-cyan">{u.username}</td>
-            <td className="py-0.5 pr-3">{u.uid}</td><td className="py-0.5 pr-3">{u.gid}</td>
-            <td className="py-0.5 pr-3">{u.home_dir}</td><td className="py-0.5">{u.shell}</td>
+          <tr key={i}>
+            <td className="font-bold text-accent-cyan">{u.username}</td>
+            <td>{u.uid}</td><td>{u.gid}</td>
+            <td>{u.home_dir}</td><td>{u.shell}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -73,16 +73,16 @@ function TaskResult({ task }: { task: AgentTask }) {
     const files = result as unknown as Array<{ name: string; path: string; size: number; mode: string; mod_time: string; is_dir: boolean }>
     return (
       <div className="max-h-80 overflow-y-auto">
-        <table className="w-full text-xs font-mono">
-          <thead><tr className="border-b border-border text-muted-foreground">
-            <th className="text-left py-1 pr-3">MODE</th><th className="text-left py-1 pr-3">SIZE</th>
-            <th className="text-left py-1 pr-3">MODIFIED</th><th className="text-left py-1">PATH</th>
+        <table className="cv-table font-mono">
+          <thead><tr className="cv-muted">
+            <th>MODE</th><th>SIZE</th>
+            <th>MODIFIED</th><th>PATH</th>
           </tr></thead>
           <tbody>{(Array.isArray(result) ? result : []).map((f: typeof files[0], i: number) => (
-            <tr key={i} className="border-b border-border/40 hover:bg-muted/20">
-              <td className="py-0.5 pr-3 text-muted-foreground">{f.mode}</td>
-              <td className="py-0.5 pr-3">{f.size}</td>
-              <td className="py-0.5 pr-3">{f.mod_time?.slice(0, 16)}</td>
+            <tr key={i}>
+              <td className="cv-muted">{f.mode}</td>
+              <td>{f.size}</td>
+              <td>{f.mod_time?.slice(0, 16)}</td>
               <td className={`py-0.5 ${f.is_dir ? 'text-blue-400 font-bold' : 'text-accent-cyan'}`}>{f.path}</td>
             </tr>
           ))}</tbody>
@@ -96,7 +96,7 @@ function TaskResult({ task }: { task: AgentTask }) {
     const decoded = fc.content ? atob(fc.content) : ''
     return (
       <div className="space-y-2">
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <div className="flex items-center gap-3 text-xs cv-muted">
           <span>{fc.path}</span><span>{fc.size_bytes} bytes</span>
           {fc.truncated && <span className="text-yellow-400">TRUNCATED</span>}
           <button onClick={() => {
@@ -108,7 +108,7 @@ function TaskResult({ task }: { task: AgentTask }) {
             <Download size={11} /> Download
           </button>
         </div>
-        <pre className="text-xs bg-muted/20 rounded p-2 max-h-60 overflow-auto font-mono whitespace-pre-wrap break-all">{decoded.slice(0, 50000)}</pre>
+        <pre className="cv-pre text-xs max-h-60 overflow-auto font-mono whitespace-pre-wrap break-all">{decoded.slice(0, 50000)}</pre>
       </div>
     )
   }
@@ -120,11 +120,11 @@ function TaskResult({ task }: { task: AgentTask }) {
       <div className="space-y-3">
         {cats.map(cat => (
           <div key={cat}>
-            <p className="text-xs font-bold uppercase text-muted-foreground mb-1">{cat.replace(/_/g, ' ')}</p>
+            <p className="text-xs font-bold uppercase cv-muted mb-1">{cat.replace(/_/g, ' ')}</p>
             {(Array.isArray(result) ? result as typeof items : []).filter(i => i.category === cat).map((item, i) => (
               <details key={i} className="mb-1">
                 <summary className="text-xs font-mono cursor-pointer text-accent-cyan hover:underline">{item.path}</summary>
-                <pre className="text-xs bg-muted/20 p-2 mt-1 rounded max-h-40 overflow-auto whitespace-pre-wrap">{item.content || '(empty)'}</pre>
+                <pre className="cv-pre text-xs max-h-40 overflow-auto whitespace-pre-wrap">{item.content || '(empty)'}</pre>
               </details>
             ))}
           </div>
@@ -135,7 +135,7 @@ function TaskResult({ task }: { task: AgentTask }) {
 
   if (task.task_type === 'dmesg_tail') {
     const lines = (result as { lines?: string[] }).lines ?? []
-    return <pre className="text-xs font-mono bg-muted/20 p-2 rounded max-h-60 overflow-auto whitespace-pre-wrap">{lines.join('\n')}</pre>
+    return <pre className="cv-pre text-xs font-mono max-h-60 overflow-auto whitespace-pre-wrap">{lines.join('\n')}</pre>
   }
 
   if (task.task_type === 'netstat') {
@@ -143,17 +143,17 @@ function TaskResult({ task }: { task: AgentTask }) {
     const conns = (result as { connections?: Array<{ local: string; remote: string; state: string }> }).connections ?? []
     return (
       <div className="space-y-3">
-        <pre className="text-xs font-mono bg-muted/20 p-2 rounded max-h-40 overflow-auto whitespace-pre-wrap">{raw}</pre>
+        <pre className="cv-pre text-xs font-mono max-h-40 overflow-auto whitespace-pre-wrap">{raw}</pre>
         {conns.length > 0 && (
           <div>
-            <p className="text-xs text-muted-foreground uppercase mb-1">Established Connections ({conns.length})</p>
+            <p className="text-xs cv-muted uppercase mb-1">Established Connections ({conns.length})</p>
             <div className="max-h-40 overflow-auto space-y-0.5">
               {conns.map((c, i) => (
                 <div key={i} className="flex gap-3 text-xs font-mono">
                   <span className="text-accent-cyan">{c.local}</span>
-                  <span className="text-muted-foreground">→</span>
+                  <span className="cv-muted">→</span>
                   <span>{c.remote}</span>
-                  <span className="text-muted-foreground">{c.state}</span>
+                  <span className="cv-muted">{c.state}</span>
                 </div>
               ))}
             </div>
@@ -164,23 +164,23 @@ function TaskResult({ task }: { task: AgentTask }) {
   }
 
   // generic JSON fallback (also covers yara_scan)
-  return <pre className="text-xs font-mono bg-muted/20 p-2 rounded max-h-60 overflow-auto">{JSON.stringify(result, null, 2)}</pre>
+  return <pre className="cv-pre text-xs font-mono max-h-60 overflow-auto">{JSON.stringify(result, null, 2)}</pre>
 }
 
 function TaskCard({ task }: { task: AgentTask }) {
   const [open, setOpen] = useState(task.status === 'done' || task.status === 'failed')
   return (
-    <div className="rounded border border-border bg-card overflow-hidden">
-      <button className="w-full flex items-center gap-2 px-3 py-2 hover:bg-muted/20 text-left" onClick={() => setOpen(x => !x)}>
+    <div className="cv-tablewrap">
+      <button className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[#11151D] text-left" onClick={() => setOpen(x => !x)}>
         <StatusIcon status={task.status} />
         <span className="text-xs font-mono font-bold">{task.task_type}</span>
-        <span className="text-xs text-muted-foreground ml-auto">{format(new Date(task.created_at), 'HH:mm:ss')}</span>
+        <span className="text-xs cv-muted ml-auto">{format(new Date(task.created_at), 'HH:mm:ss')}</span>
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>
       {open && (
         <div className="border-t border-border p-3">
           {(task.status === 'pending' || task.status === 'dispatched') && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 text-xs cv-muted">
               <Loader2 size={12} className="animate-spin" /> Waiting for agent…
             </div>
           )}
@@ -231,10 +231,10 @@ export default function LegacyTasks() {
   return (
     <div className="space-y-5">
       {/* Target selector — one specific agent, or every online agent */}
-      <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-        <p className="text-xs text-muted-foreground uppercase font-semibold">Target</p>
+      <div className="cv-card">
+        <p className="text-xs cv-muted uppercase font-semibold">Target</p>
         <select value={selectedAgent} onChange={e => setSelectedAgent(e.target.value)}
-          className="w-full bg-muted border border-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary sm:max-w-xs">
+          className="cv-select w-full sm:max-w-xs">
           <option value="">All online agents ({onlineAgents.length})</option>
           {agents.map(a => (
             <option key={a.id} value={a.id}>{a.hostname} ({a.status})</option>
@@ -243,8 +243,8 @@ export default function LegacyTasks() {
       </div>
 
       {/* Collections */}
-      <div className="rounded-lg border border-border bg-card p-4 space-y-3">
-        <p className="text-xs text-muted-foreground uppercase font-semibold">Collections</p>
+      <div className="cv-card">
+        <p className="text-xs cv-muted uppercase font-semibold">Collections</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {builtins.map(art => (
             <div key={art.task_type} className="space-y-1">
@@ -254,14 +254,14 @@ export default function LegacyTasks() {
                   placeholder={art.task_type === 'file_get' ? '/etc/passwd' : '/tmp'}
                   value={paramOverrides[art.task_type]?.path ?? ''}
                   onChange={e => setParamOverrides(p => ({ ...p, [art.task_type]: { ...p[art.task_type], path: e.target.value } }))}
-                  className="w-full text-xs bg-muted border border-border rounded px-2 py-1 font-mono focus:outline-none"
+                  className="cv-input w-full font-mono"
                 />
               )}
               <button
                 onClick={() => dispatch(art)}
                 disabled={createTask.isPending}
                 title={art.description}
-                className="w-full flex items-center gap-1.5 px-3 py-2 rounded border border-border hover:border-primary hover:text-primary transition-colors text-sm disabled:opacity-50"
+                className="cv-btn w-full justify-start"
               >
                 <span>{TASK_ICONS[art.task_type] ?? '📋'}</span>
                 <span className="truncate">{art.name}</span>
@@ -273,21 +273,21 @@ export default function LegacyTasks() {
       </div>
 
       {/* Fleet Hunt — named, tracked runs across all online agents */}
-      <div className="rounded-lg border border-border bg-card p-4 space-y-3">
+      <div className="cv-card">
         <div className="flex items-center gap-2">
           <Users size={14} />
-          <p className="text-xs text-muted-foreground uppercase font-semibold">Fleet Hunt — Tracked Run on All Online Agents</p>
+          <p className="text-xs cv-muted uppercase font-semibold">Fleet Hunt — Tracked Run on All Online Agents</p>
         </div>
         <div className="flex gap-3 flex-wrap">
           <input value={fleetName} onChange={e => setFleetName(e.target.value)} placeholder="Hunt name…"
-            className="bg-muted border border-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary min-w-[160px]" />
+            className="cv-input min-w-[160px]" />
           <select value={fleetType} onChange={e => setFleetType(e.target.value)}
-            className="bg-muted border border-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-primary">
+            className="cv-select">
             <option value="">Select artifact…</option>
             {builtins.map(a => <option key={a.task_type} value={a.task_type}>{a.name}</option>)}
           </select>
           <button onClick={handleFleetHunt} disabled={!fleetName || !fleetType || createFleet.isPending}
-            className="flex items-center gap-1.5 px-4 py-2 rounded bg-primary text-primary-foreground text-sm font-medium disabled:opacity-50">
+            className="cv-btn cv-btn--primary">
             {createFleet.isPending ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
             Launch Fleet Hunt
           </button>
@@ -296,11 +296,11 @@ export default function LegacyTasks() {
         {fleetHunts.length > 0 && (
           <div className="space-y-2 mt-2">
             {fleetHunts.map(fh => (
-              <div key={fh.id} className="flex items-center gap-3 text-sm rounded border border-border px-3 py-2">
+              <div key={fh.id} className="cv-card flex-row items-center gap-3">
                 <span className={`w-2 h-2 rounded-full ${fh.status === 'done' ? 'bg-emerald-400' : fh.status === 'running' ? 'bg-blue-400 animate-pulse' : 'bg-muted-foreground'}`} />
                 <span className="font-medium">{fh.name}</span>
-                <span className="text-muted-foreground text-xs font-mono">{fh.task_type}</span>
-                <span className="text-xs text-muted-foreground ml-auto">
+                <span className="cv-muted text-xs font-mono">{fh.task_type}</span>
+                <span className="text-xs cv-muted ml-auto">
                   {fh.completed_agents}/{fh.total_agents} agents · {format(new Date(fh.created_at), 'MM-dd HH:mm')}
                 </span>
               </div>
@@ -312,7 +312,7 @@ export default function LegacyTasks() {
       {/* Task results */}
       <div className="space-y-2">
         {agentTasks.length === 0 && (
-          <div className="text-sm text-muted-foreground text-center py-8">
+          <div className="text-sm cv-muted text-center py-8">
             No tasks yet. Dispatch a collection above.
           </div>
         )}

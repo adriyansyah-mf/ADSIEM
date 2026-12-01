@@ -47,7 +47,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
     <div className="space-y-1">
       <span className="block font-mono text-xs">{label}</span>
       {children}
-      {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      {hint && <span className="block text-xs cv-muted">{hint}</span>}
     </div>
   )
 }
@@ -102,7 +102,7 @@ function ListField({ label, hint, value, onChange, placeholder }: {
     <div className="space-y-1">
       <div className="flex items-center gap-2">
         <span className="font-mono text-xs">{label}</span>
-        <label className="ml-auto flex items-center gap-1 text-xs text-muted-foreground cursor-pointer">
+        <label className="ml-auto flex items-center gap-1 text-xs cv-muted cursor-pointer">
           <input type="checkbox" checked={cleared} onChange={e => onChange(e.target.checked ? [] : undefined)} /> clear
         </label>
       </div>
@@ -111,7 +111,7 @@ function ListField({ label, hint, value, onChange, placeholder }: {
         onChange={e => onChange(e.target.value.trim() === '' ? undefined : e.target.value.split('\n'))}
         onBlur={e => { const items = cleanList(e.target.value.split('\n')); onChange(items.length > 0 ? items : undefined) }}
         className={`${inputCls} text-xs font-mono disabled:opacity-50`} />
-      {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      {hint && <span className="block text-xs cv-muted">{hint}</span>}
     </div>
   )
 }
@@ -124,7 +124,7 @@ function ChoiceList<T extends string>({ label, hint, value, options, onChange }:
     <Field label={label} hint={hint}>
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <select value={value === undefined ? '' : 'set'} onChange={e => onChange(e.target.value ? [] : undefined)}
-          className="bg-muted border border-border rounded px-2 py-1.5 text-sm">
+          className="cv-select">
           <option value="">{LOCAL}</option>
           <option value="set">set</option>
         </select>
@@ -142,7 +142,7 @@ function ChoiceList<T extends string>({ label, hint, value, options, onChange }:
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <fieldset className="rounded border border-border p-3">
+    <fieldset className="cv-card">
       <legend className="px-1 text-sm font-medium">{title}</legend>
       <div className="grid gap-3 md:grid-cols-2">{children}</div>
     </fieldset>
@@ -162,14 +162,14 @@ export function AgentConfigEditor({ value, onChange }: { value: AgentConfig | nu
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold text-sm">Agent config</h3>
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs cv-muted">
           Overrides the local config.yaml of agents in this group. Empty fields keep the local value.
         </span>
       </div>
       <p className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
         Saving changes restarts the agents in this group (about 10 s, after a random delay of up to 1 minute).
       </p>
-      <p className="text-xs text-muted-foreground">A group with its own policy does not inherit the Agent config from the default group.</p>
+      <p className="text-xs cv-muted">A group with its own policy does not inherit the Agent config from the default group.</p>
 
       <Section title="Server">
         <Field label="server.url" hint="Port/path changes on the same host only. Moving to another host goes through the local config.yaml.">

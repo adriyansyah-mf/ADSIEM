@@ -49,23 +49,24 @@ export function MlFalsePositiveButton({ sha256, engine, path, onMarked }: {
   const known = data?.items.some(i => i.sha256 === sha256.toLowerCase())
   if (known || add.isSuccess) {
     return (
-      <div className="flex items-center gap-2 rounded border border-emerald-600/40 bg-emerald-900/20 p-2 text-xs text-emerald-300">
-        <CheckCircle size={13} /> Marked as an ML false positive: agents stop flagging this file.
+      <div className="cv-card" style={{ borderColor: '#1F4A33' }}>
+        <span className="cv-row cv-small" style={{ color: '#7FDCAE', gap: 6, flexWrap: 'nowrap' }}>
+          <CheckCircle size={13} style={{ flexShrink: 0 }} /> Marked as an ML false positive: agents stop flagging this file.
+        </span>
       </div>
     )
   }
   return (
-    <div className="rounded border border-border p-2 text-xs">
-      <div className="mb-1 flex items-center gap-1 font-medium"><ShieldOff size={13} /> Static ML false positive?</div>
-      <p className="mb-2 text-muted-foreground">
+    <section className="cv-card">
+      <h2 className="cv-h3 cv-row" style={{ gap: 6 }}><ShieldOff size={13} /> Static ML false positive?</h2>
+      <p className="cv-small cv-muted" style={{ margin: 0 }}>
         Every agent stops flagging this file (by its SHA-256) within a minute or two. The model itself is not changed.
       </p>
-      <button disabled={add.isPending}
-        onClick={() => add.mutate({ sha256, engine, path, comment: 'from an ml_detection alert' }, { onSuccess: () => onMarked?.() })}
-        className="rounded border border-border px-2 py-1 hover:bg-muted disabled:opacity-50">
+      <button type="button" disabled={add.isPending} className="cv-btn" style={{ alignSelf: 'flex-start' }}
+        onClick={() => add.mutate({ sha256, engine, path, comment: 'from an ml_detection alert' }, { onSuccess: () => onMarked?.() })}>
         {add.isPending ? 'Marking…' : 'Mark as false positive'}
       </button>
-    </div>
+    </section>
   )
 }
 
@@ -85,10 +86,10 @@ export default function MlFalsePositives() {
   const valid = /^[0-9a-fA-F]{64}$/.test(sha.trim())
 
   return (
-    <section className="rounded-lg border border-border p-4 space-y-3">
+    <section className="cv-card">
       <div>
         <h2 className="text-sm font-semibold">Static ML false positives (every group)</h2>
-        <p className="text-xs text-muted-foreground max-w-3xl">
+        <p className="text-xs cv-muted max-w-3xl">
           Files the ML model is wrong about. Every agent skips them with its next policy fetch, whatever its group's
           policy, so a false positive is fixed without retraining the model or releasing an agent. Mark one from its
           ML alert or paste its SHA-256. Only a superadmin or an admin of the default group can change this list.
@@ -96,40 +97,40 @@ export default function MlFalsePositives() {
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <input value={sha} onChange={e => setSha(e.target.value)} placeholder="SHA-256" aria-label="SHA-256"
-          className="min-w-0 flex-1 bg-muted border border-border rounded px-2 py-1.5 font-mono text-xs" />
+          className="cv-input min-w-0 flex-1 font-mono" />
         <input value={comment} onChange={e => setComment(e.target.value)} placeholder="Why (optional)" aria-label="Comment"
-          className="min-w-0 flex-1 bg-muted border border-border rounded px-2 py-1.5 text-xs" />
+          className="cv-input min-w-0 flex-1" />
         <button disabled={!valid || add.isPending}
           onClick={() => add.mutate({ sha256: sha.trim(), comment }, { onSuccess: () => { setSha(''); setComment('') } })}
-          className="px-3 py-1.5 rounded border border-border text-sm hover:bg-muted disabled:opacity-40">Add</button>
+          className="cv-btn">Add</button>
       </div>
       {isLoading ? <Loader2 size={16} className="animate-spin" /> : items.length === 0 ? (
-        <p className="text-xs text-muted-foreground">None.</p>
+        <p className="text-xs cv-muted">None.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="text-muted-foreground uppercase">
+          <table className="cv-table">
+            <thead>
               <tr>
-                <th className="text-left px-2 py-1">SHA-256</th>
-                <th className="text-left px-2 py-1">File</th>
-                <th className="text-left px-2 py-1">Added</th>
+                <th>SHA-256</th>
+                <th>File</th>
+                <th>Added</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {items.map(i => (
-                <tr key={i.sha256} className="border-t border-border align-top">
-                  <td className="px-2 py-1 font-mono break-all">{i.sha256}</td>
-                  <td className="px-2 py-1">
+                <tr key={i.sha256} className="align-top">
+                  <td className="font-mono break-all">{i.sha256}</td>
+                  <td>
                     <div className="font-mono break-all">{i.path || '—'}</div>
-                    {(i.engine || i.comment) && <div className="text-muted-foreground">{[i.engine, i.comment].filter(Boolean).join(' · ')}</div>}
+                    {(i.engine || i.comment) && <div className="cv-muted">{[i.engine, i.comment].filter(Boolean).join(' · ')}</div>}
                   </td>
-                  <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
+                  <td className="whitespace-nowrap cv-muted">
                     {i.added_at ? new Date(i.added_at).toLocaleString() : '—'}{i.added_by ? ` by ${i.added_by}` : ''}
                   </td>
-                  <td className="px-2 py-1 text-right">
+                  <td className="is-num">
                     <button aria-label={`Remove ${i.sha256}`} disabled={remove.isPending} onClick={() => remove.mutate(i.sha256)}
-                      className="rounded p-1 hover:bg-muted disabled:opacity-40"><Trash2 size={13} /></button>
+                      className="cv-icon-btn"><Trash2 size={13} /></button>
                   </td>
                 </tr>
               ))}

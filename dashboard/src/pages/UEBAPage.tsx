@@ -21,13 +21,13 @@ function ModelStatus() {
       : query.isError ? <QueryState kind="error" title="Could not load model status" description="Model readiness and snapshot counts are unavailable. This does not mean the model is still collecting data." onRetry={() => { void query.refetch() }} />
         : <div className="space-y-4">
           <div className="control-cluster"><StatusBadge status={query.data.status === 'ready' ? 'ready' : 'collecting_data'} />
-            {query.data.trained_at && <span className="text-xs text-muted-foreground">Trained <time dateTime={query.data.trained_at}>{format(new Date(query.data.trained_at), 'dd MMM yyyy, HH:mm')}</time></span>}</div>
-          {query.data.status === 'cold' && <p className="text-sm text-muted-foreground">Collecting baseline data</p>}
+            {query.data.trained_at && <span className="text-xs cv-muted">Trained <time dateTime={query.data.trained_at}>{format(new Date(query.data.trained_at), 'dd MMM yyyy, HH:mm')}</time></span>}</div>
+          {query.data.status === 'cold' && <p className="text-sm cv-muted">Collecting baseline data</p>}
           <dl className="ueba-model-stats"><div><dt>User snapshots</dt><dd>{query.data.user_snapshot_count.toLocaleString()}</dd></div>
             <div><dt>IP snapshots</dt><dd>{query.data.ip_snapshot_count.toLocaleString()}</dd></div>
             <div><dt>Host snapshots</dt><dd>{(query.data.host_snapshot_count ?? 0).toLocaleString()}</dd></div>
             <div><dt>Program snapshots</dt><dd>{(query.data.process_snapshot_count ?? 0).toLocaleString()}</dd></div></dl>
-          <p className="text-xs text-muted-foreground mb-0">Snapshots are collected observations, not elapsed hours or an estimated training completion time.</p>
+          <p className="text-xs cv-muted mb-0">Snapshots are collected observations, not elapsed hours or an estimated training completion time.</p>
         </div>}
   </Panel></section>
 }

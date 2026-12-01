@@ -51,15 +51,15 @@ function Kpi({ label, value, change, note, upIsBad = true }: {
 }) {
   const bad = change != null && (upIsBad ? change > 0 : change < 0)
   return (
-    <div className="rounded border border-border bg-card p-3 space-y-1 min-w-0">
-      <div className="text-xs text-muted-foreground">{label}</div>
+    <div className="cv-card min-w-0">
+      <div className="text-xs cv-muted">{label}</div>
       <div className="text-2xl font-semibold tabular-nums">{value}</div>
       {change != null && (
         <div className="text-xs flex items-center gap-1" style={{ color: bad ? 'var(--accent-orange)' : 'var(--accent-green)' }}>
-          {change > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(change)}% <span className="text-muted-foreground">vs the period before</span>
+          {change > 0 ? <ArrowUp size={12} /> : <ArrowDown size={12} />}{Math.abs(change)}% <span className="cv-muted">vs the period before</span>
         </div>
       )}
-      {note && <div className="text-xs text-muted-foreground">{note}</div>}
+      {note && <div className="text-xs cv-muted">{note}</div>}
     </div>
   )
 }
@@ -67,9 +67,9 @@ function Kpi({ label, value, change, note, upIsBad = true }: {
 function Ranked({ title, items }: { readonly title: string; readonly items: Named[] }) {
   const max = Math.max(1, ...items.map(i => i.count))
   return (
-    <section className="rounded border border-border bg-card p-3 space-y-2 min-w-0">
+    <section className="cv-card min-w-0">
       <h3 className="text-sm font-semibold">{title}</h3>
-      {!items.length ? <p className="text-xs text-muted-foreground">None.</p> : (
+      {!items.length ? <p className="text-xs cv-muted">None.</p> : (
         <ul className="space-y-1 text-xs">
           {items.map(i => (
             <li key={i.name} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center">
@@ -148,7 +148,7 @@ export default function PeriodicSummary() {
                 note={`on ${s.vulnerabilities.hosts_with_kev} hosts · agents online ${s.agents.online}/${s.agents.total}`} />
             </div>
 
-            <section className="rounded border border-border bg-card p-3 space-y-2">
+            <section className="cv-card">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="text-sm font-semibold">Alerts per day</h3>
                 <div className="flex flex-wrap gap-2 text-xs">
@@ -178,9 +178,9 @@ export default function PeriodicSummary() {
               <Ranked title="Top source IPs" items={s.alerts.top_sources} />
               <Ranked title="MITRE ATT&CK techniques" items={s.mitre.map(m => ({ name: m.technique, count: m.count }))} />
               <Ranked title="AI triage outcome" items={Object.entries(s.alerts.ai_verdicts).map(([name, count]) => ({ name: name.replace('_', ' '), count })).sort((a, b) => b.count - a.count)} />
-              <section className="rounded border border-border bg-card p-3 space-y-2 min-w-0">
+              <section className="cv-card min-w-0">
                 <h3 className="text-sm font-semibold">Exploited vulnerabilities still open</h3>
-                {!s.vulnerabilities.top_kev.length ? <p className="text-xs text-muted-foreground">None.</p> : (
+                {!s.vulnerabilities.top_kev.length ? <p className="text-xs cv-muted">None.</p> : (
                   <ul className="text-xs space-y-1">{s.vulnerabilities.top_kev.map(v => (
                     <li key={v.cve_id}><Link className="font-mono underline" to="/vulnerabilities">{v.cve_id}</Link> · {v.name} · {v.hosts} host{v.hosts > 1 ? 's' : ''}</li>
                   ))}</ul>
@@ -188,24 +188,24 @@ export default function PeriodicSummary() {
               </section>
             </div>
 
-            <section className="rounded border border-border bg-card p-3 space-y-2">
+            <section className="cv-card">
               <h3 className="text-sm font-semibold">Notable cases (high and critical)</h3>
-              {!s.cases.notable.length ? <p className="text-xs text-muted-foreground">None in this period.</p> : (
+              {!s.cases.notable.length ? <p className="text-xs cv-muted">None in this period.</p> : (
                 <ul className="text-sm space-y-1">{s.cases.notable.map(c => (
                   <li key={c.id} className="flex flex-wrap gap-2 items-baseline">
-                    <span className="text-xs text-muted-foreground tabular-nums">{format(new Date(c.created_at), 'yyyy-MM-dd')}</span>
+                    <span className="text-xs cv-muted tabular-nums">{format(new Date(c.created_at), 'yyyy-MM-dd')}</span>
                     <span className="text-xs uppercase" style={{ color: SEV_COLOR[c.severity] }}>{c.severity}</span>
                     <Link className="hover:underline" to={`/cases/${c.id}`}>{c.title}</Link>
-                    <span className="text-xs text-muted-foreground">{c.status}</span>
+                    <span className="text-xs cv-muted">{c.status}</span>
                   </li>
                 ))}</ul>
               )}
-              {s.incident_reports.length > 0 && <p className="text-xs text-muted-foreground">Incident reports finalized: {s.incident_reports.map(r => r.number).join(', ')}</p>}
+              {s.incident_reports.length > 0 && <p className="text-xs cv-muted">Incident reports finalized: {s.incident_reports.map(r => r.number).join(', ')}</p>}
             </section>
           </>
         )}
 
-      <section className="rounded border border-border bg-card p-4 space-y-3">
+      <section className="cv-card">
         <h3 className="text-sm font-semibold">Download as PDF</h3>
         <div className="flex flex-wrap items-end gap-3">
           <label className="field"><span>Language</span>
@@ -216,7 +216,7 @@ export default function PeriodicSummary() {
           <button type="button" className="ui-button ui-button--primary" disabled={!valid || generating} onClick={() => void generate()}>
             {generating ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} {generating ? 'Generating…' : 'Generate PDF'}</button>
         </div>
-        <p className="text-xs text-muted-foreground">The PDF has these numbers with a chart and tables, and is kept below so it can be downloaded again.
+        <p className="text-xs cv-muted">The PDF has these numbers with a chart and tables, and is kept below so it can be downloaded again.
           The organization name on it is set under Settings.</p>
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       </section>
@@ -224,25 +224,25 @@ export default function PeriodicSummary() {
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">Generated before</h3>
         {history.isLoading ? <Loader2 size={14} className="animate-spin" /> : !history.data?.length ? (
-          <p className="text-xs text-muted-foreground">No PDFs yet.</p>
+          <p className="text-xs cv-muted">No PDFs yet.</p>
         ) : (
-          <div className="rounded border border-border bg-card overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted text-muted-foreground">
-                <tr className="text-left text-[11px] uppercase tracking-wider">
-                  <th className="px-3 py-2">Period</th><th className="px-3 py-2">Alerts</th><th className="px-3 py-2">Cases</th>
-                  <th className="px-3 py-2">Language</th><th className="px-3 py-2">By</th><th className="px-3 py-2">Created</th><th className="px-3 py-2" />
+          <div className="cv-tablewrap">
+            <table className="cv-table">
+              <thead>
+                <tr className="text-[11px] tracking-wider">
+                  <th>Period</th><th>Alerts</th><th>Cases</th>
+                  <th>Language</th><th>By</th><th>Created</th><th />
                 </tr>
               </thead>
               <tbody>{history.data.map(r => (
-                <tr key={r.id} className="border-t border-border">
-                  <td className="px-3 py-2 tabular-nums whitespace-nowrap">{format(new Date(r.period_from), 'yyyy-MM-dd')} – {format(new Date(new Date(r.period_to).getTime() - 1000), 'yyyy-MM-dd')}</td>
-                  <td className="px-3 py-2 tabular-nums">{r.alerts?.toLocaleString() ?? '—'}</td>
-                  <td className="px-3 py-2 tabular-nums">{r.cases ?? '—'}</td>
-                  <td className="px-3 py-2 uppercase text-xs">{r.language}{r.ai ? ' · AI' : ''}</td>
-                  <td className="px-3 py-2">{r.created_by_name ?? '—'}</td>
-                  <td className="px-3 py-2 text-muted-foreground tabular-nums whitespace-nowrap">{format(new Date(r.created_at), 'yyyy-MM-dd HH:mm')}</td>
-                  <td className="px-3 py-2"><button type="button" className="ui-button ui-button--quiet text-xs"
+                <tr key={r.id}>
+                  <td className="tabular-nums whitespace-nowrap">{format(new Date(r.period_from), 'yyyy-MM-dd')} – {format(new Date(new Date(r.period_to).getTime() - 1000), 'yyyy-MM-dd')}</td>
+                  <td className="tabular-nums">{r.alerts?.toLocaleString() ?? '—'}</td>
+                  <td className="tabular-nums">{r.cases ?? '—'}</td>
+                  <td>{r.language}{r.ai ? ' · AI' : ''}</td>
+                  <td>{r.created_by_name ?? '—'}</td>
+                  <td className="cv-muted tabular-nums whitespace-nowrap">{format(new Date(r.created_at), 'yyyy-MM-dd HH:mm')}</td>
+                  <td><button type="button" className="ui-button ui-button--quiet text-xs"
                     onClick={async () => save((await api.get(`/api/reports/history/${r.id}/pdf`, { responseType: 'blob' })).data, `security-report-${r.period_from.slice(0, 10)}.pdf`)}>
                     <Download size={12} /> PDF</button></td>
                 </tr>

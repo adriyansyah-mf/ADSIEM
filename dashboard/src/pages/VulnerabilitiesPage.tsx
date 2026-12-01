@@ -69,17 +69,17 @@ function Hosts({ cve }: { cve: string }) {
   if (q.isError) return <p className="text-xs text-destructive">Could not load the hosts.</p>
   return (
     <div className="overflow-x-auto">
-      <table className="text-xs w-full">
-        <thead className="text-muted-foreground text-left"><tr>
-          {['Host', 'Package', 'Installed', 'Fix', 'Found'].map(h => <th key={h} className="py-1 pr-4 font-medium">{h}</th>)}
+      <table className="cv-table">
+        <thead><tr>
+          {['Host', 'Package', 'Installed', 'Fix', 'Found'].map(h => <th key={h}>{h}</th>)}
         </tr></thead>
         <tbody>{(q.data ?? []).map(h => (
           <tr key={`${h.agent_id}-${h.package}`}>
-            <td className="py-1 pr-4">{h.hostname ?? h.agent_id}</td>
-            <td className="py-1 pr-4 font-mono">{h.package}</td>
-            <td className="py-1 pr-4 font-mono break-all">{h.installed_version ?? '—'}</td>
-            <td className="py-1 pr-4 font-mono break-all">{h.kb ? `${h.kb} (${h.fixed_version})` : h.fixed_version ?? 'no fix yet'}</td>
-            <td className="py-1 pr-4 whitespace-nowrap">{ago(h.first_seen)}</td>
+            <td>{h.hostname ?? h.agent_id}</td>
+            <td className="font-mono">{h.package}</td>
+            <td className="font-mono break-all">{h.installed_version ?? '—'}</td>
+            <td className="font-mono break-all">{h.kb ? `${h.kb} (${h.fixed_version})` : h.fixed_version ?? 'no fix yet'}</td>
+            <td className="whitespace-nowrap">{ago(h.first_seen)}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -113,7 +113,7 @@ export default function VulnerabilitiesPage() {
           <RefreshCw size={14} className={sync.isPending ? 'animate-spin' : ''} /> Refresh data and rescan
         </button>} />
       <div className="cv-body space-y-5">
-      <p className="text-xs text-muted-foreground max-w-3xl">
+      <p className="text-xs cv-muted max-w-3xl">
         Linux packages are matched against OSV.dev for the host's own distro release; Windows hosts by build and update
         revision against Microsoft's monthly security releases, with the KB that fixes them. Ranked by what attackers
         use: CISA's Known Exploited Vulnerabilities first, then FIRST EPSS (chance of exploitation in 30 days), then CVSS.
@@ -131,8 +131,8 @@ export default function VulnerabilitiesPage() {
               <div className="text-xl font-semibold tabular-nums">{s.by_priority[p].toLocaleString()}</div>
             </button>
           ))}
-          <div className="rounded-lg border border-border bg-card px-4 py-3 min-w-[130px]">
-            <div className="text-xs text-muted-foreground">Hosts affected</div>
+          <div className="cv-card min-w-[130px]">
+            <div className="text-xs cv-muted">Hosts affected</div>
             <div className="text-xl font-semibold tabular-nums">{s.hosts.toLocaleString()}</div>
           </div>
         </div>
@@ -141,40 +141,40 @@ export default function VulnerabilitiesPage() {
       <div className="flex flex-wrap items-center gap-3">
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="CVE, package or host"
           aria-label="Search vulnerabilities"
-          className="bg-muted border border-border rounded px-3 py-1.5 text-sm w-64 max-w-full" />
+          className="cv-input w-64 max-w-full" />
         <label className="flex items-center gap-1.5 text-sm cursor-pointer select-none">
           <input type="checkbox" checked={kevOnly} onChange={e => setKevOnly(e.target.checked)} /> Exploited in the wild only
         </label>
-        {list.data && <span className="text-xs text-muted-foreground">{list.data.total.toLocaleString()} CVEs</span>}
+        {list.data && <span className="text-xs cv-muted">{list.data.total.toLocaleString()} CVEs</span>}
       </div>
 
       {list.isLoading ? <Loader2 size={16} className="animate-spin" />
         : list.isError ? <p className="text-sm text-destructive">Could not load vulnerabilities.</p>
         : !list.data?.items.length ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm cv-muted">
             {list.data?.summary.cves ? 'Nothing matches the filter.' : 'No open vulnerability found yet. Hosts are scanned every few hours after their agent reports.'}
           </p>
         ) : (
-          <div className="rounded-lg border border-border divide-y divide-border">
+          <div className="cv-tablewrap cv-divided">
             {list.data.items.map(v => (
               <div key={v.cve_id}>
                 <button onClick={() => setOpen(open === v.cve_id ? null : v.cve_id)}
-                  className="w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-sm hover:bg-muted/40">
+                  className="w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-sm hover:bg-[#11151D]">
                   {open === v.cve_id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <span className={`text-[11px] uppercase tracking-wide px-1.5 py-0.5 rounded border ${PRIORITY[v.priority].tone}`}
                     title={PRIORITY[v.priority].hint}>{PRIORITY[v.priority].label}</span>
                   <span className="font-mono">{v.cve_id}</span>
                   {v.kev && <span className="text-[11px] text-red-400" title={`CISA due date ${v.kev_due_date ?? '—'}`}>
                     KEV{v.kev_ransomware ? ' · ransomware' : ''}</span>}
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{v.title ?? ''}</span>
-                  <span className="text-xs tabular-nums text-muted-foreground" title="CVSS base score">CVSS {v.cvss ?? '—'}</span>
-                  <span className="text-xs tabular-nums text-muted-foreground" title="Chance of exploitation in the next 30 days (FIRST EPSS)">
+                  <span className="min-w-0 flex-1 truncate cv-muted">{v.title ?? ''}</span>
+                  <span className="text-xs tabular-nums cv-muted" title="CVSS base score">CVSS {v.cvss ?? '—'}</span>
+                  <span className="text-xs tabular-nums cv-muted" title="Chance of exploitation in the next 30 days (FIRST EPSS)">
                     EPSS {v.epss != null ? `${(v.epss * 100).toFixed(v.epss < 0.01 ? 2 : 1)}%` : '—'}</span>
                   <span className="text-xs tabular-nums">{v.hosts} host{v.hosts === 1 ? '' : 's'}</span>
                 </button>
                 {open === v.cve_id && (
                   <div className="px-9 pb-3 space-y-2">
-                    <div className="text-xs text-muted-foreground flex flex-wrap gap-x-4">
+                    <div className="text-xs cv-muted flex flex-wrap gap-x-4">
                       <span>Packages: <span className="font-mono">{v.packages.join(', ')}</span></span>
                       <span>Fix: <span className="font-mono">{v.fixes.join(', ') || 'none published yet'}</span></span>
                       {v.kev_due_date && <span>CISA due date: {v.kev_due_date}</span>}

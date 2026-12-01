@@ -4,6 +4,9 @@ import type { AiFeedback } from '@/types'
 
 const VERDICT_OPTIONS = ['escalate', 'create_case', 'monitor', 'false_positive']
 
+// Sits under the AI's verdict (alert detail, case AI tab), separated by a rule; canvas styles (styles/canvas.css).
+const SEPARATOR = { marginTop: 8, paddingTop: 10, borderTop: '1px solid #1E222B' } as const
+
 export default function AiFeedbackWidget({
   aiVerdict, feedback, isLoading, onSubmit, isSubmitting,
 }: {
@@ -23,14 +26,17 @@ export default function AiFeedbackWidget({
 
   if (latest) {
     return (
-      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-2 pt-2 border-t border-border">
+      <div className="cv-row cv-small cv-muted" style={SEPARATOR}>
         {latest.rating === 'correct' ? (
-          <><ThumbsUp size={12} className="text-emerald-500" /> Marked correct by an analyst</>
+          <><span className="cv-chip cv-chip--good"><ThumbsUp size={11} /> Correct</span> Marked correct by an analyst</>
         ) : (
           <>
-            <ThumbsDown size={12} className="text-red-500" /> Marked incorrect
-            {latest.correct_verdict ? ` — should have been "${latest.correct_verdict}"` : ''}
-            {latest.note ? `: ${latest.note}` : ''}
+            <span className="cv-chip cv-chip--bad"><ThumbsDown size={11} /> Incorrect</span>
+            <span>
+              Marked incorrect
+              {latest.correct_verdict ? ` — should have been "${latest.correct_verdict}"` : ''}
+              {latest.note ? `: ${latest.note}` : ''}
+            </span>
           </>
         )}
       </div>
@@ -38,51 +44,31 @@ export default function AiFeedbackWidget({
   }
 
   return (
-    <div className="mt-2 pt-2 border-t border-border">
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">Was this AI verdict{aiVerdict ? ` ("${aiVerdict}")` : ''} correct?</span>
-        <button
-          onClick={() => onSubmit({ rating: 'correct' })}
-          disabled={isSubmitting}
-          className="flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-600/40 text-emerald-500 text-xs hover:bg-emerald-900/20 disabled:opacity-50"
-        >
-          <ThumbsUp size={11} /> Correct
+    <div className="cv-stack" style={{ ...SEPARATOR, gap: 8 }}>
+      <span className="cv-small cv-dim">Was this AI verdict{aiVerdict ? ` ("${aiVerdict}")` : ''} correct?</span>
+      <div className="cv-row">
+        <button type="button" onClick={() => onSubmit({ rating: 'correct' })} disabled={isSubmitting} className="cv-btn cv-btn--sm">
+          <ThumbsUp size={12} /> Correct
         </button>
-        <button
-          onClick={() => setShowIncorrectForm(s => !s)}
-          disabled={isSubmitting}
-          className="flex items-center gap-1 px-2 py-0.5 rounded border border-red-600/40 text-red-500 text-xs hover:bg-red-900/20 disabled:opacity-50"
-        >
-          <ThumbsDown size={11} /> Incorrect
+        <button type="button" onClick={() => setShowIncorrectForm(s => !s)} disabled={isSubmitting}
+          aria-expanded={showIncorrectForm} className="cv-btn cv-btn--sm cv-btn--danger">
+          <ThumbsDown size={12} /> Incorrect
         </button>
       </div>
       {showIncorrectForm && (
-        <div className="flex flex-wrap items-center gap-2 mt-2">
-          <select
-            value={correctVerdict}
-            onChange={e => setCorrectVerdict(e.target.value)}
-            className="px-2 py-1 rounded border border-border bg-background text-xs"
-          >
+        <form className="cv-row" onSubmit={e => {
+          e.preventDefault()
+          onSubmit({ rating: 'incorrect', correct_verdict: correctVerdict || undefined, note: note || undefined })
+          setShowIncorrectForm(false)
+        }}>
+          <select value={correctVerdict} onChange={e => setCorrectVerdict(e.target.value)} aria-label="Correct verdict" className="cv-select">
             <option value="">Correct verdict (optional)</option>
-            {VERDICT_OPTIONS.map(v => <option key={v} value={v}>{v}</option>)}
+            {VERDICT_OPTIONS.map(v => <option key={v} value={v}>{v.replace(/_/g, ' ')}</option>)}
           </select>
-          <input
-            value={note}
-            onChange={e => setNote(e.target.value)}
-            placeholder="Why? (optional)"
-            className="flex-1 min-w-[140px] px-2 py-1 rounded border border-border bg-background text-xs"
-          />
-          <button
-            onClick={() => {
-              onSubmit({ rating: 'incorrect', correct_verdict: correctVerdict || undefined, note: note || undefined })
-              setShowIncorrectForm(false)
-            }}
-            disabled={isSubmitting}
-            className="px-2 py-1 rounded bg-primary text-primary-foreground text-xs disabled:opacity-50"
-          >
-            Submit
-          </button>
-        </div>
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="Why? (optional)" aria-label="Why the verdict is wrong"
+            className="cv-input" style={{ flex: '1 1 140px' }} />
+          <button type="submit" disabled={isSubmitting} className="cv-btn cv-btn--primary">Submit</button>
+        </form>
       )}
     </div>
   )

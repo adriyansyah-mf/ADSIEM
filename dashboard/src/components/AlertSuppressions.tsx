@@ -39,10 +39,10 @@ export function AlertSuppressions() {
     <details className="panel">
       <summary className="control-cluster p-4 font-medium">
         <ShieldOff size={16} aria-hidden="true" /> Suppression rules
-        {query.data && <span className="text-muted-foreground text-xs">{query.data.length}</span>}
+        {query.data && <span className="cv-muted text-xs">{query.data.length}</span>}
       </summary>
       <div className="panel__body">
-        <p className="text-muted-foreground mb-4">Manage known noise separately from the investigation queue.</p>
+        <p className="cv-muted mb-4">Manage known noise separately from the investigation queue.</p>
         {canManage && <form className="control-cluster items-end mb-4" onSubmit={event => { event.preventDefault(); if (form.entity_value.trim()) add.mutate() }}>
           <label className="field"><span>Match type</span><select className="ui-input" value={form.entity_type}
             onChange={event => setForm(value => ({ ...value, entity_type: event.target.value }))}>
@@ -63,18 +63,18 @@ export function AlertSuppressions() {
         {(add.isError || remove.isError) && <p role="alert" className="text-destructive mb-4">Could not save suppression changes. Check your permissions and try again.</p>}
         {query.isPending ? <QueryState kind="loading" title="Loading suppression rules…" />
           : query.isError ? <QueryState kind="error" title="Could not load suppression rules" onRetry={() => { void query.refetch() }} />
-          : query.data.length === 0 ? <p className="text-muted-foreground">No suppression rules configured.</p>
-          : <div className="table-scroll"><table className="data-table">
-            <thead><tr>{['Type', 'Value', 'Reason', 'Hidden', 'Last hit', 'Ends', ''].map((title, index) => <th className="p-3" key={index}>{title}</th>)}</tr></thead>
+          : query.data.length === 0 ? <p className="cv-muted">No suppression rules configured.</p>
+          : <div className="table-scroll"><table className="cv-table data-table">
+            <thead><tr>{['Type', 'Value', 'Reason', 'Hidden', 'Last hit', 'Ends', ''].map((title, index) => <th key={index}>{title}</th>)}</tr></thead>
             <tbody>{query.data.map(item => <tr key={item.id}>
-              <td className="p-3">{item.entity_type}</td><td className="p-3 font-mono">{item.entity_value}</td>
-              <td className="p-3">{item.reason ?? '—'}</td>
-              <td className="p-3 tabular-nums">{item.hit_count.toLocaleString()}</td>
-              <td className="p-3">{shortDate(item.last_hit_at)}</td>
-              <td className="p-3">{item.expires_at
-                ? (new Date(item.expires_at) < new Date() ? <span className="text-muted-foreground">ended</span> : shortDate(item.expires_at))
+              <td>{item.entity_type}</td><td className="font-mono">{item.entity_value}</td>
+              <td>{item.reason ?? '—'}</td>
+              <td className="tabular-nums">{item.hit_count.toLocaleString()}</td>
+              <td>{shortDate(item.last_hit_at)}</td>
+              <td>{item.expires_at
+                ? (new Date(item.expires_at) < new Date() ? <span className="cv-muted">ended</span> : shortDate(item.expires_at))
                 : 'never'}</td>
-              <td className="p-3">{canManage && <button className="ui-icon-button" disabled={remove.isPending}
+              <td>{canManage && <button className="ui-icon-button" disabled={remove.isPending}
                 aria-label={`Remove suppression for ${item.entity_value}`} onClick={() => remove.mutate(item.id)}><X size={14} /></button>}</td>
             </tr>)}</tbody>
           </table></div>}

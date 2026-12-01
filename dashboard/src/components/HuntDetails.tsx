@@ -26,7 +26,7 @@ export function HuntDetails({ hunt, onClose }: { readonly hunt: ThreatHunt; read
   const pending = hunt.status === 'pending' || hunt.status === 'running'
   return <WorkspaceDialog title={`Hunt · ${hunt.ioc_value}`} description={`${hunt.ioc_type.toUpperCase()} · ${hunt.group_id} · Read-only investigation results`} onClose={onClose} wide>
     <div className="control-cluster mb-5"><StatusBadge status={hunt.status} /><SeverityBadge severity={hunt.risk_level ?? 'unknown'} />
-      <span className="text-xs text-muted-foreground">{hunt.alert_count} alerts · {hunt.event_count} events · {hunt.fim_count} FIM records</span></div>
+      <span className="text-xs cv-muted">{hunt.alert_count} alerts · {hunt.event_count} events · {hunt.fim_count} FIM records</span></div>
     <dl className="evidence-metadata mb-6">
       <div><dt>Created</dt><dd><time dateTime={hunt.created_at}>{hunt.created_at}</time></dd></div>
       <div><dt>Completed</dt><dd>{hunt.completed_at ? <time dateTime={hunt.completed_at}>{hunt.completed_at}</time> : 'Not completed'}</dd></div>
@@ -35,25 +35,25 @@ export function HuntDetails({ hunt, onClose }: { readonly hunt: ThreatHunt; read
     {hunt.status === 'failed' && <p role="alert" className="text-destructive">{narrative ?? 'This hunt failed. Start a new hunt to try again.'}</p>}
     {hunt.status === 'done' && <section className="hunt-analysis space-y-4" aria-label="Hunt analysis">
       <div><h3 className="text-sm font-semibold mb-2">AI analysis</h3>
-        {narrative ? <MarkdownNote content={narrative} /> : <p className="text-muted-foreground">No narrative was returned.</p>}
-        <p className="text-xs text-muted-foreground mt-3">AI-generated assessment · verify against the evidence before taking action.</p></div>
+        {narrative ? <MarkdownNote content={narrative} /> : <p className="cv-muted">No narrative was returned.</p>}
+        <p className="text-xs cv-muted mt-3">AI-generated assessment · verify against the evidence before taking action.</p></div>
       <dl className="evidence-metadata">
         {techniques.length > 0 && <div><dt>MITRE techniques</dt><dd>{techniques.join(', ')}</dd></div>}
         {(['kill_chain_phase', 'campaign_assessment'] as const).map(key => typeof analysis?.[key] === 'string' &&
           <div key={key}><dt>{key === 'kill_chain_phase' ? 'Kill chain phase' : 'Campaign assessment'}</dt><dd>{analysis[key].replace(/_/g, ' ')}</dd></div>)}
       </dl>
       {actions.length > 0 && <div><h3 className="text-sm font-semibold mb-2">Recommended actions</h3><ul className="list-disc pl-5 space-y-2">{actions.map((action, index) => <li key={index}>{action}</li>)}</ul></div>}
-      {hunt.alert_count === 0 && hunt.event_count === 0 && hunt.fim_count === 0 && <p className="text-muted-foreground">No related history was found for this indicator.</p>}
+      {hunt.alert_count === 0 && hunt.event_count === 0 && hunt.fim_count === 0 && <p className="cv-muted">No related history was found for this indicator.</p>}
     </section>}
     {hunt.analysis && !analysis && <section className="mt-5"><h3 className="text-sm font-semibold mb-2">Unstructured analysis</h3>
-      <p className="text-xs text-muted-foreground">The analysis could not be read as a structured object. Original content is shown below.</p><pre className="evidence-content">{hunt.analysis}</pre></section>}
+      <p className="text-xs cv-muted">The analysis could not be read as a structured object. Original content is shown below.</p><pre className="evidence-content">{hunt.analysis}</pre></section>}
     {!!hunt.timeline?.length && <section className="mt-6" aria-label="Hunt evidence timeline">
       <h3 className="text-sm font-semibold mb-3">Evidence timeline · {hunt.timeline.length} {hunt.timeline.length === 1 ? 'entry' : 'entries'}</h3>
       <ol className="hunt-timeline">{hunt.timeline.map((entry, index) => <li key={`${entry.id}-${index}`}>
-        <div className="control-cluster text-xs"><time dateTime={entry.time} className="text-muted-foreground">{entry.time}</time>
+        <div className="control-cluster text-xs"><time dateTime={entry.time} className="cv-muted">{entry.time}</time>
           <span>{entry.type === 'alert' ? 'Alert' : 'Event'}</span>{entry.severity && <SeverityBadge severity={entry.severity} />}</div>
         <p className="mb-0 mt-2">{entry.type === 'alert' ? entry.title : `${entry.category ?? 'Uncategorized'} / ${entry.action ?? 'Unknown activity'} · User: ${entry.user ?? '—'}`}</p>
-        {(entry.hostname || entry.source_ip) && <p className="font-mono text-xs text-muted-foreground mt-2 mb-0">{[entry.hostname, entry.source_ip].filter(Boolean).join(' · ')}</p>}
+        {(entry.hostname || entry.source_ip) && <p className="font-mono text-xs cv-muted mt-2 mb-0">{[entry.hostname, entry.source_ip].filter(Boolean).join(' · ')}</p>}
       </li>)}</ol>
     </section>}
   </WorkspaceDialog>
