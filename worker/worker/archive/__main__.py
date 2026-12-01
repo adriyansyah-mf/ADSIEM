@@ -7,6 +7,8 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
+
 from worker import config, es_client
 from worker.archive import chain
 from worker.archive import es as arch_es
@@ -49,8 +51,8 @@ def _verify(root: Path, links_only: bool) -> int:
         for prob in v.problems:
             print(f"{name}: {prob}")
         for d in v.missing_days:
-            print(f"{name}: missing day {d.isoformat()}")
-        bad = bad or bool(v.problems or v.missing_days)
+            print(f"{name}: warning: missing day {d.isoformat()}")
+        bad = bad or bool(v.problems)  # missing days are warnings: zero-log days are never archived
     return 1 if bad else 0
 
 
@@ -62,6 +64,9 @@ async def _restore(root: Path, day: date) -> int:
     client = es_client._get_client()
     try:
         n = await arch_es.restore_day(root, client, day)
+    except (httpx.HTTPError, arch_es.ArchiveError) as exc:
+        print(f"restore failed: {exc or type(exc).__name__}", file=sys.stderr)
+        return 1
     finally:
         await client.aclose()
     print(f"restored {n} documents from {len(files)} files")

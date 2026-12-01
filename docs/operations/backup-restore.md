@@ -94,15 +94,19 @@ longer in the index.
 Before logs or closed alerts are deleted, the worker writes them to gzip files
 in `BACKUP_DIR/archive` (`/archive` in the worker). Logs are archived one UTC
 day at a time once the day is finished, and are purged only after their day is
-archived and its record count matches Elasticsearch. Closed alerts are archived
-the same way before retention deletes them. Because purge works in whole UTC
+archived. The count check happens at export: the archive file must hold as many
+documents as Elasticsearch has for the day. At purge time the gate requires the
+day's file, then compares the day's ids with Elasticsearch and exports any
+late documents as a further part before deleting. Closed alerts are written
+when retention purges them, into the file for the day the purge ran (not the
+alert's creation day); a second run on the same day writes the next part. Because purge works in whole UTC
 days, logs can live up to one day longer than `retention_logs_days`.
 
 ```
 archive/2026/Nov/logs-13.ndjson.gz     one JSON document per line: {"_id": ..., "_source": ...}
 archive/2026/Nov/logs-13.sum           file, day, seq, records, first, last, sha256, previous, previous_sha256
 archive/2026/Nov/logs-13.2.ndjson.gz   a late part: lines that reached Elasticsearch after the day was archived
-archive/2026/Nov/alerts-13.ndjson.gz   closed alerts, same layout
+archive/2026/Nov/alerts-13.ndjson.gz   alerts purged on Nov 13 (by purge day, not creation day); a second run that day adds alerts-13.2
 ```
 
 Each `.sum` holds the sha256 of its `.gz` and of the previous `.sum` in the
@@ -119,7 +123,11 @@ docker compose exec worker python -m worker.archive verify --links-only    # lin
 
 It prints the anchor (the oldest file still in the chain) for each chain, every
 problem, and every day of the logs chain missing between the anchor and
-yesterday. Exit code 1 on any problem. The daily maintenance run checks the
+yesterday. Exit code 1 on any problem. A missing day is printed as
+`warning: missing day <date>` and does not change the exit code: a day with
+no logs is never archived, and yesterday has no file until the maintenance run
+after 02:00 UTC, so treating them as failures would raise false alarms. Look at
+the warnings for a stretch of days you expected to have logs. The daily maintenance run checks the
 links and raises the health event `archive_chain_broken` (SIEM rule
 `rule-siem-archive-chain-broken`) on a break. Pruning moves the anchor forward,
 which is not a break.
@@ -140,10 +148,10 @@ after `restored_at`. Restore covers logs only. Alerts are read from the files, a
 
 ```bash
 zcat archive/2026/Nov/logs-13.ndjson.gz | jq -c 'select(._source.raw_message | test("failed"))'
-zcat archive/2026/Nov/alerts-13.ndjson.gz | jq .
+zcat archive/2026/Nov/alerts-13.ndjson.gz | jq .   # alerts purged on Nov 13, whatever day they were raised
 ```
 
-Include the `logs-13.N` late parts of the same day if there are any.
+Include the `logs-13.N` and `alerts-13.N` further parts of the same day if there are any.
 
 ### What the chain proves
 
@@ -160,7 +168,7 @@ Under **Settings**, "Data & retention":
 | Setting | Default | |
 |---|---|---|
 | `archive_enabled` | `true` | `false` = retention as before, no archive and no gate. Any value but `false` counts as on |
-| `retention_archive_days` | `365` | archive files older than this are deleted (0 = forever). Days still in Elasticsearch are never pruned |
+| `retention_archive_days` | `365` | archive files older than this are deleted (0 = forever). Log days still in Elasticsearch are never pruned; alert files are pruned by age only |
 | `retention_restored_days` | `7` | restored logs are deleted again after this many days (0 = until deleted by hand) |
 | `ARCHIVE_DIR` (worker) | `/archive` | where the worker reads and writes the archive. The compose mount is `${BACKUP_DIR:-./backups}/archive:/archive` |
 

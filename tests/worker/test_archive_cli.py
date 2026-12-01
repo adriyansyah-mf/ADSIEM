@@ -41,10 +41,34 @@ def test_verify_tampered(root, capsys):
     assert cli.main(["verify", "--links-only", "--root", str(root)]) == 0
 
 
-def test_verify_reports_missing_days(tmp_path, capsys):
-    _write(tmp_path, "logs", D13)
-    assert cli.main(["verify", "--links-only", "--root", str(tmp_path)]) == 1
-    assert "missing day" in capsys.readouterr().out
+def test_verify_missing_day_is_a_warning(tmp_path, capsys):
+    _write(tmp_path, "logs", D13)  # yesterday has no file (no logs, or not archived yet)
+    assert cli.main(["verify", "--links-only", "--root", str(tmp_path)]) == 0
+    assert f"warning: missing day {D14.isoformat()}" in capsys.readouterr().out
+
+
+def test_verify_zero_log_day_in_the_middle(tmp_path, capsys):
+    _write(tmp_path, "logs", D13 - timedelta(days=1))
+    _write(tmp_path, "logs", D14)
+    assert cli.main(["verify", "--root", str(tmp_path)]) == 0
+    assert f"warning: missing day {D13.isoformat()}" in capsys.readouterr().out
+
+
+def test_restore_http_error(root, monkeypatch, capsys):
+    closed = []
+
+    class C:
+        async def aclose(self):
+            closed.append(1)
+
+    async def boom(r, client, day):
+        raise cli.httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(cli.es_client, "_get_client", lambda: C())
+    monkeypatch.setattr(cli.arch_es, "restore_day", boom)
+    assert cli.main(["restore", D13.isoformat(), "--root", str(root)]) == 1
+    assert "connection refused" in capsys.readouterr().err
+    assert closed == [1]
 
 
 def test_restore_no_file_is_usage_error(tmp_path, capsys):
