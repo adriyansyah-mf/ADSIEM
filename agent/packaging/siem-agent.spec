@@ -79,12 +79,15 @@ if [ "$1" -eq 0 ]; then
   rm -rf /etc/siem-agent /var/lib/siem-agent
 fi
 
+# Owners are root on purpose: naming siem-agent here makes a recent rpmbuild add
+# Requires: user(siem-agent)/group(siem-agent), which nothing provides, so the
+# install fails before %pre can create them. %post chowns both to siem-agent.
 %files
 %attr(755,root,root) /usr/bin/siem-agent
 %attr(755,root,root) /usr/sbin/siem-agent-configure
 %attr(644,root,root) /lib/systemd/system/siem-agent.service
-%config(noreplace) %attr(600,siem-agent,siem-agent) /etc/siem-agent/config.yaml
-%attr(750,siem-agent,siem-agent) /var/lib/siem-agent
+%config(noreplace) %attr(600,root,root) /etc/siem-agent/config.yaml
+%attr(750,root,root) /var/lib/siem-agent
 
 %changelog
 * Thu May 21 2026 SIEM Platform <admin@example.com> - 1.0.0-1
