@@ -1,0 +1,24 @@
+title: Zimbra ProxyServlet SSRF To Internal Service
+id: rule-zimbra-proxy-servlet-ssrf
+description: >-
+  A request to Zimbra's /service/proxy servlet whose target is the server
+  itself (localhost, 127.0.0.1, or the admin port 7071). CVE-2019-9621 abuses
+  the servlet to reach the admin SOAP API from outside, usually chained with
+  the Autodiscover XXE (CVE-2019-9670) to steal an admin token and upload a
+  webshell (T1190).
+logsource:
+  category: webserver
+detection:
+  servlet:
+    url.path|contains: /service/proxy
+  internal:
+    url.path|contains:
+      - 127.0.0.1
+      - localhost
+      - ':7071'
+  condition: servlet and internal
+level: high
+tags:
+  - attack.initial_access
+  - attack.t1190
+  - cve.2019-9621

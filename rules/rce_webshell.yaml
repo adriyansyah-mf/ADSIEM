@@ -1,6 +1,10 @@
-title: Web Shell / Remote Code Execution Attempt
+title: Web Shell Or Command Execution In Web Request
 id: rule-rce-webshell
-description: HTTP request targets webshell-like paths or includes system command parameters
+supersedes: Web Shell / Remote Code Execution Attempt
+description: >-
+  HTTP request targets webshell-like paths or includes system command
+  parameters. Exchange ActiveSync's own Cmd= parameter (Cmd=Sync, Cmd=Ping,
+  ... from every phone syncing mail with Zimbra or Exchange) is not one.
 logsource:
   product: webserver
 detection:
@@ -8,9 +12,11 @@ detection:
     url.path|re: '(?i)(?:cmd\.php|shell\.php|c99\.php|r57\.php|webshell|eval\.php|backdoor)'
   cmd_params:
     url.path|re: '(?i)[?&](?:cmd|exec|command|execute|system|shell|passthru|eval)='
+  activesync_cmd:
+    url.path|re: '(?i)^/Microsoft-Server-ActiveSync/?\?(?:[^#]*&)?Cmd=(?:Sync|SendMail|SmartForward|SmartReply|GetAttachment|GetHierarchy|CreateCollection|DeleteCollection|MoveCollection|FolderSync|FolderCreate|FolderDelete|FolderUpdate|MoveItems|GetItemEstimate|MeetingResponse|Search|Settings|Ping|ItemOperations|Provision|ResolveRecipients|ValidateCert|Find)(?:&|$)'
   php_func:
     url.path|re: '(?i)(?:passthru|shell_exec|system|exec|popen|proc_open|eval)\s*\('
-  condition: shell_path or cmd_params or php_func
+  condition: shell_path or (cmd_params and not activesync_cmd) or php_func
 level: critical
 tags:
   - attack.initial_access

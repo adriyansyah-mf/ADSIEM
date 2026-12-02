@@ -1,0 +1,23 @@
+# Zimbra proxy (nginx) access log, /opt/zimbra/log/nginx.access.log:
+#   198.51.100.7:51234 - - [30/Nov/2026:09:14:02 +0700]  "POST /service/soap/AuthRequest HTTP/1.1" 200 712 "https://mail.example.com/" "Mozilla/5.0" "10.0.0.5:8443"
+# The client address carries its port, so the stock nginx decoders would put
+# "ip:port" in source.ip. Agent source: type nginx_access_zimbra; the
+# nginx_access* prefix makes it a webserver log, so the web rules apply.
+name: zimbra_nginx_access
+log_type: nginx_access_zimbra
+type: regex
+priority: 5
+enabled: true
+pattern: '^\[?(?P<src_ip>[0-9A-Fa-f:.]+?)\]?:(?P<src_port>\d+)\s+-\s+(?P<user>\S+)\s+\[[^\]]*\]\s+"(?P<method>\S+)\s+(?P<request>[^"]+?)\s+HTTP/[^"]+"\s+(?P<status>\d+)\s+(?P<bytes>\d+)\s+"(?P<referer>[^"]*)"\s+"(?P<ua>[^"]*)"(?:\s+"(?P<upstream>[^"]*)")?'
+fields:
+  event.category: web
+  event.action: http_request
+  source.ip: src_ip
+  source.port: src_port
+  http.request.method: method
+  url.path: request
+  http.response.status_code: status
+  http.response.bytes: bytes
+  url.referrer: referer
+  user_agent.original: ua
+  zimbra.upstream: upstream

@@ -1,0 +1,19 @@
+# Zimbra audit log (/opt/zimbra/log/audit.log), logger zimbra.security.
+# Agent source: path /opt/zimbra/log/audit.log, type zimbra_audit.
+# Client address: oip= (the real client behind the Zimbra proxy), else ip=.
+#   2026-11-30 09:14:05,112 WARN  [qtp1-1140:https://mail.example.com/service/soap/AuthRequest] [oip=198.51.100.7;port=51240;ua=Mozilla/5.0;] security - cmd=Auth; account=bob@example.com; protocol=soap; error=authentication failed for [bob@example.com], invalid password;
+name: zimbra_audit_auth_failed
+log_type: zimbra_audit
+type: regex
+priority: 5
+enabled: true
+match: 'cmd=Auth;'
+pattern: '^(?:(?=(?:.*?[\[;]oip=|(?!.*?[\[;]oip=).*?[\[;]ip=)(?P<src_ip>[0-9A-Fa-f:.]+)))?.*?\bsecurity - cmd=Auth;(?=.*?\baccount=(?P<user>[^;]*);)(?:(?=.*?\bprotocol=(?P<proto>[^;]*);))?.*?\berror=(?:authentication failed for \[[^\]]*\],\s*)?(?P<reason>[^;]*)'
+fields:
+  event.category: authentication
+  event.action: login_failed
+  event.outcome: failure
+  user.name: user
+  source.ip: src_ip
+  zimbra.protocol: proto
+  zimbra.reason: reason

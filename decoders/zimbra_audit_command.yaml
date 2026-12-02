@@ -1,0 +1,21 @@
+# Zimbra audit log (/opt/zimbra/log/audit.log), logger zimbra.security.
+# Agent source: path /opt/zimbra/log/audit.log, type zimbra_audit.
+# Client address: oip= (the real client behind the Zimbra proxy), else ip=.
+# Every other security entry: admin operations (CreateAccount, ModifyAccount,
+# SetPassword, GrantRight, DeleteAccount, ...) with the attributes they set.
+#   ... INFO  [qtp1-95:https://mail.example.com:7071/service/admin/soap/ModifyAccountRequest] [name=admin@example.com;mid=2;oip=10.0.0.20;ua=zclient/10.0.6;] security - cmd=ModifyAccount; name=eve@example.com; zimbraIsAdminAccount=TRUE;
+name: zimbra_audit_command
+log_type: zimbra_audit
+type: regex
+priority: 20
+enabled: true
+match: 'security - cmd='
+pattern: '^(?:(?=(?:.*?[\[;]oip=|(?!.*?[\[;]oip=).*?[\[;]ip=)(?P<src_ip>[0-9A-Fa-f:.]+)))?(?:(?=.*?\[name=(?P<actor>[^;\]]+)))?.*?\bsecurity - cmd=(?P<cmd>[A-Za-z]+);(?:\s*(?:name|account)=(?P<target>[^;]*);)?(?P<args>.*)$'
+fields:
+  event.category: iam
+  event.action: zimbra_command
+  user.name: actor
+  user.target.name: target
+  source.ip: src_ip
+  zimbra.command: cmd
+  zimbra.args: args

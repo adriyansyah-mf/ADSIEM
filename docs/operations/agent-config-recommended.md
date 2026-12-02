@@ -74,6 +74,7 @@ logs:
 | PHP-FPM | the pool's `error_log` → `php_error` |
 | MySQL / MariaDB | general log, if enabled → `mysql_general` |
 | Postfix | `/var/log/mail.log` → `postfix` |
+| Zimbra | `/opt/zimbra/log/audit.log` → `zimbra_audit` (logins, admin changes), `/opt/zimbra/log/nginx.access.log` → `nginx_access_zimbra` (web attacks; the `nginx_access*` prefix applies the web rules), `/var/log/zimbra.log` → `postfix` (CVE-2024-45519 postjournal). JSP webshells in `/opt/zimbra/jetty*/webapps` come from the agent's file events, no log needed |
 | iptables/ufw logging | kernel log lines are in `syslog` already; use `linux_iptables` only for a dedicated file |
 
 **Web servers.** Web attacks (SQLi, command injection, webshells) are detected

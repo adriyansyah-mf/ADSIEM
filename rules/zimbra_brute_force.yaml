@@ -1,0 +1,25 @@
+title: Zimbra Login Brute Force
+id: rule-zimbra-brute-force
+description: >-
+  Ten or more failed Zimbra logins (webmail/SOAP, IMAP, POP3, ActiveSync)
+  from one client address within five minutes: password guessing against
+  mailboxes (T1110.001). Source: log_type zimbra_audit
+  (/opt/zimbra/log/audit.log). A success from the same address afterwards
+  raises "Successful Login After Brute Force".
+logsource:
+  product: zimbra
+  service: audit
+detection:
+  selection:
+    event.action: login_failed
+  condition: selection
+threshold:
+  count: 10
+  timewindow: 300
+  group_by: source.ip
+suppression:
+  timewindow: 3600
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1110.001

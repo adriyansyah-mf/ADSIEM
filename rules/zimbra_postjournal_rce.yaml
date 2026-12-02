@@ -1,0 +1,27 @@
+title: Zimbra postjournal Command Injection Attempt
+id: rule-zimbra-postjournal-rce
+description: >-
+  An SMTP recipient address carrying shell syntax ($(...) or ${IFS}). That is
+  the CVE-2024-45519 payload: Zimbra's postjournal service passed RCPT TO
+  addresses to a shell, so an unauthenticated mail ran commands as zimbra;
+  mass-exploited since September 2024. Source: the mail log with the Postfix
+  lines, log_type postfix (Zimbra: /var/log/zimbra.log; otherwise
+  /var/log/maillog or /var/log/mail.log) (T1190, T1059.004).
+logsource:
+  product: postfix
+detection:
+  recipient:
+    - 'to=<'
+    - 'RCPT TO'
+  payload:
+    - '$('
+    - '${IFS}'
+    - '$IFS'
+  condition: recipient and payload
+level: critical
+tags:
+  - attack.initial_access
+  - attack.t1190
+  - attack.execution
+  - attack.t1059.004
+  - cve.2024-45519
