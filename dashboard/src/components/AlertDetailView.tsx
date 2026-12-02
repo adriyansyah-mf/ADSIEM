@@ -17,6 +17,7 @@ import { api } from '@/api/client'
 import MarkdownNote from './MarkdownNote'
 import AiFeedbackWidget from './AiFeedbackWidget'
 import { MlFalsePositiveButton } from './MlFalsePositives'
+import { WhitelistButton } from './WhitelistButton'
 
 interface Props {
   alertId: string
@@ -490,6 +491,12 @@ function AlertDetailBody({ alert, detail, variant, onClose }: {
               <StatusBadge status={alert.status} />
               <span>{format(new Date(alert.created_at), 'yyyy-MM-dd HH:mm:ss')}</span>
               {alert.source_ip && <span className="cv-mono">{alert.source_ip}{alert.source_ip_country ? ` (${alert.source_ip_country})` : ''}</span>}
+              {alert.source_ip && <WhitelistButton value={alert.source_ip} reason={`Trusted from alert: ${alert.title}`.slice(0, 500)} />}
+              {(alert.context?.trusted_ioc?.length ?? 0) > 0 && (
+                <span className="cv-chip cv-chip--good" title={alert.context?.trusted_ioc?.map(t => `${t.matched} is covered by ${t.value}${t.reason ? ` (${t.reason})` : ''}`).join('; ')}>
+                  Trusted IoC: never auto-blocked
+                </span>
+              )}
               {alert.kill_chain_stage && alert.kill_chain_stage !== 'Unknown' && (
                 <span className="cv-chip cv-chip--muted">{alert.kill_chain_stage}</span>
               )}

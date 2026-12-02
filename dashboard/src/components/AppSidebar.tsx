@@ -85,6 +85,7 @@ export const NAVIGATION: readonly { readonly label: string | null; readonly item
       { to: '/malware-hashes', label: 'Malware hashes' },
       { to: '/web-protection', label: 'Web protection', minRole: 'analyst' },
       { to: '/ip-blocklist', label: 'IP blocklist', minRole: 'analyst' },
+      { to: '/ioc-whitelist', label: 'IoC whitelist', minRole: 'analyst' },
     ] },
     { key: 'rules', label: 'Detection rules', icon: CodeXml, pages: [
       { to: '/rules', label: 'Detection rules' },
