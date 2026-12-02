@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.deps import get_current_user, get_scoped_group, require_permission
+from app.core.deps import get_scoped_group, require_permission
 from app.models.models import IocWhitelist, User
 from app.services.audit import audit_log
 from worker.ioc_whitelist import ALL_GROUPS, WhitelistError, normalize_entry
@@ -77,7 +77,7 @@ async def list_entries(
     db: Annotated[AsyncSession, Depends(get_db)],
     group_filter: Annotated[Optional[str], Depends(get_scoped_group)],
     include_expired: bool = False,
-    _=Depends(get_current_user),
+    _=Depends(require_permission("alerts:read")),
 ):
     q = select(IocWhitelist).where(IocWhitelist.is_active == True)  # noqa: E712
     if group_filter is not None:
@@ -103,7 +103,8 @@ async def create_entry(
     row = (await db.execute(select(IocWhitelist).where(
         IocWhitelist.group_id == group, IocWhitelist.ioc_type == ioc_type, IocWhitelist.value == value,
     ).limit(1))).scalars().first()
-    if row is not None and row.is_active:
+    live = row is not None and row.is_active and (row.expires_at is None or row.expires_at > datetime.now(timezone.utc))
+    if live:  # an expired row is not shown, so adding it again revives it
         raise HTTPException(409, f"{value} is already whitelisted for {group}")
     if row is None:
         row = IocWhitelist(ioc_type=ioc_type, value=value, group_id=group, created_by=user.id)

@@ -250,3 +250,30 @@ async def test_failing_event_is_consumed_without_blocking_later_events(soar_env,
     async with env.sessions() as db:
         runs = (await db.execute(select(SoarRun))).scalars().all()
     assert [r.context["trigger"]["case_id"] for r in runs] == [str(env.case.id)]
+
+
+async def test_case_block_skips_whitelisted_ips_and_queues_no_task_for_them(soar_env):
+    from app.models.models import IocWhitelist
+    env = soar_env
+    async with env.sessions() as db:
+        db.add(IocWhitelist(ioc_type="ip", value="8.8.8.1", group_id="*"))
+        await db.commit()
+    result = await case_nodes.run_case_node({"id": "block", "type": "case_block_ips"}, {"scope": "case"}, context(env))
+    assert result.data["whitelisted"] == {"8.8.8.1": "8.8.8.1"} and result.data["queued_count"] == 1
+    async with env.sessions() as db:
+        tasks = (await db.execute(select(AgentTask))).scalars().all()
+    assert {t.params["ip"] for t in tasks} == {"8.8.8.2"}
+    assert result.data["blocklist"]["listed"] == ["8.8.8.2/32"]
+
+
+async def test_case_block_with_only_whitelisted_ips_fails_and_queues_nothing(soar_env):
+    from app.models.models import IocWhitelist
+    env = soar_env
+    async with env.sessions() as db:
+        db.add_all([IocWhitelist(ioc_type="ip", value="8.8.8.1", group_id="blue"),
+                    IocWhitelist(ioc_type="cidr", value="8.8.8.0/24", group_id="*")])
+        await db.commit()
+    with pytest.raises(nodes.NodeError, match="whitelisted"):
+        await case_nodes.run_case_node({"id": "block", "type": "case_block_ips"}, {"scope": "case"}, context(env))
+    async with env.sessions() as db:
+        assert (await db.execute(select(AgentTask))).scalars().all() == []

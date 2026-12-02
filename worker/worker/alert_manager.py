@@ -1,5 +1,6 @@
 # worker/worker/alert_manager.py
 import json
+import time
 import uuid
 import structlog
 from datetime import datetime, timezone
@@ -159,10 +160,21 @@ def _whitelist_candidates(source_ip: str | None, fields: dict) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# Every alert reads the whitelist: a short cache keeps that off the database. A new
+# or removed entry takes up to this long to reach alert creation.
+_WHITELIST_TTL = 30.0
+_whitelist_cache: dict[str, tuple[float, list]] = {}
+
+
 async def _load_whitelist(group_id: str) -> list:
     from worker import ioc_whitelist
+    hit = _whitelist_cache.get(group_id)
+    if hit and time.monotonic() - hit[0] < _WHITELIST_TTL:
+        return hit[1]
     async with AsyncSessionLocal() as db:
-        return await ioc_whitelist.load(db, group_id)
+        entries = await ioc_whitelist.load(db, group_id)
+    _whitelist_cache[group_id] = (time.monotonic(), entries)
+    return entries
 
 
 async def _count_whitelist_hits(hits: list) -> None:
@@ -225,15 +237,14 @@ async def create_alert(
         return None
 
     trusted_hits = await _whitelist_hits(group_id, source_ip, fields)
-    if trusted_hits:
-        try:
-            await _count_whitelist_hits(trusted_hits)
+    silenced = [(e, v) for e, v in trusted_hits if e.mode == "silence"]
+    if silenced:
+        try:  # only hidden alerts are counted: a busy protect entry would be a row write per alert
+            await _count_whitelist_hits(silenced)
         except Exception as exc:  # noqa: BLE001 — counting must never decide whether an alert exists
             log.warning("ioc_whitelist_hit_count_failed", error=str(exc))
-        if any(e.mode == "silence" for e, _ in trusted_hits):
-            log.info("alert_whitelisted", rule=rule_match["title"],
-                     values=[v for e, v in trusted_hits if e.mode == "silence"])
-            return None
+        log.info("alert_whitelisted", rule=rule_match["title"], values=[v for _, v in silenced])
+        return None
 
     # Deduplication: bump duplicate_count on existing open alert instead of creating new one
     from datetime import timedelta

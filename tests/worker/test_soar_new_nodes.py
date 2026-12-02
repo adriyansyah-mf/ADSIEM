@@ -341,14 +341,15 @@ def test_block_ioc_ip_block_refuses_a_whitelisted_ip(monkeypatch, notes):
     assert session.executed == [] and session.commits == 0  # nothing locked, nothing written
 
 
-def test_response_block_ip_lists_nothing_for_a_whitelisted_ip(monkeypatch, notes):
+def test_response_block_ip_queues_nothing_for_a_whitelisted_ip(monkeypatch, notes):
+    # the agent task is what cuts the host off: a whitelisted IP must not get one either
     session = Session([Result(SimpleNamespace(id=uuid.uuid4()))])
     session.whitelist = [SimpleNamespace(id=uuid.uuid4(), ioc_type="ip", value="45.33.32.156",
                                          mode="protect", reason="mail host")]
     use_session(monkeypatch, session)
-    out = asyncio.run(nodes.run_response({}, {"operation": "block_ip", "ip": "45.33.32.156"}, CTX))
-    assert out.data["blocklist"]["listed"] == [] and out.data["blocklist"]["not_listed"] == ["45.33.32.156"]
-    assert all("INSERT INTO ip_block_entries" not in str(e[0]) for e in session.executed)
+    with pytest.raises(nodes.NodeError, match="whitelisted"):
+        asyncio.run(nodes.run_response({}, {"operation": "block_ip", "ip": "45.33.32.156"}, CTX))
+    assert session.added == [] and session.commits == 0
 
 
 def test_response_block_ip_lists_ip_until_block_ends(monkeypatch, notes):

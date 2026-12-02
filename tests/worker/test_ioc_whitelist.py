@@ -77,3 +77,10 @@ def test_match_ignores_garbage_and_wrong_kind():
 def test_match_returns_first_by_input_order():
     first, second = e("cidr", "10.0.0.0/8", "silence"), e("ip", "10.1.1.1", "protect")
     assert match("10.1.1.1", [first, second]) is first
+
+
+def test_match_looks_at_the_host_of_a_url_for_ip_entries():
+    host = e("ip", "103.204.15.5")
+    assert match("http://103.204.15.5/login", [host]) is host
+    assert match("https://103.204.15.5:8443/x", [host]) is host
+    assert match("http://103.204.15.6/login", [host]) is None

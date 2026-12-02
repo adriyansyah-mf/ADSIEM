@@ -40,10 +40,11 @@ Fields: `threat.indicator.ip`, `threat.indicator.cidr`, `threat.indicator.provid
 
 ## IoC whitelist
 
-A whitelisted IoC (IoC whitelist page, `/api/ioc-whitelist`) is never put on this list automatically. An IP is refused when it equals, sits inside or contains an entry, so blocking `103.204.15.0/24` fails while `103.204.15.5` is whitelisted. The check runs in SOAR (`Block Case IPs`, `Block IOC`, response `block_ip`), the Tor feed, case remediation and manual blocks (422 with the entry named); the skipped addresses are reported as "not listed". Remove the whitelist entry first to block it on purpose.
+A whitelisted IoC (IoC whitelist page, `/api/ioc-whitelist`) is never put on this list automatically. An IP is refused when it equals, sits inside or contains an entry, so blocking `103.204.15.0/24` fails while `103.204.15.5` is whitelisted. The check runs in SOAR (`Block Case IPs`, `Block IOC`, response `block_ip`), the Tor feed, case remediation, the AI chat's block and manual blocks (422 with the entry named). A whitelisted address also gets no agent block task, so a host never firewalls it; `Block Case IPs` skips it and lists it under `whitelisted`. Remove the whitelist entry first to block it on purpose.
 
 - `protect` (default): alerts stay visible and carry a "Trusted IoC" label.
-- `silence`: no alert is created when the source or destination IP, domain, URL or file hash matches.
+- `silence`: no alert is created when the source or destination IP, domain, URL or file hash matches, in any role: an attack aimed at a silenced server is hidden too. Use it for known noise only. Alert creation reads entries through a 30 second cache.
+- Blocking protection covers IP addresses and networks. Domain and hash entries only silence or label alerts; Web Protection keeps its own allowlist for domains.
 - Entries hold an IP, a CIDR (no broader than /8 IPv4, /32 IPv6), a domain (covers its subdomains) or a SHA-256, for one group or `*` (superadmin). The agent still refuses its own addresses and the SIEM server on its own.
 
 ## Troubleshooting

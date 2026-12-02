@@ -122,3 +122,14 @@ async def test_tor_feed_apply_drops_a_whitelisted_exit():
     db = FakeDb([wl("cidr", "45.33.32.0/24")])
     n = await tor_feed.apply(db, ["45.33.32.156/32", "8.8.4.4/32"], datetime.now(timezone.utc))
     assert n == 1 and [u["cidr"] for batch in db.upserts for u in batch] == ["8.8.4.4/32"]
+
+
+async def test_split_trusted_separates_whitelisted_addresses():
+    db = FakeDb([wl("cidr", "103.204.15.0/24"), wl("domain", "example.com")])
+    allowed, refused = await ip_iocs.split_trusted(db, ["103.204.15.250", "45.33.32.156", "10.0.0.5"], "blue")
+    assert allowed == ["45.33.32.156", "10.0.0.5"] and refused == {"103.204.15.250": "103.204.15.0/24"}
+
+
+async def test_split_trusted_without_entries_keeps_everything():
+    allowed, refused = await ip_iocs.split_trusted(FakeDb(), ["45.33.32.156"], "blue")
+    assert allowed == ["45.33.32.156"] and refused == {}

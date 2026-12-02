@@ -157,3 +157,16 @@ async def test_case_from_grouped_attack_rejects_alerts_of_another_group(case_env
     assert response.status_code == 404
     response = await env.client.post("/api/cases", json={"title": "Attack", "alert_ids": [str(env.alerts[1].id)]})
     assert response.status_code == 422
+
+
+async def test_whitelisted_ip_is_not_queued_for_any_host(case_env):
+    from app.models.models import IocWhitelist
+    env = case_env
+    async with env.sessions() as db:
+        db.add(IocWhitelist(ioc_type="cidr", value="8.8.8.0/24", group_id="blue"))
+        await db.commit()
+    body = {"request_id": str(uuid4()), "agent_ids": [str(env.agents[0].id)], "ips": ["8.8.8.1"], "duration_seconds": 3600}
+    res = await env.client.post(f"/api/cases/{env.case.id}/remediations", json=body)
+    assert res.status_code == 422 and "Whitelisted" in res.json()["detail"], res.text
+    async with env.sessions() as db:  # no agent task: that is what firewalls it on the host
+        assert (await db.execute(select(AgentTask))).scalars().all() == []

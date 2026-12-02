@@ -116,3 +116,14 @@ async def test_expired_entries_are_hidden_unless_asked_for(env):
         await db.commit()
     assert (await env.api.get("/api/ioc-whitelist")).json() == []
     assert len((await env.api.get("/api/ioc-whitelist?include_expired=true")).json()) == 1
+
+
+async def test_an_expired_entry_can_be_added_again(env):
+    from datetime import datetime, timedelta, timezone
+    async with env.sessions() as db:
+        db.add(IocWhitelist(ioc_type="ip", value="198.51.100.1", group_id="blue",
+                            expires_at=datetime.now(timezone.utc) - timedelta(days=1)))
+        await db.commit()
+    res = await env.api.post("/api/ioc-whitelist", json={"ioc_type": "ip", "value": "198.51.100.1"})
+    assert res.status_code == 201 and res.json()["expires_at"] is None
+    assert len(await _rows(env)) == 1

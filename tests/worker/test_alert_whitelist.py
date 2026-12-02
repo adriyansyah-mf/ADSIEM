@@ -130,7 +130,7 @@ async def test_protect_keeps_the_alert_and_tags_it(harness):
     [alert] = CREATED
     assert alert.context["trusted_ioc"] == [{"value": "45.33.32.0/24", "matched": "45.33.32.156",
                                              "mode": "protect", "reason": "trusted"}]
-    assert harness.counted == ["45.33.32.0/24"] and harness.queued  # still goes to the AI
+    assert harness.counted == [] and harness.queued  # still goes to the AI; protect hits are not counted
 
 
 async def test_one_silence_beats_a_protect_hit(harness):
@@ -155,3 +155,29 @@ async def test_a_failing_whitelist_read_never_drops_the_alert(monkeypatch, harne
         raise RuntimeError("database down")
     monkeypatch.setattr(alert_manager, "_load_whitelist", boom)
     assert await create() is not None
+
+
+async def test_only_silenced_alerts_are_counted(harness):
+    harness.entries = [entry("ip", "45.33.32.156", "protect")]
+    await create()
+    assert harness.counted == []  # a busy protect entry (the office NAT) is not a write per alert
+    harness.entries = [entry("ip", "45.33.32.156", "silence")]
+    await create()
+    assert harness.counted == ["45.33.32.156"]
+
+
+async def test_the_whitelist_is_read_once_per_group_for_a_while(monkeypatch):
+    from worker import ioc_whitelist
+    reads = []
+
+    async def load(db, group):
+        reads.append(group)
+        return []
+
+    monkeypatch.setattr(ioc_whitelist, "load", load)
+    monkeypatch.setattr(alert_manager, "AsyncSessionLocal", lambda: _Session())
+    alert_manager._whitelist_cache.clear()
+    for _ in range(3):
+        await alert_manager._load_whitelist("blue")
+    await alert_manager._load_whitelist("red")
+    assert reads == ["blue", "red"]

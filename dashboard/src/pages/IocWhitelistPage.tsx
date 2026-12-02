@@ -111,7 +111,7 @@ export default function IocWhitelistPage() {
           </button>
           {add.isError && <p className="cv-t-bad cv-small" style={{ width: '100%', margin: 0 }}>{apiError(add.error)}</p>}
           <p className="cv-muted cv-small" style={{ width: '100%', margin: 0 }}>
-            Silence hides alerts whose source IP, destination IP, domain, URL or file hash matches: use it only for known noise. A CIDR covers every address inside it, and a domain covers its subdomains.
+            Silence hides every alert that touches the value in any role: as the source, the destination (an attack aimed at a silenced server is hidden too), a domain, a URL or a file hash. Use it only for known noise. A CIDR covers every address inside it, and a domain covers its subdomains. Blocking protection applies to IP addresses and networks; domain and hash entries only silence or label alerts.
           </p>
         </form>
 
@@ -132,11 +132,13 @@ export default function IocWhitelistPage() {
                     <td>{e.ioc_type}</td>
                     <td className="cv-mono cv-trunc" title={e.value}>{e.value}</td>
                     <td>
-                      <button type="button" className="cv-btn cv-btn--sm" disabled={patch.isPending}
-                        title="Switch between protect and silence"
-                        onClick={() => patch.mutate({ id: e.id, body: { mode: e.mode === 'protect' ? 'silence' : 'protect' } })}>
-                        <Chip tone={e.mode === 'protect' ? 'good' : 'yellow'}>{e.mode}</Chip>
-                      </button>
+                      {superadmin || e.group_id !== '*'
+                        ? <button type="button" className="cv-btn cv-btn--sm" disabled={patch.isPending}
+                            title="Switch between protect and silence"
+                            onClick={() => patch.mutate({ id: e.id, body: { mode: e.mode === 'protect' ? 'silence' : 'protect' } })}>
+                            <Chip tone={e.mode === 'protect' ? 'good' : 'yellow'}>{e.mode}</Chip>
+                          </button>
+                        : <Chip tone={e.mode === 'protect' ? 'good' : 'yellow'}>{e.mode}</Chip>}
                     </td>
                     <td className="cv-muted cv-trunc" title={e.reason}>{e.reason || '-'}</td>
                     {superadmin && <td>{e.group_id === '*' ? 'all groups' : e.group_id}</td>}

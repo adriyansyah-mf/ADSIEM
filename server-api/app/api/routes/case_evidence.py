@@ -157,6 +157,10 @@ async def block_case_ips(case_id: UUID, body: BlockSelection, db: Database, grou
     eligible_agents = {a.agent_id for a in evidence.alerts if a.status == "linked" and a.agent_id}
     if not agent_ids <= eligible_agents or not ips <= set(evidence.blockable_ips):
         raise HTTPException(422, "Select IPs and hosts from linked case evidence")
+    _, whitelisted = await ip_iocs.split_trusted(db, sorted(ips), case.group_id)
+    if whitelisted:  # a task would firewall a trusted IoC on the hosts
+        raise HTTPException(422, "Whitelisted, never blocked automatically: "
+                                 + ", ".join(f"{ip} ({entry})" for ip, entry in sorted(whitelisted.items())))
     agents = (await db.execute(select(Agent).where(Agent.id.in_(agent_ids), Agent.group_id == case.group_id))).scalars().all()
     if {a.id for a in agents} != agent_ids:
         raise HTTPException(404, "Agent not found in case group")

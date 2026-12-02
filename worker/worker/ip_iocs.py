@@ -82,6 +82,21 @@ async def trusted_entries(db, group: str) -> list:
     return [e for e in entries if e.ioc_type in ("ip", "cidr")]
 
 
+async def split_trusted(db, ips, group: str) -> tuple[list[str], dict[str, str]]:
+    """(addresses that may be blocked, {whitelisted address: the entry covering it}).
+    The per-host block paths use it before queuing an agent task: the task, not the
+    blocklist row, is what firewalls the address on the host."""
+    entries = await trusted_entries(db, group)
+    allowed, refused = [], {}
+    for ip in ips:
+        covered = trusted(ip, entries)
+        if covered:
+            refused[ip] = covered
+        else:
+            allowed.append(ip)
+    return allowed, refused
+
+
 def _plain(cidr: str) -> str:
     """"203.0.113.7/32" back to the address an analyst typed; networks keep their prefix."""
     return cidr.rsplit("/", 1)[0] if cidr.endswith(("/32", "/128")) else cidr

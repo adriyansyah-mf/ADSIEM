@@ -12,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from typing import Iterable, NamedTuple
+from urllib.parse import urlsplit
 
 from worker.web_domains import DomainError, normalize as normalize_domain
 
@@ -85,6 +86,13 @@ def match(value: str, entries: Iterable[Entry]) -> Entry | None:
     if not raw:
         return None
     entries = list(entries)
+    if "://" in raw:  # a URL whose host is an address is that address
+        try:
+            host = urlsplit(raw.replace("\\", "/")).hostname or ""
+            ipaddress.ip_address(host)
+            raw = host
+        except ValueError:
+            pass
     try:
         net = _network(raw)
     except ValueError:
