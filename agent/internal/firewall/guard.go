@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 var alwaysProtected = []string{
@@ -34,7 +35,17 @@ type Guard struct {
 	// resolvConf is read for the DNS servers an isolated host may still ask
 	// (tests point it elsewhere).
 	resolvConf string
+	// selfNets are the host's own interface addresses, re-read at most every
+	// selfTTL. Kept apart from resolved: they are never blocked, but they are
+	// not isolation allow entries either (an "allow from my own address" rule
+	// would let all outbound traffic through).
+	selfNets []*net.IPNet
+	selfAt   time.Time
 }
+
+// selfTTL: how long the host's interface addresses are cached; DHCP or a new
+// interface changes them, and SetIOCs checks thousands of entries at once.
+const selfTTL = 30 * time.Second
 
 func NewGuard(serverURL string, extraIPs []string) *Guard {
 	g := &Guard{serverURL: serverURL, extraIPs: extraIPs, resolvConf: "/etc/resolv.conf"}
@@ -202,6 +213,15 @@ func (g *Guard) Protect(rule Rule) error {
 	nets := g.resolved
 	g.mu.RUnlock()
 
+	// The host's own addresses: blocking one drops the host's own traffic. A
+	// case that named the victim host as an attacker once cut a Zimbra proxy
+	// off from its mailbox server on the same public address.
+	for _, p := range g.selfAddrs() {
+		if targetNet.Contains(p.IP) {
+			return fmt.Errorf("refusing to block %s: it is or contains this host's own address %s", rule.CIDR, p.IP)
+		}
+	}
+
 	for _, p := range nets {
 		if p.Contains(targetIP) {
 			return fmt.Errorf("refusing to block %s: overlaps protected network %s", rule.CIDR, p.String())
@@ -221,6 +241,41 @@ func (g *Guard) Protect(rule Rule) error {
 	}
 
 	return nil
+}
+
+// selfAddrs: the host's interface addresses (loopback and link-local are in
+// alwaysProtected already), cached for selfTTL. A failed read keeps the last list.
+func (g *Guard) selfAddrs() []*net.IPNet {
+	g.mu.RLock()
+	nets, at := g.selfNets, g.selfAt
+	g.mu.RUnlock()
+	if !at.IsZero() && time.Since(at) < selfTTL {
+		return nets
+	}
+	addrs, err := interfaceAddrs()
+	if err == nil {
+		nets = nil
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+				continue
+			}
+			nets = append(nets, hostNet(ip))
+		}
+	}
+	g.mu.Lock()
+	if err == nil {
+		g.selfNets = nets
+	}
+	g.selfAt = time.Now()
+	g.mu.Unlock()
+	return nets
 }
 
 func (g *Guard) ProtectedCIDRs() []string {
@@ -317,3 +372,6 @@ func parseHexIPv4LE(hex string) net.IP {
 
 // lookupHost resolves the server's name (tests replace it).
 var lookupHost = net.LookupHost
+
+// interfaceAddrs lists the host's own addresses (tests replace it).
+var interfaceAddrs = net.InterfaceAddrs

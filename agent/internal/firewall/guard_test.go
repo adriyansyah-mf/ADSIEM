@@ -1,8 +1,10 @@
 package firewall
 
 import (
+	"errors"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestGuardProtectsLoopbackAndUnspecified(t *testing.T) {
@@ -104,5 +106,77 @@ func TestHostNetMask(t *testing.T) {
 	ones, bits := n.Mask.Size()
 	if ones != 32 || bits != 32 {
 		t.Fatalf("expected /32, got /%d of %d", ones, bits)
+	}
+}
+
+// stubSelf makes the host's own addresses `addrs` for one test.
+func stubSelf(t *testing.T, addrs ...string) {
+	t.Helper()
+	orig := interfaceAddrs
+	interfaceAddrs = func() ([]net.Addr, error) {
+		var out []net.Addr
+		for _, a := range addrs {
+			ip, n, err := net.ParseCIDR(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, &net.IPNet{IP: ip, Mask: n.Mask})
+		}
+		return out, nil
+	}
+	t.Cleanup(func() { interfaceAddrs = orig })
+}
+
+func TestGuardRefusesTheHostsOwnAddresses(t *testing.T) {
+	stubSelf(t, "103.204.15.5/24", "2001:db8::5/64", "127.0.0.1/8", "fe80::1/64")
+	g := NewGuard("https://192.0.2.10", nil)
+
+	for _, cidr := range []string{"103.204.15.5", "103.204.15.0/24", "103.204.0.0/16", "2001:db8::5", "2001:db8::/32"} {
+		if err := g.Protect(Rule{Action: ActionBlock, CIDR: cidr, Direction: DirBoth}.normalize()); err == nil {
+			t.Errorf("expected guard to refuse blocking %s (covers this host's own address)", cidr)
+		}
+	}
+	// the host's subnet neighbours stay blockable: only its own address is protected
+	for _, cidr := range []string{"103.204.15.250", "103.204.15.4", "2001:db8::6"} {
+		if err := g.Protect(Rule{Action: ActionBlock, CIDR: cidr, Direction: DirBoth}.normalize()); err != nil {
+			t.Errorf("neighbour %s should be blockable, got %v", cidr, err)
+		}
+	}
+}
+
+func TestGuardOwnAddressesAreNotIsolationAllowEntries(t *testing.T) {
+	stubSelf(t, "103.204.15.5/24")
+	g := NewGuard("https://192.0.2.10", nil)
+	g.resolvConf = ""
+	for _, c := range g.IsolationAllow() {
+		if c == "103.204.15.5/32" {
+			t.Fatalf("own address leaked into the isolation allow list: %v", g.IsolationAllow())
+		}
+	}
+}
+
+func TestGuardRereadsOwnAddressesAfterTTLAndKeepsThemOnError(t *testing.T) {
+	stubSelf(t, "198.51.100.5/24")
+	g := NewGuard("", nil)
+	if err := g.Protect(Rule{Action: ActionBlock, CIDR: "198.51.100.5", Direction: DirBoth}.normalize()); err == nil {
+		t.Fatal("expected own address to be refused")
+	}
+	// the address moved (DHCP): cached until the TTL runs out, then re-read
+	stubSelf(t, "198.51.100.6/24")
+	g.mu.Lock()
+	g.selfAt = time.Now().Add(-2 * selfTTL)
+	g.mu.Unlock()
+	if err := g.Protect(Rule{Action: ActionBlock, CIDR: "198.51.100.6", Direction: DirBoth}.normalize()); err == nil {
+		t.Fatal("expected the new own address to be refused after the TTL")
+	}
+	// a failed read keeps the last list
+	orig := interfaceAddrs
+	interfaceAddrs = func() ([]net.Addr, error) { return nil, errors.New("netlink busy") }
+	t.Cleanup(func() { interfaceAddrs = orig })
+	g.mu.Lock()
+	g.selfAt = time.Now().Add(-2 * selfTTL)
+	g.mu.Unlock()
+	if err := g.Protect(Rule{Action: ActionBlock, CIDR: "198.51.100.6", Direction: DirBoth}.normalize()); err == nil {
+		t.Fatal("a failed interface read must keep the last known own addresses")
 	}
 }
