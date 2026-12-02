@@ -72,6 +72,29 @@ def normalize(value: str, allow_private: bool = False) -> str:
     return str(net)
 
 
+async def trusted_entries(db, group: str) -> list:
+    """Whitelisted IP and CIDR entries (worker/ioc_whitelist.py) that a block for
+    `group` must not touch: that group's and the global ones, or every group's
+    for a block that reaches every group."""
+    from worker import ioc_whitelist  # lazy: the module stays stdlib-only at import
+
+    entries = await (ioc_whitelist.load_all(db) if group == ALL_GROUPS else ioc_whitelist.load(db, group))
+    return [e for e in entries if e.ioc_type in ("ip", "cidr")]
+
+
+def _plain(cidr: str) -> str:
+    """"203.0.113.7/32" back to the address an analyst typed; networks keep their prefix."""
+    return cidr.rsplit("/", 1)[0] if cidr.endswith(("/32", "/128")) else cidr
+
+
+def trusted(cidr: str, entries) -> str | None:
+    """The whitelisted value that overlaps `cidr`, or None."""
+    from worker import ioc_whitelist
+
+    hit = ioc_whitelist.match(cidr, entries)
+    return hit.value if hit else None
+
+
 async def block_until(db, values, group: str, source: str, reason: str, expires, *,
                       alert_id=None, allow_private: bool = False) -> tuple[list[str], list[str]]:
     """Put each address on `group`'s blocklist until `expires` through UPSERT_SQL,
@@ -87,6 +110,12 @@ async def block_until(db, values, group: str, source: str, reason: str, expires,
             cidrs.add(normalize(value, allow_private=allow_private))
         except IPError:
             skipped.append(str(value))
+    if cidrs:  # a trusted IoC is never blocked automatically, not even inside a wider network
+        entries = await trusted_entries(db, group)
+        for cidr in sorted(cidrs):
+            if trusted(cidr, entries):
+                cidrs.discard(cidr)
+                skipped.append(_plain(cidr))
     if cidrs:
         await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": IP_BLOCK_SEQ_LOCK})
         for cidr in sorted(cidrs):

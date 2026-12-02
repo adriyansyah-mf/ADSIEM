@@ -83,6 +83,7 @@ class Result:
 class Session:
     def __init__(self, results=()):
         self.results, self.added, self.executed, self.commits = list(results), [], [], 0
+        self.whitelist = []
 
     async def __aenter__(self):
         return self
@@ -91,6 +92,8 @@ class Session:
         return False
 
     async def execute(self, stmt, params=None):
+        if "FROM ioc_whitelist" in str(stmt):  # the trusted-IoC check, not one of the calls under test
+            return list(self.whitelist)
         self.executed.append((stmt, params))
         return self.results.pop(0) if self.results else Result()
 
@@ -326,6 +329,26 @@ def test_block_ioc_ip_block(monkeypatch, notes):
         use_session(monkeypatch, Session())
         with pytest.raises(nodes.NodeError, match=why):
             asyncio.run(nodes.run_block_ioc({}, {"operation": "ip_block", "value": bad}, CTX))
+
+
+def test_block_ioc_ip_block_refuses_a_whitelisted_ip(monkeypatch, notes):
+    session = Session()
+    session.whitelist = [SimpleNamespace(id=uuid.uuid4(), ioc_type="cidr", value="45.33.32.0/24",
+                                         mode="protect", reason="office")]
+    use_session(monkeypatch, session)
+    with pytest.raises(nodes.NodeError, match="whitelisted"):
+        asyncio.run(nodes.run_block_ioc({}, {"operation": "ip_block", "value": "45.33.32.156"}, CTX))
+    assert session.executed == [] and session.commits == 0  # nothing locked, nothing written
+
+
+def test_response_block_ip_lists_nothing_for_a_whitelisted_ip(monkeypatch, notes):
+    session = Session([Result(SimpleNamespace(id=uuid.uuid4()))])
+    session.whitelist = [SimpleNamespace(id=uuid.uuid4(), ioc_type="ip", value="45.33.32.156",
+                                         mode="protect", reason="mail host")]
+    use_session(monkeypatch, session)
+    out = asyncio.run(nodes.run_response({}, {"operation": "block_ip", "ip": "45.33.32.156"}, CTX))
+    assert out.data["blocklist"]["listed"] == [] and out.data["blocklist"]["not_listed"] == ["45.33.32.156"]
+    assert all("INSERT INTO ip_block_entries" not in str(e[0]) for e in session.executed)
 
 
 def test_response_block_ip_lists_ip_until_block_ends(monkeypatch, notes):

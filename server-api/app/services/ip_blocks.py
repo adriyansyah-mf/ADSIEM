@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models.models import Agent, IPBlockEntry, User, _ip_block_seq
 from app.services import agent_policy
-from worker.ip_iocs import ALL_GROUPS, IP_BLOCK_SEQ_LOCK, IPError, normalize
+from worker.ip_iocs import ALL_GROUPS, IP_BLOCK_SEQ_LOCK, IPError, normalize, trusted, trusted_entries
 
 SYNC_PAGE = 5000
 CACHE_SECONDS = 30.0
@@ -48,6 +48,9 @@ async def block_ip(db, user: User, group: str, value: str, reason: str, expires_
         cidr = normalize(value, allow_private=True)
     except IPError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    covered = trusted(cidr, await trusted_entries(db, group))
+    if covered:
+        raise HTTPException(status_code=422, detail=f"{cidr} is whitelisted ({covered}); remove the whitelist entry first")
     await lock_seq_writes(db)
     row = (await db.execute(select(IPBlockEntry).where(
         IPBlockEntry.group_id == group, IPBlockEntry.cidr == cidr, IPBlockEntry.source == "manual"))).scalar_one_or_none()

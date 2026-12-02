@@ -154,7 +154,7 @@ async def run_case_node(node: dict[str, JsonValue], params: dict[str, JsonValue]
                             content=f"SOAR run {context.run.id}: queued {len(task_ids)} IP block tasks; "
                                     f"reused {len(reused_ids)} existing tasks. Await agent execution results. "
                                     f"IP Blocklist: {len(listed)} listed until expiry"
-                                    + (f", not listed: {', '.join(refused)}." if refused else ".")))
+                                    + (f", not listed (whitelisted or not blockable): {', '.join(refused)}." if refused else ".")))
         await db.commit()
         return NodeResult("queued", {"case_id": str(case.id), "task_ids": task_ids + reused_ids,
                                      "queued_count": len(task_ids), "reused_count": len(reused_ids),
