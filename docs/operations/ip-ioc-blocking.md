@@ -38,9 +38,17 @@ The agent watches its own network telemetry as it is buffered: `linux_network_co
 
 Fields: `threat.indicator.ip`, `threat.indicator.cidr`, `threat.indicator.provider` (manual, soar), `threat.indicator.description`, `process.executable`, `process.pid`, `network.direction`.
 
+## IoC whitelist
+
+A whitelisted IoC (IoC whitelist page, `/api/ioc-whitelist`) is never put on this list automatically. An IP is refused when it equals, sits inside or contains an entry, so blocking `103.204.15.0/24` fails while `103.204.15.5` is whitelisted. The check runs in SOAR (`Block Case IPs`, `Block IOC`, response `block_ip`), the Tor feed, case remediation and manual blocks (422 with the entry named); the skipped addresses are reported as "not listed". Remove the whitelist entry first to block it on purpose.
+
+- `protect` (default): alerts stay visible and carry a "Trusted IoC" label.
+- `silence`: no alert is created when the source or destination IP, domain, URL or file hash matches.
+- Entries hold an IP, a CIDR (no broader than /8 IPv4, /32 IPv6), a domain (covers its subdomains) or a SHA-256, for one group or `*` (superadmin). The agent still refuses its own addresses and the SIEM server on its own.
+
 ## Troubleshooting
 
 - No `ioc_match` but traffic dropped: on Windows a WFP block happens before the connect completes and ETW may not report it; the block is still in force (`firewall_gate` `ioc_set_applied`).
 - `firewall backend cannot enforce the IP IoC blocklist` in the agent log: `firewall.enabled` is false or the backend degraded (no `nft`/`CAP_NET_ADMIN`, not elevated). Matches are still reported, as not blocked.
 
-Tests: `tests/server-api/test_ip_blocks.int.py`, `tests/worker/test_ip_iocs.py`, `tests/worker/test_ioc_match.py`, `tests/worker/test_soar_new_nodes.py`, `agent/internal/ipblock`, `agent/internal/firewall/ioc_test.go`, `wfp_types_test.go`, and `wfp_windows_test.go` on the windows-agent runner.
+Tests: `tests/worker/test_ioc_whitelist.py`, `tests/worker/test_alert_whitelist.py`, `tests/server-api/test_ioc_whitelist.int.py`, `tests/server-api/test_ip_blocks.int.py`, `tests/worker/test_ip_iocs.py`, `tests/worker/test_ioc_match.py`, `tests/worker/test_soar_new_nodes.py`, `agent/internal/ipblock`, `agent/internal/firewall/ioc_test.go`, `wfp_types_test.go`, and `wfp_windows_test.go` on the windows-agent runner.
