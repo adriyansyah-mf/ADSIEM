@@ -1,0 +1,23 @@
+title: Zimbra Admin Console Brute Force
+id: rule-zimbra-admin-brute-force
+description: >-
+  Five or more failed Zimbra admin logins (cmd=AdminAuth: the admin console
+  on port 7071, or zmprov over SOAP) from one address within five minutes:
+  password guessing against an administrator account (T1110, T1078.003).
+logsource:
+  product: zimbra
+  service: audit
+detection:
+  selection:
+    event.action: admin_login_failed
+  condition: selection
+threshold:
+  count: 5
+  timewindow: 300
+  group_by: source.ip
+suppression:
+  timewindow: 3600
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1110

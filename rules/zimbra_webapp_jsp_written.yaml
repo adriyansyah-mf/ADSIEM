@@ -1,0 +1,26 @@
+title: JSP File Written Into Zimbra Webapps
+id: rule-zimbra-webapp-jsp-written
+description: >-
+  A .jsp/.jspx file was written under /opt/zimbra/jetty*/webapps by anything
+  other than the package manager. Known Zimbra RCEs end this way (mboximport
+  CVE-2022-27925, amavis cpio/pax CVE-2022-41352, CVE-2019-9670): a JSP
+  webshell in the public webapp, then reached over HTTPS (T1505.003 Web
+  Shell). Source: the agent's eBPF file events.
+logsource:
+  product: linux
+  category: file_event
+detection:
+  jsp:
+    TargetFilename|re: '^/opt/zimbra/jetty[^/]*/webapps/.*\.jspx?$'
+  installer:
+    Image|endswith:
+      - /rpm
+      - /dnf
+      - /yum
+      - /dpkg
+      - /apt
+  condition: jsp and not installer
+level: critical
+tags:
+  - attack.persistence
+  - attack.t1505.003

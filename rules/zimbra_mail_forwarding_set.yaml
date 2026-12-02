@@ -1,0 +1,22 @@
+title: Zimbra Mail Forwarding Configured
+id: rule-zimbra-mail-forwarding-set
+description: >-
+  A Zimbra account was given a forwarding address
+  (zimbraPrefMailForwardingAddress / zimbraMailForwardingAddress) through the
+  admin API. Forwarding to an outside mailbox is the usual way a compromised
+  account keeps leaking mail (T1114.003 Email Forwarding Rule). Check the
+  address against the organisation's domains.
+logsource:
+  product: zimbra
+  service: audit
+detection:
+  selection:
+    zimbra.command:
+      - CreateAccount
+      - ModifyAccount
+    zimbra.args|re: 'zimbra(?:Pref)?MailForwardingAddress=[^;\s]'
+  condition: selection
+level: medium
+tags:
+  - attack.collection
+  - attack.t1114.003

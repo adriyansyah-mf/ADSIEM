@@ -1,0 +1,25 @@
+title: Zimbra Account Given Admin Rights
+id: rule-zimbra-admin-rights-granted
+description: >-
+  A Zimbra account was created or modified with zimbraIsAdminAccount=TRUE
+  (global admin) or zimbraIsDelegatedAdminAccount=TRUE, or an admin right was
+  granted (GrantRight). Attackers who reach the admin API give themselves a
+  standing admin account (T1098 Account Manipulation, T1136).
+logsource:
+  product: zimbra
+  service: audit
+detection:
+  account_change:
+    zimbra.command:
+      - CreateAccount
+      - ModifyAccount
+    zimbra.args|re: '(?i)zimbraIs(?:Delegated)?AdminAccount=TRUE'
+  grant:
+    zimbra.command: GrantRight
+  condition: account_change or grant
+level: high
+tags:
+  - attack.persistence
+  - attack.privilege_escalation
+  - attack.t1098
+  - attack.t1136

@@ -1,0 +1,22 @@
+title: Zimbra Account Locked Out
+id: rule-zimbra-account-lockout
+description: >-
+  Zimbra refused a login because the account is locked out after too many
+  failed passwords (zimbraPasswordLockoutEnabled): someone is guessing that
+  mailbox's password, or a device keeps trying an old one (T1110).
+logsource:
+  product: zimbra
+  service: audit
+detection:
+  selection:
+    event.action:
+      - login_failed
+      - admin_login_failed
+    zimbra.reason|contains: lockout
+  condition: selection
+suppression:
+  timewindow: 3600
+level: medium
+tags:
+  - attack.credential_access
+  - attack.t1110
