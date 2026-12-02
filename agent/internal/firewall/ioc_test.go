@@ -38,6 +38,23 @@ func TestSetIOCsFiltersThroughTheGuardAndSplitsFamilies(t *testing.T) {
 	}
 }
 
+func TestSetIOCsDropsTheHostsOwnAddress(t *testing.T) {
+	stubSelf(t, "103.204.15.5/24")
+	eng := New(Options{Enabled: true, DryRun: true, ServerURL: "https://192.0.2.10",
+		StatePath: filepath.Join(t.TempDir(), "fw.json")})
+	res, err := eng.SetIOCs([]string{"103.204.15.5/32", "103.204.15.250"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || len(res.Rejected) != 1 || !strings.Contains(res.Rejected[0], "103.204.15.5/32") {
+		t.Fatalf("applied %d rejected %v", res.Applied, res.Rejected)
+	}
+	planned := strings.Join(eng.backend.(*NoopBackend).PlannedCommands(), "\n")
+	if strings.Contains(planned, "103.204.15.5/32") {
+		t.Fatalf("the host's own address reached the backend:\n%s", planned)
+	}
+}
+
 func TestSetIOCsOnADisabledFirewallIsUnsupported(t *testing.T) {
 	eng := New(Options{Enabled: false, StatePath: filepath.Join(t.TempDir(), "fw.json")})
 	if _, err := eng.SetIOCs([]string{"45.33.32.156"}); !errors.Is(err, ErrIOCUnsupported) {
