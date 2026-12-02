@@ -234,6 +234,8 @@ export interface AlertContext {
   correlation_type?: string
   correlation_rules?: string[]
   matched_fields?: Record<string, unknown>
+  /** whitelist entries (mode protect) that this alert's IoCs matched */
+  trusted_ioc?: { value: string; matched: string; mode: string; reason: string }[]
 }
 
 export interface AlertDetail extends Alert {

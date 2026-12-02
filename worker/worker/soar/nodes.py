@@ -188,6 +188,12 @@ async def _queue_agent_task(ctx: dict, hostname: str, group_id: str, op: str, ta
         )).scalar_one_or_none()
         if not agent:
             raise NodeError(f"no online agent named {hostname!r} in group {group_id!r}")
+        if op == "block_ip":  # the agent task firewalls the address: a trusted IoC gets none
+            from worker import ip_iocs
+            _, refused = await ip_iocs.split_trusted(db, [task_params["ip"]], group_id)
+            if refused:
+                raise NodeError(f"{task_params['ip']} is whitelisted ({refused[task_params['ip']]}): "
+                                "it is never blocked automatically")
         task = AgentTask(agent_id=agent.id, task_type=op, params=task_params, status="pending")
         db.add(task)
         if op in ("isolate_host", "unisolate_host"):
@@ -662,7 +668,7 @@ async def _block_ip_ioc(value: str, params: dict, ctx: dict, run_id: str, label:
     """The alert's group drops the address (group policy ip_ioc "block") on the
     agents' next sync; automation never blocks private or special address space."""
     from sqlalchemy import text
-    from worker.ip_iocs import IP_BLOCK_SEQ_LOCK, UPSERT_SQL, IPError, normalize
+    from worker.ip_iocs import IP_BLOCK_SEQ_LOCK, UPSERT_SQL, IPError, normalize, trusted, trusted_entries
     try:
         cidr = normalize(value)
     except IPError as exc:
@@ -670,6 +676,9 @@ async def _block_ip_ioc(value: str, params: dict, ctx: dict, run_id: str, label:
     group = _trigger(ctx).get("group_id") or "default"
     expires = _expiry(params)
     async with AsyncSessionLocal() as db:
+        covered = trusted(cidr, await trusted_entries(db, group))
+        if covered:
+            raise NodeError(f"{cidr} is whitelisted ({covered}): it is never blocked automatically")
         await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": IP_BLOCK_SEQ_LOCK})
         res = await db.execute(text(UPSERT_SQL), {"cidr": cidr, "group": group, "source": "soar",
                                                   "reason": f"SOAR run {run_id}: {label}"[:500],

@@ -1,5 +1,6 @@
 # worker/worker/alert_manager.py
 import json
+import time
 import uuid
 import structlog
 from datetime import datetime, timezone
@@ -142,6 +143,80 @@ async def _is_suppressed(
     return False
 
 
+def _whitelist_candidates(source_ip: str | None, fields: dict) -> list[str]:
+    """Every IP, domain, URL and hash of the alert that a whitelist entry may cover."""
+    from worker.case_grouping import _DEST_IP_FIELDS, _DOMAIN_FIELDS, _HASH_FIELDS, _HASH_RE, _URL_FIELDS
+
+    found: list[str] = [source_ip] if source_ip else []
+    for name in (*_DEST_IP_FIELDS, *_DOMAIN_FIELDS, *_URL_FIELDS):
+        value = fields.get(name)
+        if value:
+            found.append(str(value))
+    for name in _HASH_FIELDS:
+        found.extend(_HASH_RE.findall(str(fields.get(name) or "")))
+    hashes = ",".join(pair.partition("=")[2] for pair in str(fields.get("Hashes") or "").split(",")
+                      if pair.partition("=")[0].strip().upper() != "IMPHASH")  # Sysmon: not the import hash
+    found.extend(_HASH_RE.findall(hashes))
+    return list(dict.fromkeys(found))
+
+
+# Every alert reads the whitelist: a short cache keeps that off the database. A new
+# or removed entry takes up to this long to reach alert creation.
+_WHITELIST_TTL = 30.0
+_whitelist_cache: dict[str, tuple[float, list]] = {}
+
+
+async def _load_whitelist(group_id: str) -> list:
+    from worker import ioc_whitelist
+    hit = _whitelist_cache.get(group_id)
+    if hit and time.monotonic() - hit[0] < _WHITELIST_TTL:
+        return hit[1]
+    async with AsyncSessionLocal() as db:
+        entries = await ioc_whitelist.load(db, group_id)
+    _whitelist_cache[group_id] = (time.monotonic(), entries)
+    return entries
+
+
+async def _count_whitelist_hits(hits: list) -> None:
+    """Per entry, how many alerts it touched (the rule quality view of a whitelist)."""
+    from sqlalchemy import text
+    now = datetime.now(timezone.utc)
+    async with AsyncSessionLocal() as db:
+        for entry_id in {e.id for e, _ in hits}:
+            await db.execute(text("UPDATE ioc_whitelist SET hit_count = hit_count + 1, last_hit_at = :now "
+                                  "WHERE id = :id"), {"now": now, "id": uuid.UUID(entry_id)})
+        await db.commit()
+
+
+async def _whitelist_hits(group_id: str, source_ip: str | None, fields: dict) -> list:
+    """[(entry, matched value)] for the alert's IoCs. Never raises: a failed read
+    must not hide an alert, so the alert is created as if nothing were trusted."""
+    from worker import ioc_whitelist
+    try:
+        candidates = _whitelist_candidates(source_ip, fields)
+        if not candidates:
+            return []
+        entries = await _load_whitelist(group_id)
+        hits, seen = [], set()
+        for value in candidates:
+            entry = ioc_whitelist.match(value, entries)
+            if entry is not None and (entry.id, value) not in seen:
+                seen.add((entry.id, value))
+                hits.append((entry, value))
+        return hits
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ioc_whitelist_check_failed", error=str(exc))
+        return []
+
+
+def _trusted_context(context: dict, hits: list) -> dict:
+    """The alert's context plus the protect entries its IoCs matched (shown as "trusted")."""
+    if hits:
+        context["trusted_ioc"] = [{"value": e.value, "matched": v, "mode": e.mode, "reason": e.reason}
+                                  for e, v in hits]
+    return context
+
+
 async def create_alert(
     rule_match: dict,
     event_id: uuid.UUID | None,
@@ -159,6 +234,16 @@ async def create_alert(
     fields = {**(event_fields or {}), **(rule_match.get("matched_fields") or {})}
 
     if await _is_suppressed(group_id, source_ip, hostname, user, rule_match["title"]):
+        return None
+
+    trusted_hits = await _whitelist_hits(group_id, source_ip, fields)
+    silenced = [(e, v) for e, v in trusted_hits if e.mode == "silence"]
+    if silenced:
+        try:  # only hidden alerts are counted: a busy protect entry would be a row write per alert
+            await _count_whitelist_hits(silenced)
+        except Exception as exc:  # noqa: BLE001 — counting must never decide whether an alert exists
+            log.warning("ioc_whitelist_hit_count_failed", error=str(exc))
+        log.info("alert_whitelisted", rule=rule_match["title"], values=[v for _, v in silenced])
         return None
 
     # Deduplication: bump duplicate_count on existing open alert instead of creating new one
@@ -204,7 +289,7 @@ async def create_alert(
             hostname=hostname,
             mitre_techniques=techniques,
             kill_chain_stage=stage_for_techniques(techniques) if techniques else None,
-            context=alert_context(rule_match),
+            context=_trusted_context(alert_context(rule_match), trusted_hits),
         )
         db.add(alert)
         await db.flush()

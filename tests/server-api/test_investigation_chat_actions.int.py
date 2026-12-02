@@ -650,3 +650,15 @@ async def test_es_index_and_delete_ioc(monkeypatch):
     assert fake.calls[-1][:2] == ("DELETE", "/alert_iocs/_doc/abc")
     fake.delete_status = 404
     assert await es_client.delete_ioc("abc") is False
+
+
+async def test_block_ip_refuses_a_whitelisted_address(act):
+    from app.models.models import IocWhitelist
+    async with act.sessions() as db:
+        db.add(IocWhitelist(ioc_type="ip", value="45.33.32.156", group_id="blue"))
+        await db.commit()
+    a = str(act.agents["blue-host"])
+    aid = await propose(act, "block_ip", {"agent_ids": [a], "ip": "45.33.32.156", "duration_seconds": 3600, "reason": "x"})
+    r = await decide(act, aid)
+    assert r.json()["action"]["status"] == "failed" and "whitelisted" in r.json()["action"]["error"]
+    assert await tasks(act) == []

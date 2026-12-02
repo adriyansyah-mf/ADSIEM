@@ -95,8 +95,12 @@ async def run_case_node(node: dict[str, JsonValue], params: dict[str, JsonValue]
         if not selected_ips <= available_ips:
             raise NodeError("IP selection contains indicators outside the linked evidence")
         pairs = sorted({(a.agent_id, ip) for a in evidence if a.agent_id for ip in a.ips if ip in selected_ips})
+        # a whitelisted IoC gets no agent task either: the task is what firewalls it on the host
+        allowed, whitelisted = await ip_iocs.split_trusted(db, sorted({ip for _, ip in pairs}), case.group_id)
+        pairs = [(agent, ip) for agent, ip in pairs if ip in allowed]
         if not pairs:
-            raise NodeError("No linked IP/agent pairs in the selected evidence")
+            raise NodeError("No linked IP/agent pairs in the selected evidence"
+                            + (f" (whitelisted: {', '.join(sorted(whitelisted))})" if whitelisted else ""))
         if len(pairs) > options.max_pairs:
             raise NodeError(f"Selection has {len(pairs)} pairs; maximum is {options.max_pairs}")
         agents = (await db.execute(select(Agent).where(
@@ -154,10 +158,11 @@ async def run_case_node(node: dict[str, JsonValue], params: dict[str, JsonValue]
                             content=f"SOAR run {context.run.id}: queued {len(task_ids)} IP block tasks; "
                                     f"reused {len(reused_ids)} existing tasks. Await agent execution results. "
                                     f"IP Blocklist: {len(listed)} listed until expiry"
-                                    + (f", not listed: {', '.join(refused)}." if refused else ".")))
+                                    + (f", not listed (whitelisted or not blockable): {', '.join(refused)}." if refused else ".")))
         await db.commit()
         return NodeResult("queued", {"case_id": str(case.id), "task_ids": task_ids + reused_ids,
                                      "queued_count": len(task_ids), "reused_count": len(reused_ids),
                                      "execution_status": "check_agent_tasks",
+                                     "whitelisted": whitelisted,
                                      "blocklist": {"listed": listed, "not_listed": refused,
                                                    "expires_at": expires.isoformat()}})

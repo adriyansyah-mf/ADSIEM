@@ -175,3 +175,15 @@ async def test_dashboard_validates_and_scopes(env):
     assert [a[1] for a in env.audits] == ["ip_block.add", "ip_block.add", "ip_block.remove"]
     r = await env.api.post("/api/ip-blocks/bulk", json={"action": "block", "values": ["9.9.9.9", "0.0.0.0"]})
     assert r.json()["done"] == 1 and r.json()["errors"][0]["value"] == "0.0.0.0"
+
+
+async def test_a_whitelisted_ioc_cannot_be_blocked_by_hand(env):
+    from app.models.models import IocWhitelist
+    env.user = env.make_user(role="admin", group="blue", perms=("agents:manage", "alerts:read"))
+    async with env.sessions() as db:
+        db.add(IocWhitelist(ioc_type="ip", value=EVIL, group_id="blue"))
+        await db.commit()
+    for value in (EVIL, "45.33.32.0/24"):  # the host itself, and a network that holds it
+        r = await env.api.post("/api/ip-blocks", json={"value": value})
+        assert r.status_code == 422 and "whitelisted" in r.json()["detail"], r.text
+    assert (await env.api.post("/api/ip-blocks", json={"value": "8.8.4.4"})).status_code == 201

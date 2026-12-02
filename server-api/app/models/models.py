@@ -1010,6 +1010,26 @@ class SyslogSource(Base):
     created_by    = Column(UUID(as_uuid=True))
     created_at    = Column(DateTime(timezone=True), default=now_utc)
 
+class IocWhitelist(Base):
+    """A trusted IoC (ip, cidr, domain, sha256) for one group or every group ("*").
+    Mode protect: alerts stay visible, the IoC is never blocked automatically;
+    silence: no alert either (worker/ioc_whitelist.py has the matching)."""
+    __tablename__ = "ioc_whitelist"
+    __table_args__ = (UniqueConstraint("group_id", "ioc_type", "value", name="uq_ioc_whitelist_entry"),)
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ioc_type    = Column(String(10), nullable=False)   # ip | cidr | domain | sha256
+    value       = Column(String(255), nullable=False)  # canonical (ioc_whitelist.normalize_entry)
+    mode        = Column(String(10), nullable=False, default="protect", server_default="protect")
+    reason      = Column(Text, nullable=False, default="", server_default="")
+    group_id    = Column(String(100), nullable=False, default="default")
+    is_active   = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_by  = Column(UUID(as_uuid=True))
+    created_at  = Column(DateTime(timezone=True), default=now_utc)
+    expires_at  = Column(DateTime(timezone=True))  # NULL = never
+    hit_count   = Column(BigInteger, nullable=False, default=0, server_default="0")
+    last_hit_at = Column(DateTime(timezone=True))
+
+
 class ShiftHandover(Base):
     __tablename__ = "shift_handovers"
     id           = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

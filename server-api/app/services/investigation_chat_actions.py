@@ -494,6 +494,10 @@ async def _block_ip(run: _Run) -> dict:
     missing = sorted(set(ids) - {a.id for a in agents})
     if missing:
         raise ActionFailed(f"agent {', '.join(map(str, missing))} is not in this case's group")
+    from worker import ip_iocs
+    _, whitelisted = await ip_iocs.split_trusted(run.db, [str(ip)], run.group)
+    if whitelisted:
+        raise ActionFailed(f"{ip} is whitelisted ({whitelisted[str(ip)]}): it is never blocked automatically")
     params = {"ip": str(ip), "duration_seconds": duration, "case_id": str(run.case_id)}
     tasks = [await _task(run, a, "block_ip", dict(params)) for a in agents]
     hosts = [a.hostname for a in agents]

@@ -23,7 +23,7 @@ import structlog
 from sqlalchemy import text
 
 from worker.database import AsyncSessionLocal
-from worker.ip_iocs import ALL_GROUPS, IP_BLOCK_SEQ_LOCK, UPSERT_SQL, IPError, normalize
+from worker.ip_iocs import ALL_GROUPS, IP_BLOCK_SEQ_LOCK, UPSERT_SQL, IPError, normalize, trusted, trusted_entries
 from worker.settings_cache import get_setting
 
 log = structlog.get_logger()
@@ -75,6 +75,8 @@ async def fetch(client: httpx.AsyncClient | None = None) -> list[str]:
 async def apply(db, exits: list[str], now: datetime) -> int:
     """Upserts every exit under the blocklist's sequence lock. Commits."""
     expires = now + ENTRY_TTL
+    entries = await trusted_entries(db, ALL_GROUPS)  # a trusted address is not blocked, even as an exit node
+    exits = [c for c in exits if not trusted(c, entries)]
     await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": IP_BLOCK_SEQ_LOCK})
     params = [{"cidr": c, "group": ALL_GROUPS, "source": SOURCE, "reason": REASON, "alert": None,
                "expires": expires} for c in exits]

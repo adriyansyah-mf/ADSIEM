@@ -51,6 +51,8 @@ class FakeDB:
         self.calls, self.committed, self.rowcount = [], False, rowcount
 
     async def execute(self, stmt, params=None):
+        if "FROM ioc_whitelist" in str(stmt):  # no whitelist entries: not one of the calls under test
+            return []
         self.calls.append((str(stmt), params))
         return type("R", (), {"rowcount": self.rowcount})()
 
