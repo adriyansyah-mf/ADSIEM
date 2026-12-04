@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import { ChevronDown, ChevronRight, Loader2, Play } from 'lucide-react'
 import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
 import { api } from '@/api/client'
+import { formatBytes, hostLink } from '@/pages/network/shared'
 
 // Search the stored logs for an indicator, or run a rule over them
 // (server-api/app/api/routes/retro_hunts.py, worker/worker/retro_hunt.py).
@@ -15,6 +17,13 @@ interface HostHit {
   first_seen: string | null
   last_seen: string | null
   samples: { event_id: string; log_type: string; created_at: string; line: string }[]
+}
+
+/** An address that exchanged traffic with an IP IOC (network flows). */
+interface FlowPeer {
+  group_id: string; peer_ip: string; hostname: string | null; agent_id: string | null
+  bytes_to_ioc: number; bytes_from_ioc: number; flows: number
+  first_seen: string | null; last_seen: string | null; services: string[]
 }
 
 interface RuleMatch {
@@ -41,7 +50,10 @@ interface RetroHunt {
   hosts: number
   alerts_created: number
   truncated: boolean
-  results: { hosts?: HostHit[]; matches?: RuleMatch[]; log_types?: string[] | null } | null
+  results: {
+    hosts?: HostHit[]; matches?: RuleMatch[]; log_types?: string[] | null
+    flows?: { matched: number; peers: FlowPeer[] }; flows_error?: string
+  } | null
   error: string | null
   created_at: string
   finished_at: string | null
@@ -87,9 +99,28 @@ function Detail({ h }: { h: RetroHunt }) {
   if (h.status !== 'done') return <p className="text-xs cv-muted">Searching the stored logs…</p>
   if (h.kind === 'ioc') {
     const hosts = h.results?.hosts ?? []
-    if (!hosts.length) return <p className="text-xs text-emerald-400">Not seen in the last {h.days} days.</p>
+    const peers = h.results?.flows?.peers ?? []
+    const flowNote = h.ioc_type !== 'ip' ? null
+      : h.results?.flows_error ? <p className="text-xs cv-muted">Network flows could not be searched: {h.results.flows_error}</p>
+        : !h.results?.flows ? null
+          : !peers.length ? <p className="text-xs text-emerald-400">No network flow to or from it in the last {h.days} days.</p>
+            : <div className="space-y-1">
+              <p className="text-xs"><b>Network flows</b> <span className="cv-muted">· {peers.length} address{peers.length === 1 ? '' : 'es'} exchanged traffic with it</span></p>
+              {peers.map(p => (
+                <div key={`${p.group_id}-${p.peer_ip}`} className="flex flex-wrap gap-x-3 text-xs pl-3 border-l border-border">
+                  <Link className="font-mono" to={hostLink(p.peer_ip, `?hours=720`)}>{p.peer_ip}</Link>
+                  {p.hostname && <b>{p.hostname}</b>}
+                  <span className="cv-muted">sent {formatBytes(p.bytes_to_ioc)} · received {formatBytes(p.bytes_from_ioc)} · {p.flows.toLocaleString()} flows</span>
+                  {p.services.length > 0 && <span className="cv-muted font-mono">{p.services.join(', ')}</span>}
+                  <span className="cv-muted">first {when(p.first_seen)} · last {when(p.last_seen)}</span>
+                </div>
+              ))}
+            </div>
+    if (!hosts.length) return <div className="space-y-3">
+      <p className="text-xs text-emerald-400">Not seen in the stored logs of the last {h.days} days.</p>{flowNote}</div>
     return (
       <div className="space-y-3">
+        {flowNote}
         {hosts.map(host => (
           <div key={host.agent_id ?? host.hostname} className="space-y-1">
             <div className="flex flex-wrap gap-x-3 text-xs">

@@ -13,6 +13,11 @@ is an implant, and find what else it has done.
   interval, bytes up versus down, ports, protocol, first and last seen.
   Implants beacon at a fixed interval with jitter, small and regular
   requests, and long sleep gaps.
+- `network_flows` on the destination IP and on the host's address: what the
+  routers and firewalls saw (NetFlow), including devices without an agent.
+  Peers, bytes each way, services, country and network, first and last flow.
+  A `[NetFlow] Beaconing` alert already gives the interval and its regularity;
+  `network_overview` lists other beaconing or threat-intel hits on the network.
 - `pivot_ioc` / `known_malware_lookup` on the destination IP and domain,
   plus threat-intel enrichment in the alert. Newly registered domains,
   dynamic DNS, odd TLDs and bare IPs on 443 without SNI are signals.
@@ -33,7 +38,9 @@ is an implant, and find what else it has done.
 
 ## 3. Scope
 - The same destination, hash or JA3/SNI from other hosts (`search_events`
-  across the fleet, `correlate_entity`).
+  across the fleet, `correlate_entity`). For the destination IP,
+  `network_flows` lists every internal address that talked to it, with or
+  without an agent.
 - What the implant did: child processes, files written, logons from the
   host after the beacon started.
 

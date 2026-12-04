@@ -3,7 +3,7 @@ import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { WhitelistButton } from '@/components/WhitelistButton'
 import { CanvasHeader, CanvasPage, Chip, KpiStrip, severityTone } from '@/components/canvas/Canvas'
 import {
-  FilterRow, FlowTable, SOURCE_LABEL, Timeline, TopList, ago, flag, formatBytes, hostLink, num, service, useDetections,
+  FilterRow, FlowTable, SOURCE_LABEL, Timeline, TopList, agentLink, ago, flag, formatBytes, hostLink, hostnameOf, num, service, useDetections,
   useExporters, useFilters, useFlows, useSummary, useTabs, windowLabel,
 } from './shared'
 
@@ -26,6 +26,12 @@ export default function NetworkHostPage() {
   const asRemote = items.find(f => f.remote_ip === ip)
   const listed = items.find(f => f.ioc_ip === ip)
   const internal = items.length ? !asRemote : null
+  const agentMap = { ...out?.agents, ...inn?.agents, ...flows.data?.agents }
+  const self = agentMap[ip] ?? []
+  const named = (r: { key: string | number }) => {
+    const host = hostnameOf(agentMap, String(r.key))
+    return host ? `${r.key} · ${host}` : String(r.key)
+  }
   const refresh = () => { void sent.refetch(); void received.refetch(); void flows.refetch(); void detections.refetch() }
 
   return <CanvasPage>
@@ -33,6 +39,7 @@ export default function NetworkHostPage() {
       sub={<>{internal === null ? 'Address' : internal ? 'Internal address' : <>External address
         {asRemote?.remote_country && <> in <span aria-hidden="true">{flag(asRemote.remote_country)} </span>{asRemote.remote_country_name ?? asRemote.remote_country}</>}
         {asRemote?.remote_org && <> · {asRemote.remote_org} (AS{asRemote.remote_asn})</>}</>}
+        {self.length > 0 && <> · agent {self.map((a, i) => <span key={a.id}>{i ? ', ' : ''}<Link to={agentLink(a)}>{a.hostname}</Link></span>)}</>}
         {' '}· what it sent, what reached it, and its flow alerts, {windowLabel(filters.hours)}</>}
       actions={<>
         <Link className="cv-btn" to={`/network-flows${query}`}><ArrowLeft size={14} /> Overview</Link>
@@ -67,9 +74,9 @@ export default function NetworkHostPage() {
             {inn ? <Timeline rows={inn.timeline} interval={inn.interval} height={150} /> : <p className="cv-empty">Loading…</p>}
           </section>
           <div className="netflow-grid">
-            <TopList title="Talks to" note="bytes sent" rows={out?.destinations ?? []} href={r => hostLink(String(r.key), query)} />
+            <TopList title="Talks to" note="bytes sent" rows={out?.destinations ?? []} href={r => hostLink(String(r.key), query)} label={named} />
             <TopList title="Services it uses" note="click to filter" rows={out?.ports ?? []} label={r => service(r.proto, r.key)} onPick={r => set({ port: String(r.key) })} />
-            <TopList title="Reached by" note="bytes received" rows={inn?.sources ?? []} href={r => hostLink(String(r.key), query)} />
+            <TopList title="Reached by" note="bytes received" rows={inn?.sources ?? []} href={r => hostLink(String(r.key), query)} label={named} />
             <TopList title="Services it answers" note="click to filter" rows={inn?.ports ?? []} label={r => service(r.proto, r.key)} onPick={r => set({ port: String(r.key) })} />
           </div>
         </div>
@@ -94,7 +101,7 @@ export default function NetworkHostPage() {
       </div>
 
       <div className="cv-h3row"><h3 className="cv-h3">Largest conversations</h3><span className="cv-muted cv-small">{flows.data ? `${num(flows.data.total)} conversation-minutes` : ''}</span></div>
-      <FlowTable rows={flows.data?.items ?? []} loading={flows.isLoading} error={flows.isError} />
+      <FlowTable rows={flows.data?.items ?? []} agents={agentMap} loading={flows.isLoading} error={flows.isError} />
     </div>
   </CanvasPage>
 }

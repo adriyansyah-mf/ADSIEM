@@ -22,6 +22,7 @@ import AiFeedbackWidget from '@/components/AiFeedbackWidget'
 import AiInvestigationPanel from '@/components/AiInvestigationPanel'
 import CaseTasks from '@/components/CaseTasks'
 import IncidentReportButton from '@/components/reports/IncidentReportButton'
+import NetworkActivity, { flowIps } from '@/components/NetworkActivity'
 
 type CaseTab = 'timeline' | 'evidence' | 'context' | 'tasks' | 'ai' | 'response'
 const CASE_TABS: readonly { readonly key: CaseTab; readonly label: string }[] = [
@@ -349,6 +350,11 @@ export default function CaseDetailPage() {
                 </div>}
               </section>
             )}
+            <NetworkActivity since={caseData.created_at} ips={flowIps([
+              ...(timeline?.items ?? []).filter(item => item.type === 'alert' && item.is_this_case).map(item => item.source_ip),
+              ...iocEntries.flatMap(([, val]) => Array.isArray(val) ? val : [val]),
+              ...campaign.keys.map(k => k.replace(/^ip[:=]/i, '')),
+            ])} />
             {searchResults.length > 0 && (
               <section className="cw-card">
                 <div className="cw-card__head"><h2>Search intel</h2></div>

@@ -4,7 +4,7 @@ import { CanvasHeader, CanvasPage, Chip, KpiStrip, severityTone } from '@/compon
 import { useAuthStore } from '@/stores/auth'
 import { WhitelistButton } from '@/components/WhitelistButton'
 import {
-  DIRECTION_LABEL, FilterRow, SOURCE_LABEL, STALE_MS, Timeline, TopList, ago, flag, formatBytes, hostLink, num, ruleLine,
+  DIRECTION_LABEL, FilterRow, SOURCE_LABEL, STALE_MS, Timeline, TopList, ago, flag, formatBytes, hostLink, hostnameOf, num, ruleLine,
   service, useDetections, useExporters, useFilters, useSummary, useTabs, windowLabel,
 } from './shared'
 
@@ -21,6 +21,10 @@ export default function NetworkOverviewPage() {
   const exporterList = exporters.data?.exporters ?? []
   const stale = exporterList.filter(x => !x.last_seen || Date.now() - new Date(x.last_seen).getTime() > STALE_MS)
   const refresh = () => { void summary.refetch(); void detections.refetch(); void exporters.refetch() }
+  const named = (r: { key: string | number }) => {
+    const host = hostnameOf(s?.agents, String(r.key))
+    return host ? `${r.key} · ${host}` : String(r.key)
+  }
 
   return <CanvasPage>
     <CanvasHeader title="Network flows" tabs={tabs}
@@ -52,8 +56,8 @@ export default function NetworkOverviewPage() {
               {s ? <Timeline rows={s.timeline} interval={s.interval} /> : <p className="cv-empty">Loading…</p>}
             </section>
             <div className="netflow-grid">
-              <TopList title="Top sources" note="by bytes sent" rows={s?.sources ?? []} href={r => hostLink(String(r.key), query)} />
-              <TopList title="Top destinations" note="by bytes received" rows={s?.destinations ?? []} href={r => hostLink(String(r.key), query)} />
+              <TopList title="Top sources" note="by bytes sent" rows={s?.sources ?? []} href={r => hostLink(String(r.key), query)} label={named} />
+              <TopList title="Top destinations" note="by bytes received" rows={s?.destinations ?? []} href={r => hostLink(String(r.key), query)} label={named} />
               <TopList title="Top services" note="click to filter" rows={s?.ports ?? []} label={r => service(r.proto, r.key)} onPick={r => set({ port: String(r.key) })} />
               <TopList title="Direction" note="click to filter" rows={s?.directions ?? []} label={r => DIRECTION_LABEL[String(r.key)] ?? String(r.key)} onPick={r => set({ direction: String(r.key) })} />
               <TopList title="Countries" note="of the remote end · click to filter" rows={s?.countries ?? []}

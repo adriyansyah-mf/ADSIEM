@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,5 +162,27 @@ func TestConfigStatusIsSentEvenWhenEmpty(t *testing.T) {
 	b, _ = json.Marshal(HeartbeatRequest{AgentID: "a", Status: "stopping"})
 	if strings.Contains(string(b), "config_") {
 		t.Fatalf("stopping heartbeat carries a config status: %s", b)
+	}
+}
+
+func TestHostAddressesSkipsLocalOnlyAddresses(t *testing.T) {
+	orig := listAddrs
+	defer func() { listAddrs = orig }()
+	cidr := func(s string) net.Addr {
+		ip, n, err := net.ParseCIDR(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.IP = ip
+		return n
+	}
+	listAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{cidr("127.0.0.1/8"), cidr("::1/128"), cidr("fe80::1/64"), cidr("2001:db8::5/64"),
+			cidr("192.168.1.20/24"), cidr("169.254.3.4/16"), cidr("192.168.1.20/24"), cidr("10.8.0.2/32")}, nil
+	}
+	got := hostAddresses()
+	want := []string{"192.168.1.20", "10.8.0.2", "2001:db8::5"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("hostAddresses() = %v, want %v", got, want)
 	}
 }

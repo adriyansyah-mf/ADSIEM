@@ -337,6 +337,12 @@ async def heartbeat(
         or previous.get("attempts") != update_status["attempts"]))
     reported_update = {"update_status": update_status, "update_status_at": now} if update_status else {}
     isolation = await _reported_isolation(db, agent, body.isolated, now)
+    from app.core import request_context
+    from app.services.agent_addresses import heartbeat_addresses
+    addresses = heartbeat_addresses(body.addresses, request_context.current().get("ip"))
+    stale = agent.ip_addresses_at is None or (now - agent.ip_addresses_at).total_seconds() > 3600
+    if addresses != (agent.ip_addresses or []) or stale:
+        evidence |= {"ip_addresses": addresses, "ip_addresses_at": now}
     await db.execute(
         update(Agent).where(Agent.id == agent.id)
         .values(status="online", last_seen_at=now, version=body.version, stop_reason=None,

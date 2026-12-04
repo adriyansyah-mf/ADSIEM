@@ -6,6 +6,12 @@ that saw it gets one alert ("seen in past logs") with first and last
 sighting, count and sample lines. That answers the first question about a new
 IOC: has it already been here?
 
+An IP is also searched for in the network flows (NetFlow/IPFIX summaries,
+netflow-*): every address that exchanged traffic with it gets one alert
+("seen in past network flows") with bytes, services and first/last flow, named
+after the agent that has that address when one does. Flows see hosts that send
+no logs at all (phones, printers, servers without an agent).
+
 A rule retro-hunt runs one Sigma rule over the stored events its logsource
 covers (paged through an Elasticsearch point in time, capped). The result is
 a report of what the rule would have caught, and alerts too when asked.
@@ -32,6 +38,8 @@ log = structlog.get_logger()
 
 POLL_SECONDS = 15
 MAX_HOSTS = 50          # host buckets per IOC
+MAX_FLOW_PEERS = 50     # addresses that talked with an IP IOC
+NETFLOW_INDEX = "netflow-*"   # worker/netflow/store.py
 SAMPLES_PER_HOST = 3
 RULE_PAGE = 1000
 RULE_MAX_SCANNED = 200_000
@@ -137,8 +145,20 @@ async def run_ioc(client: httpx.AsyncClient, hunt: RetroHunt) -> dict:
         for host in hosts:
             if await _alert_ioc(hunt, host):
                 alerts += 1
+    results: dict = {"hosts": hosts}
+    truncated = len(buckets) >= MAX_HOSTS
+    if hunt.ioc_type == "ip":
+        try:
+            flows = await run_flows(client, hunt)
+        except Exception as exc:  # noqa: BLE001 — the log results stand on their own
+            log.warning("retro_hunt_flows_failed", hunt=str(getattr(hunt, "id", "")), error=str(exc))
+            results["flows_error"] = str(exc)[:300]
+        else:
+            results["flows"] = {"matched": flows["matched"], "peers": flows["peers"]}
+            alerts += flows["alerts_created"]
+            truncated = truncated or flows["truncated"]
     return {"matched": total, "hosts": len(hosts), "alerts_created": alerts,
-            "truncated": len(buckets) >= MAX_HOSTS, "results": {"hosts": hosts}}
+            "truncated": truncated, "results": results}
 
 
 async def _alert_ioc(hunt: RetroHunt, host: dict) -> bool:
@@ -160,6 +180,127 @@ async def _alert_ioc(hunt: RetroHunt, host: dict) -> bool:
         agent_id=uuid.UUID(host["agent_id"]) if host["agent_id"] else None,
         group_id=host["group_id"] if host["group_id"] != "*" else "default",
         source_ip=hunt.ioc_value if hunt.ioc_type == "ip" else None, hostname=host["hostname"],
+    )
+    return alert_id is not None
+
+
+# ─── IP IOCs in network flows ─────────────────────────────────────
+
+def flow_query(ip: str, group_id: str, days: int, now: datetime | None = None) -> dict:
+    """Flow summaries with the address at either end (or as a post-NAT address),
+    split by which side it was on, per peer."""
+    since = _since(days, now)
+    filters: list[dict] = [{"range": {"@timestamp": {"gte": since}}}]
+    if group_id and group_id != "*":
+        filters.append({"term": {"group_id": group_id}})
+    side = lambda *fields: {"bool": {"should": [{"term": {f: ip}} for f in fields],  # noqa: E731
+                                     "minimum_should_match": 1}}
+    peer = lambda field: {"multi_terms": {"terms": [{"field": "group_id"}, {"field": field}],  # noqa: E731
+                                         "size": MAX_FLOW_PEERS, "order": {"bytes": "desc"}},
+                          "aggs": {"bytes": {"sum": {"field": "bytes"}}, "flows": {"sum": {"field": "flows"}},
+                                   "first": {"min": {"field": "@timestamp"}}, "last": {"max": {"field": "@timestamp"}},
+                                   "ports": {"terms": {"field": "port", "size": 5, "order": {"bytes": "desc"}},
+                                             "aggs": {"bytes": {"sum": {"field": "bytes"}},
+                                                      "proto": {"terms": {"field": "proto", "size": 1}}}}}}
+    return {"size": 0, "track_total_hits": True,
+            "query": {"bool": {"filter": [*filters, side("src_ip", "dst_ip", "nat_src_ip", "nat_dst_ip")]}},
+            "aggs": {"to_ioc": {"filter": side("dst_ip", "nat_dst_ip"), "aggs": {"peers": peer("src_ip")}},
+                     "from_ioc": {"filter": side("src_ip", "nat_src_ip"), "aggs": {"peers": peer("dst_ip")}}}}
+
+
+def flow_peers(ip: str, resp: dict) -> list[dict]:
+    """One row per (group, address) that exchanged traffic with the IOC, both
+    directions merged, largest first."""
+    merged: dict[tuple, dict] = {}
+    aggs = resp.get("aggregations") or {}
+    for direction in ("to_ioc", "from_ioc"):
+        for b in (aggs.get(direction) or {}).get("peers", {}).get("buckets", []):
+            group, peer = str(b["key"][0]), str(b["key"][1])
+            if peer == ip:
+                continue
+            row = merged.setdefault((group, peer), {"group_id": group, "peer_ip": peer, "bytes_to_ioc": 0,
+                                                    "bytes_from_ioc": 0, "flows": 0, "first_seen": None,
+                                                    "last_seen": None, "services": []})
+            row["bytes_to_ioc" if direction == "to_ioc" else "bytes_from_ioc"] += int(b["bytes"]["value"] or 0)
+            row["flows"] += int(b["flows"]["value"] or 0)
+            first, last = b["first"].get("value_as_string"), b["last"].get("value_as_string")
+            row["first_seen"] = min(filter(None, (row["first_seen"], first)), default=None)
+            row["last_seen"] = max(filter(None, (row["last_seen"], last)), default=None)
+            for p in b["ports"]["buckets"]:
+                proto = (p.get("proto", {}).get("buckets") or [{"key": ""}])[0]["key"]
+                service = f"{proto}/{p['key']}" if p["key"] else str(proto)
+                if service not in row["services"]:
+                    row["services"].append(service)
+    return sorted(merged.values(), key=lambda r: r["bytes_to_ioc"] + r["bytes_from_ioc"], reverse=True)
+
+
+async def _agents_by_ip(ips: list[str]) -> dict[str, str]:
+    """address -> hostname of the agent reporting it (server-api services/agent_addresses.py)."""
+    if not ips:
+        return {}
+    from sqlalchemy.dialects.postgresql import array
+    async with AsyncSessionLocal() as db:
+        rows = (await db.execute(select(Agent.id, Agent.hostname, Agent.ip_addresses)
+                                 .where(Agent.ip_addresses.has_any(array(ips))))).all()
+    out: dict[str, str] = {}
+    for agent_id, hostname, addresses in rows:
+        for a in addresses or []:
+            if a in ips:
+                out.setdefault(a, hostname)
+                out.setdefault(f"id:{a}", str(agent_id))
+    return out
+
+
+async def run_flows(client: httpx.AsyncClient, hunt: RetroHunt) -> dict:
+    """The IP IOC in the flow summaries; nothing when the flow indices are missing."""
+    resp = await client.post(f"/{NETFLOW_INDEX}/_search",
+                             params={"ignore_unavailable": "true", "allow_no_indices": "true"},
+                             json=flow_query(hunt.ioc_value, hunt.group_id, hunt.days))
+    resp.raise_for_status()
+    body = resp.json()
+    peers = flow_peers(hunt.ioc_value, body)
+    try:
+        names = await _agents_by_ip([p["peer_ip"] for p in peers])
+    except Exception as exc:  # noqa: BLE001 — the peers still show, by address
+        log.warning("retro_hunt_flow_names_failed", error=str(exc))
+        names = {}
+    for p in peers:
+        p["hostname"] = names.get(p["peer_ip"])
+        p["agent_id"] = names.get(f"id:{p['peer_ip']}")
+    alerts = 0
+    if hunt.create_alerts:
+        for p in peers:
+            if await _alert_flow(hunt, p):
+                alerts += 1
+    return {"matched": body.get("hits", {}).get("total", {}).get("value", 0), "peers": peers,
+            "alerts_created": alerts, "truncated": len(peers) >= MAX_FLOW_PEERS}
+
+
+def flow_title(ip: str, peer: dict) -> str:
+    who = peer.get("hostname") or peer["peer_ip"]
+    return f"Retro-hunt: IP {ip} Seen In Past Network Flows Of {who}"[:500]
+
+
+async def _alert_flow(hunt: RetroHunt, peer: dict) -> bool:
+    from worker.alert_manager import create_alert
+    sent, got = peer["bytes_to_ioc"], peer["bytes_from_ioc"]
+    rule_match = {
+        "id": "retro-hunt-flows", "title": flow_title(hunt.ioc_value, peer), "level": "high",
+        "description": (f"{peer['peer_ip']}{' (' + peer['hostname'] + ')' if peer.get('hostname') else ''} exchanged "
+                        f"traffic with {hunt.ioc_value} in {peer['flows']} flows between {peer['first_seen']} and "
+                        f"{peer['last_seen']}: {sent} bytes sent to it, {got} bytes received, services "
+                        f"{', '.join(peer['services']) or 'n/a'} (retro-hunt over {hunt.days} days, trigger: {hunt.trigger})."),
+        "tags": ["retro-hunt", "netflow"], "mitre_tags": [],
+        "matched_fields": {"source.ip": peer["peer_ip"], "destination.ip": hunt.ioc_value, "flows": peer["flows"],
+                           "bytes_to_ioc": sent, "bytes_from_ioc": got, "services": peer["services"],
+                           "first_seen": peer["first_seen"], "last_seen": peer["last_seen"]},
+    }
+    group = peer["group_id"] if peer["group_id"] not in ("", "*") else "default"
+    alert_id = await create_alert(
+        rule_match=rule_match, event_id=None,
+        agent_id=uuid.UUID(peer["agent_id"]) if peer.get("agent_id") else None,
+        group_id=group, source_ip=hunt.ioc_value, hostname=peer.get("hostname") or peer["peer_ip"],
+        event_fields=rule_match["matched_fields"],
     )
     return alert_id is not None
 

@@ -184,21 +184,33 @@ async def summary(
     if not aggs:
         return {"hours": f.hours, "interval": interval, "bytes": 0, "packets": 0, "flows": 0, "hosts": 0,
                 "timeline": [], "sources": [], "destinations": [], "ports": [], "directions": [], "exporters": [],
-                "countries": [], "networks": [], "interfaces_in": [], "interfaces_out": [],
+                "countries": [], "networks": [], "interfaces_in": [], "interfaces_out": [], "agents": {},
                 "threats": {"flows": 0, "ips": []}}
     ports = [{**row, "proto": (b["proto"]["buckets"] or [{"key": ""}])[0]["key"]}
              for row, b in zip(_rows(aggs["ports"]), aggs["ports"]["buckets"])]
+    sources, destinations = _rows(aggs["sources"]), _rows(aggs["destinations"])
+    threats = await _mark_trusted(db, group, _threats(aggs.get("threats", {})))
+    agents = await _agents(db, group, [r["key"] for r in (*sources, *destinations, *threats["ips"])])
     return {
-        "hours": f.hours, "interval": interval,
+        "hours": f.hours, "interval": interval, "agents": agents,
         "bytes": int(aggs["bytes"]["value"] or 0), "packets": int(aggs["packets"]["value"] or 0),
         "flows": int(aggs["flows"]["value"] or 0), "hosts": int(aggs["hosts"]["value"] or 0),
         "timeline": _rows(aggs["timeline"]),
-        "sources": _rows(aggs["sources"]), "destinations": _rows(aggs["destinations"]), "ports": ports,
+        "sources": sources, "destinations": destinations, "ports": ports,
         "directions": _rows(aggs["directions"]), "exporters": _rows(aggs["exporters"]),
         "countries": _named(aggs.get("countries", {})), "networks": _named(aggs.get("networks", {})),
         "interfaces_in": _rows(aggs.get("interfaces_in", {})), "interfaces_out": _rows(aggs.get("interfaces_out", {})),
-        "threats": await _mark_trusted(db, group, _threats(aggs.get("threats", {}))),
+        "threats": threats,
     }
+
+
+async def _agents(db: AsyncSession, group: Optional[str], ips) -> dict:
+    """ip -> the agents known by that address, so the pages name the host."""
+    from app.services.agent_addresses import agents_by_ip
+    try:
+        return await agents_by_ip(db, [str(ip) for ip in ips], group)
+    except Exception:  # noqa: BLE001 — the flows still show without names
+        return {}
 
 
 async def _mark_trusted(db: AsyncSession, group: Optional[str], threats: dict) -> dict:
@@ -237,6 +249,7 @@ def _named(agg: dict) -> list[dict]:
 
 @router.get("/flows")
 async def flows(
+    db: Annotated[AsyncSession, Depends(get_db)],
     _=Read,
     group: Optional[str] = Depends(get_scoped_group),
     f: Filters = Depends(),
@@ -248,8 +261,27 @@ async def flows(
             "sort": [{"bytes": "desc"}, {"@timestamp": "desc"}]}
     res = await _search(body)
     hits = res.get("hits", {})
-    return {"total": hits.get("total", {}).get("value", 0),
-            "items": [{"id": h["_id"], **h["_source"]} for h in hits.get("hits", [])]}
+    items = [{"id": h["_id"], **h["_source"]} for h in hits.get("hits", [])]
+    ips = {d.get(k) for d in items for k in ("src_ip", "dst_ip", "nat_src_ip", "nat_dst_ip") if d.get(k)}
+    return {"total": hits.get("total", {}).get("value", 0), "items": items, "agents": await _agents(db, group, ips)}
+
+
+@router.get("/ip-activity")
+async def ip_activity(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _=Read,
+    group: Optional[str] = Depends(get_scoped_group),
+    ip: str = Query(..., min_length=2, max_length=64),
+    hours: int = Query(24, ge=1, le=24 * 30),
+):
+    """What one address did on the network: the card on alert and case pages."""
+    from app.services import netflow_activity
+    try:
+        out = await netflow_activity.ip_activity(ip, hours, group)
+    except ValueError as exc:
+        raise HTTPException(422, "ip must be an IP address or network") from exc
+    out["agents"] = (await _agents(db, group, [out["ip"]])).get(out["ip"], [])
+    return out
 
 
 def _load(raw: str) -> dict:

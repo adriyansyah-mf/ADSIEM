@@ -53,8 +53,9 @@ def test_a_rules_logsource_becomes_its_log_types():
 
 
 class FakeES:
-    def __init__(self, ioc_response=None, pages=None):
+    def __init__(self, ioc_response=None, pages=None, flow_response=None):
         self.ioc_response, self.pages, self.bodies = ioc_response, list(pages or []), []
+        self.flow_response = flow_response
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -62,6 +63,8 @@ class FakeES:
         self.bodies.append((request.method, path, body))
         if path == "/logs/_search":
             return httpx.Response(200, json=self.ioc_response)
+        if path == "/netflow-*/_search" and self.flow_response is not None:
+            return httpx.Response(200, json=self.flow_response)
         if path == "/logs/_pit":
             return httpx.Response(200, json={"id": "pit-1"})
         if path == "/_search":
@@ -208,3 +211,73 @@ def test_a_correlation_rule_is_refused(monkeypatch):
             return await rh.run_rule(c, hunt)
     with pytest.raises(ValueError):
         run(go())
+
+
+def peer_bucket(group, ip, nbytes, first, last, ports=((443, "tcp"),)):
+    return {"key": [group, ip], "doc_count": 3, "bytes": {"value": float(nbytes)}, "flows": {"value": 4.0},
+            "first": {"value_as_string": first}, "last": {"value_as_string": last},
+            "ports": {"buckets": [{"key": p, "bytes": {"value": 1.0}, "proto": {"buckets": [{"key": proto}]}}
+                                  for p, proto in ports]}}
+
+
+def test_an_ip_hunt_also_searches_the_network_flows(monkeypatch):
+    flows = {"hits": {"total": {"value": 9}}, "aggregations": {
+        "to_ioc": {"peers": {"buckets": [peer_bucket("default", "192.168.1.20", 5000, "2026-11-10T01:00:00.000Z",
+                                                     "2026-11-12T03:00:00.000Z")]}},
+        "from_ioc": {"peers": {"buckets": [
+            peer_bucket("default", "192.168.1.20", 70000, "2026-11-09T22:00:00.000Z", "2026-11-12T02:00:00.000Z",
+                        ports=((443, "tcp"), (53, "udp"))),
+            peer_bucket("default", "192.168.1.31", 100, "2026-11-11T00:00:00.000Z", "2026-11-11T00:00:00.000Z")]}}}}
+    es = FakeES(ioc_response={"hits": {"total": {"value": 0}}, "aggregations": {"hosts": {"buckets": []}}},
+                flow_response=flows)
+    alerts = []
+
+    async def hostnames(ids):
+        return {}
+
+    async def agents_by_ip(ips):
+        return {"192.168.1.20": "fin-ws-07", "id:192.168.1.20": AGENT}
+
+    async def create_alert(**kw):
+        alerts.append(kw)
+        return uuid.uuid4()
+    monkeypatch.setattr(rh, "_hostnames", hostnames)
+    monkeypatch.setattr(rh, "_agents_by_ip", agents_by_ip)
+    import worker.alert_manager as am
+    monkeypatch.setattr(am, "create_alert", create_alert)
+    hunt = SimpleNamespace(kind="ioc", ioc_type="ip", ioc_value="45.129.56.138", group_id="default", days=30,
+                           trigger="ip_block", create_alerts=True)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(es.handler), base_url="http://es") as c:
+            return await rh.run_ioc(c, hunt)
+    out = run(go())
+    peers = out["results"]["flows"]["peers"]
+    assert [p["peer_ip"] for p in peers] == ["192.168.1.20", "192.168.1.31"]          # largest first
+    top = peers[0]
+    assert (top["bytes_to_ioc"], top["bytes_from_ioc"], top["flows"]) == (5000, 70000, 8)
+    assert top["first_seen"] == "2026-11-09T22:00:00.000Z" and top["last_seen"] == "2026-11-12T03:00:00.000Z"
+    assert top["services"] == ["tcp/443", "udp/53"] and top["hostname"] == "fin-ws-07" and top["agent_id"] == AGENT
+    assert out["alerts_created"] == 2 and out["hosts"] == 0                           # the log hosts stay apart
+    assert {a["rule_match"]["title"] for a in alerts} == {
+        "Retro-hunt: IP 45.129.56.138 Seen In Past Network Flows Of fin-ws-07",
+        "Retro-hunt: IP 45.129.56.138 Seen In Past Network Flows Of 192.168.1.31"}
+    assert all(a["source_ip"] == "45.129.56.138" for a in alerts)
+    query = next(b for _, path, b in es.bodies if path == "/netflow-*/_search")
+    assert {"term": {"group_id": "default"}} in query["query"]["bool"]["filter"]
+
+
+def test_flows_down_does_not_fail_the_log_hunt(monkeypatch):
+    es = FakeES(ioc_response={"hits": {"total": {"value": 0}}, "aggregations": {"hosts": {"buckets": []}}})
+
+    async def hostnames(ids):
+        return {}
+    monkeypatch.setattr(rh, "_hostnames", hostnames)
+    hunt = SimpleNamespace(kind="ioc", ioc_type="ip", ioc_value="45.129.56.138", group_id="*", days=7,
+                           trigger="manual", create_alerts=False)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(es.handler), base_url="http://es") as c:
+            return await rh.run_ioc(c, hunt)
+    out = run(go())
+    assert out["matched"] == 0 and "flows_error" in out["results"]

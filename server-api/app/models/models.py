@@ -101,6 +101,11 @@ class Agent(Base):
     # 1 business servers, 2 workstations, 3 lab/test. NULL = not classified.
     asset_tier   = Column(Integer)
     asset_role   = Column(String(100))   # free text, e.g. "Finance workstation"
+    # The host's own addresses (heartbeat "addresses", agents >= 1.38) plus the
+    # address its heartbeats come from: names the host in network flows
+    # (services/agent_addresses.py)
+    ip_addresses    = Column(JSONB)
+    ip_addresses_at = Column(DateTime(timezone=True))
     enrolled_at  = Column(DateTime(timezone=True), default=now_utc)
     created_at   = Column(DateTime(timezone=True), default=now_utc)
     updated_at   = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
