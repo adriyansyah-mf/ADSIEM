@@ -133,6 +133,7 @@ class Filters:
 
 @router.get("/summary")
 async def summary(
+    db: Annotated[AsyncSession, Depends(get_db)],
     _=Read,
     group: Optional[str] = Depends(get_scoped_group),
     f: Filters = Depends(),
@@ -184,8 +185,25 @@ async def summary(
         "sources": _rows(aggs["sources"]), "destinations": _rows(aggs["destinations"]), "ports": ports,
         "directions": _rows(aggs["directions"]), "exporters": _rows(aggs["exporters"]),
         "countries": _named(aggs.get("countries", {})), "networks": _named(aggs.get("networks", {})),
-        "threats": _threats(aggs.get("threats", {})),
+        "threats": await _mark_trusted(db, group, _threats(aggs.get("threats", {}))),
     }
+
+
+async def _mark_trusted(db: AsyncSession, group: Optional[str], threats: dict) -> dict:
+    """Each listed address with the IoC whitelist entry that covers it (its mode),
+    so the page shows "whitelisted" instead of the Whitelist button. Flows written
+    before an address was whitelisted keep their threat-intel mark."""
+    if not threats["ips"]:
+        return threats
+    from worker import ioc_whitelist
+    try:
+        entries = await (ioc_whitelist.load(db, group) if group else ioc_whitelist.load_all(db))
+    except Exception:  # noqa: BLE001 — the card still shows the hits
+        entries = []
+    for row in threats["ips"]:
+        entry = ioc_whitelist.match(str(row["key"]), entries) if entries else None
+        row["whitelisted"] = entry.mode if entry else None
+    return threats
 
 
 def _threats(agg: dict) -> dict:

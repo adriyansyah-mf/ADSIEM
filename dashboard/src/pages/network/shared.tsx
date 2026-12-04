@@ -7,7 +7,7 @@ import { api } from '@/api/client'
 import { Chip, type CanvasTab } from '@/components/canvas/Canvas'
 
 export interface Row { key: string | number; bytes: number; flows: number; proto?: string; name?: string }
-export interface ThreatRow extends Row { reason: string; source: string }
+export interface ThreatRow extends Row { reason: string; source: string; whitelisted?: 'protect' | 'silence' | null }
 export interface Summary {
   hours: number; interval: string; bytes: number; packets: number; flows: number; hosts: number
   timeline: Row[]; sources: Row[]; destinations: Row[]; ports: Row[]; directions: Row[]; exporters: Row[]

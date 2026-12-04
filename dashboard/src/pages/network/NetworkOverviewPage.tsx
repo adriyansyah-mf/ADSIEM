@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
 import { CanvasHeader, CanvasPage, Chip, KpiStrip, severityTone } from '@/components/canvas/Canvas'
 import { useAuthStore } from '@/stores/auth'
+import { WhitelistButton } from '@/components/WhitelistButton'
 import {
   DIRECTION_LABEL, FilterRow, SOURCE_LABEL, STALE_MS, Timeline, TopList, ago, flag, formatBytes, hostLink, num, ruleLine,
   service, useDetections, useExporters, useFilters, useSummary, useTabs, windowLabel,
@@ -76,8 +77,14 @@ export default function NetworkOverviewPage() {
                   <Link to={hostLink(String(t.key), query)} className="cv-list__title cv-mono" style={{ color: '#E8ECF2' }}>{String(t.key)}</Link>
                   <span className="cv-list__meta"><span>{SOURCE_LABEL[t.source] ?? t.source}</span><span>{formatBytes(t.bytes)} · {num(t.flows)} flows</span></span>
                   {t.reason && <span className="cv-muted cv-small">{t.reason}</span>}
+                  <span className="cv-row" style={{ gap: 8, marginTop: 4 }}>
+                    {t.whitelisted === 'silence' ? <Chip tone="good">Whitelisted · no alerts</Chip>
+                      : <WhitelistButton value={String(t.key)} mode="silence"
+                        reason={`Trusted from Network flows threat intel${t.reason ? `: ${t.reason}` : ''}`.slice(0, 500)} />}
+                  </span>
                 </li>)}</ul>}
               {isAdmin && <Link className="cv-btn cv-btn--link cv-small" to="/ip-blocklist">Manage the IP blocklist</Link>}
+              {s?.threats.ips.some(t => t.whitelisted) && <Link className="cv-btn cv-btn--link cv-small" to="/ioc-whitelist">Manage the whitelist</Link>}
             </section>
 
             <section className="cv-card">

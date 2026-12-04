@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 
 from app.api.routes import netflow
+from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
 
@@ -37,6 +38,19 @@ def env(monkeypatch):
         return state.response
 
     monkeypatch.setattr(netflow, "_search", search)
+    from worker import ioc_whitelist
+    state.trusted, state.trusted_groups = [], []
+
+    async def load(db, group):
+        state.trusted_groups.append(group)
+        return state.trusted
+
+    async def load_all(db):
+        state.trusted_groups.append("*all")
+        return state.trusted
+
+    monkeypatch.setattr(ioc_whitelist, "load", load)
+    monkeypatch.setattr(ioc_whitelist, "load_all", load_all)
     redis = FakeRedis({
         netflow.EXPORTERS_KEY: {
             "10.0.0.1": json.dumps({"name": "fw-blue", "group_id": "blue", "flows": 10, "last_seen": "2026-12-04T10:00:00"}),
@@ -48,6 +62,7 @@ def env(monkeypatch):
     app.include_router(netflow.router)
     app.dependency_overrides[get_current_user] = lambda: state.user
     app.dependency_overrides[get_redis] = lambda: redis
+    app.dependency_overrides[get_db] = lambda: None
     state.client = lambda: httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
     return state
 
@@ -147,10 +162,25 @@ def test_summary_countries_networks_and_threats(env):
     assert data["countries"] == [{"key": "SG", "bytes": 500, "flows": 2, "name": "Singapore"}]
     assert data["networks"][0]["name"] == "CLOUDFLARENET"
     assert data["threats"] == {"flows": 2, "ips": [{"key": "185.220.101.7", "bytes": 500, "flows": 2,
-                                                    "reason": "Tor exit node", "source": "feed"}]}
+                                                    "reason": "Tor exit node", "source": "feed", "whitelisted": None}]}
+    assert env.trusted_groups == ["blue"]
     flt = env.bodies[0]["query"]["bool"]["filter"]
     assert {"term": {"remote_country": "SG"}} in flt and {"exists": {"field": "ioc_ip"}} in flt
     assert get(env, "/api/netflow/summary", country="Singapore").status_code == 422
+
+
+def test_summary_marks_whitelisted_threats(env):
+    from worker.ioc_whitelist import Entry
+    row = lambda key: {"key": key, "bytes": {"value": 1.0}, "flows": {"value": 1.0}}  # noqa: E731
+    env.response = {"aggregations": {"bytes": {"value": 2.0}, "packets": {"value": 2.0}, "flows": {"value": 2.0},
+                                     "hosts": {"value": 1}, "timeline": {"buckets": []},
+                                     "threats": {"flows": {"value": 2.0}, "ips": {"buckets": [
+                                         row("185.220.101.7"), row("45.155.205.9")]}}}}
+    for name in ("sources", "destinations", "ports", "directions", "exporters"):
+        env.response["aggregations"][name] = {"buckets": []}
+    env.trusted = [Entry("1", "cidr", "185.220.101.0/24", "silence", "our scanner")]
+    ips = get(env, "/api/netflow/summary").json()["threats"]["ips"]
+    assert [(r["key"], r["whitelisted"]) for r in ips] == [("185.220.101.7", "silence"), ("45.155.205.9", None)]
 
 
 def test_internal_networks_setting_is_validated():

@@ -138,6 +138,16 @@ organisation's own public ranges there (comma separated CIDRs), or traffic from 
 public server is counted as transit and gets no country. Lookups are local; no
 address leaves the host. The blocklist is reloaded every minute.
 
+**Whitelisting a listed address.** The Threat intel card of Network flows (and
+the threat-intel banner of a host page) has a **Whitelist** button. It adds the
+address to the IoC whitelist (`/ioc-whitelist`) in mode `silence` for the
+caller's group: within a minute its new flows are no longer marked `ioc_*` and
+no `Threat-intel match` alert is raised (alert creation also skips it, as for
+any silence entry). Flows written before stay marked, and alerts already raised
+stay open; the card then shows "Whitelisted · no alerts" for the address. A
+`protect` entry does not hide flows or alerts. Remove or disable the entry on
+the IoC whitelist page to undo it.
+
 ## Detections
 
 Raised by the collector as soon as a minute is written (about a minute after
