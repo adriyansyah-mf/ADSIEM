@@ -190,6 +190,8 @@ def test_ai_selects_hash_lookup_and_records_evidence(env, monkeypatch, provider_
     requests = []
 
     async def respond(request):
+        if request.url.host == "elasticsearch":  # the case's NetFlow lookup, not the provider
+            return httpx.Response(200, json={"hits": {"total": {"value": 0}}, "aggregations": {}})
         requests.append(request)
         return httpx.Response(provider_status, json={"query_status": "ok", "data": [{
             "sha256_hash": h, "signature": "ExampleFamily", "tags": ["trojan"],
