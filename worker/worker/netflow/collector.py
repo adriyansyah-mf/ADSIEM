@@ -93,6 +93,11 @@ class Collector:
             return 0
         if self.stats.no_template > no_template:
             dropped_total.labels(reason="no_template").inc(self.stats.no_template - no_template)
+        for exporter, ver, tid, options, ids in self.stats.new_templates:
+            # which fields a device sends (NAT, interfaces, ...): logged once per new or changed template
+            log.info("netflow_template", exporter=exporter, name=source.name, version=ver, template=tid,
+                     options=options, fields=ids)
+        self.stats.new_templates.clear()
         flows_total.inc(len(flows))
         self.names[ip] = source.name
         stat = self.exporters.get(ip)
@@ -121,7 +126,7 @@ class Collector:
             dropped_total.labels(reason="es_backlog").inc(sum(len(w.rows) for w in lost))
         written = 0
         while self.pending:
-            docs = aggregate.documents(self.pending[0], self.names)
+            docs = aggregate.documents(self.pending[0], self.names, self.cache.interfaces)
             hits = self.enricher.apply(docs)
             refused = await store.write(docs)
             if refused:

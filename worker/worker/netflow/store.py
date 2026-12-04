@@ -36,6 +36,14 @@ TEMPLATE = {
                 "flows": {"type": "long"},
                 "tcp_flags": {"type": "integer"},
                 "direction": {"type": "keyword"},
+                # aggregate.py: the device's input/output interface (ifIndex, and its name when the
+                # exporter sent one, else "if<index>") and the addresses after NAT
+                "in_if": {"type": "integer"},
+                "out_if": {"type": "integer"},
+                "in_iface": {"type": "keyword"},
+                "out_iface": {"type": "keyword"},
+                "nat_src_ip": {"type": "ip"},
+                "nat_dst_ip": {"type": "ip"},
                 # enrich.py: the far end's place and network, and threat intel
                 "remote_ip": {"type": "ip"},
                 "remote_country": {"type": "keyword"},

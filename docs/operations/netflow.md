@@ -110,14 +110,35 @@ under Syslog devices for the test and remove it afterwards.
 
 ## What is stored
 
-One document per (group, exporter, source IP, destination IP, protocol,
-service port) per minute: `bytes`, `packets`, `flows`, OR-ed `tcp_flags`,
-`direction`. NetFlow is one-way, so a TCP session is two documents. The
-service port is the lower of the two ports, so a request and its response share
-the same port (443) and ephemeral client ports do not multiply documents.
+One document per (group, exporter, source IP, destination IP, protocol, service
+port, input and output interface, post-NAT addresses) per minute: `bytes`,
+`packets`, `flows`, OR-ed `tcp_flags`, `direction`. NetFlow is one-way, so a TCP
+session is two documents. The service port is the lower of the two ports, so a
+request and its response share the same port (443) and ephemeral client ports
+do not multiply documents.
 
-`direction` compares both sides against private/loopback/link-local ranges:
+`direction` compares both sides against private, loopback, link-local and
+multicast/broadcast ranges (plus `netflow_internal_networks`, below):
 `outbound` (internal → internet), `inbound`, `internal`, `external` (transit).
+Multicast and broadcast (`ff02::16`, `224.0.0.251`, `255.255.255.255`) count as
+internal: they never leave the local network.
+
+| Field | From |
+|---|---|
+| `in_if`, `out_if` | the ifIndex the flow entered and left the exporter by (`INPUT_SNMP`/`OUTPUT_SNMP`, IE 10/14); absent when the exporter sends 0 |
+| `in_iface`, `out_iface` | the interface's name, when the exporter describes its interfaces in options records (ifIndex with `interfaceName`/`interfaceDescription`, IE 82/83); otherwise `if<index>` |
+| `nat_src_ip`, `nat_dst_ip` | the address after NAT (`postNATSourceIPv4Address`/`postNATDestinationIPv4Address`, IE 225/226, and the IPv6 pair 281/282), only when it differs from the original |
+
+Because the interfaces are part of the key, a session exported on two
+interfaces (sampler on WAN and LAN) is two documents: filter on one interface
+(the **Interfaces in/out** cards of the Overview, or `iface=` in the URL) to
+count it once. Searching an IP also finds flows whose post-NAT address is that
+IP, so the firewall's public address shows the internal hosts behind it.
+
+Each new or changed template is logged once by the collector
+(`netflow_template`, with its field IDs): `docker compose logs netflow-collector
+| grep netflow_template` shows whether a device sends interfaces, NAT or
+interface names.
 
 A minute holds at most 200,000 summaries; beyond that, flows are counted as
 dropped (`siem_netflow_dropped_total{reason="window_full"}`). If Elasticsearch is

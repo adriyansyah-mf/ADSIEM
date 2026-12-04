@@ -2,7 +2,8 @@
 """Flows are summed per minute before they are stored: a busy router exports
 thousands of flow records a second, almost all of them repeats of the same
 conversation. One document per (group, exporter, src, dst, protocol, service
-port) per window keeps every byte count and loses only the ephemeral ports.
+port, input and output interface, post-NAT addresses) per window keeps every
+byte count and loses only the ephemeral ports.
 
 NetFlow is one-way, so a TCP session is two flows. The service port of a flow
 is the lower of its two ports (443 for both the request and the response of an
@@ -53,7 +54,8 @@ def is_internal(ip: str) -> bool:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    if addr.is_private or addr.is_loopback or addr.is_link_local:
+    # multicast and broadcast (ff02::16, 224.0.0.251, 255.255.255.255) never leave the local network
+    if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast:
         return True
     return any(addr in net for net in _extra_networks if net.version == addr.version)
 
@@ -107,7 +109,8 @@ class Aggregator:
         rows = self.current.rows
         for f in flows:
             key = (group_id, exporter, f["src"], f["dst"], f["proto"],
-                   service_port(f["proto"], f["sport"], f["dport"]))
+                   service_port(f["proto"], f["sport"], f["dport"]),
+                   f.get("in_if"), f.get("out_if"), f.get("nat_src"), f.get("nat_dst"))
             row = rows.get(key)
             if row is None:
                 if len(rows) >= self.max_keys:
@@ -130,13 +133,22 @@ class Aggregator:
         return None
 
 
-def documents(window: Window, exporter_names: dict[str, str] | None = None) -> list[dict]:
-    """Elasticsearch documents for a closed window."""
+def interface_label(index: int, names: dict[int, str] | None) -> str:
+    """The interface's name when the exporter sent one, else "if<index>"."""
+    return (names or {}).get(index) or f"if{index}"
+
+
+def documents(window: Window, exporter_names: dict[str, str] | None = None,
+              interfaces: dict[str, dict[int, str]] | None = None) -> list[dict]:
+    """Elasticsearch documents for a closed window. interfaces: exporter ->
+    ifIndex -> name, learned from its options records (decode.TemplateCache)."""
     names = exporter_names or {}
+    ifaces = interfaces or {}
     ts = window.start.isoformat()
     out = []
-    for (group_id, exporter, src, dst, proto, port), (nbytes, packets, flows, flags) in window.rows.items():
-        out.append({
+    for key, (nbytes, packets, flows, flags) in window.rows.items():
+        group_id, exporter, src, dst, proto, port, in_if, out_if, nat_src, nat_dst = key
+        doc = {
             "@timestamp": ts,
             "group_id": group_id,
             "exporter": exporter,
@@ -150,5 +162,17 @@ def documents(window: Window, exporter_names: dict[str, str] | None = None) -> l
             "flows": flows,
             "tcp_flags": flags,
             "direction": direction(src, dst),
-        })
+        }
+        # ifIndex 0 means "not known" (v5 exporters without SNMP indexes, locally generated traffic)
+        if in_if:
+            doc["in_if"] = in_if
+            doc["in_iface"] = interface_label(in_if, ifaces.get(exporter))
+        if out_if:
+            doc["out_if"] = out_if
+            doc["out_iface"] = interface_label(out_if, ifaces.get(exporter))
+        if nat_src:
+            doc["nat_src_ip"] = nat_src
+        if nat_dst:
+            doc["nat_dst_ip"] = nat_dst
+        out.append(doc)
     return out
