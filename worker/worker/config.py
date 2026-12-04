@@ -55,6 +55,10 @@ SYSLOG_TCP_PORT: int = int(os.environ.get("SYSLOG_TCP_PORT", "5514"))
 SYSLOG_BIND: str = os.environ.get("SYSLOG_BIND", "0.0.0.0")
 SYSLOG_QUEUE_SIZE: int = int(os.environ.get("SYSLOG_QUEUE_SIZE", "50000"))
 SYSLOG_METRICS_PORT: int = int(os.environ.get("SYSLOG_METRICS_PORT", "8002"))
+NETFLOW_PORT: int = int(os.environ.get("NETFLOW_PORT", "2055"))
+IPFIX_PORT: int = int(os.environ.get("IPFIX_PORT", "4739"))
+NETFLOW_BIND: str = os.environ.get("NETFLOW_BIND", "0.0.0.0")
+NETFLOW_METRICS_PORT: int = int(os.environ.get("NETFLOW_METRICS_PORT", "8003"))
 REDIS_STREAM_MAXLEN: int = int(os.environ.get("REDIS_STREAM_MAXLEN", "2000000"))
 # Evidence references are sent only while fewer unread log stream entries than
 # this are queued; the rest wait in the database (evidence_inbox). Detection

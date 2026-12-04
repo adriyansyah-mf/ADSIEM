@@ -66,6 +66,15 @@ services:
     environment:
       LOG_LEVEL: info
 
+  netflow-collector:
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: '0.5'
+    environment:
+      LOG_LEVEL: info
+
   dashboard:
     deploy:
       resources:

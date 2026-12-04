@@ -1,7 +1,7 @@
 import { NavLink, matchPath, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Bell, BookOpen, ChartColumn, ClipboardList, CodeXml, Crosshair, FolderOpen, Hash, House,
-  LayoutGrid, LogOut, Monitor, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Terminal, Users,
+  LayoutGrid, LogOut, Monitor, Network, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Terminal, Users,
   Workflow, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { api } from '@/api/client'
@@ -23,7 +23,7 @@ export interface NavSection {
   readonly badge?: 'alerts' | 'cases'
 }
 
-// 18 entries, as in the redesign canvas. Pages that used to be top-level items now
+// 19 entries, as in the redesign canvas. Pages that used to be top-level items now
 // live under the entry they belong to.
 export const NAVIGATION: readonly { readonly label: string | null; readonly items: readonly NavSection[] }[] = [
   { label: null, items: [
@@ -51,6 +51,11 @@ export const NAVIGATION: readonly { readonly label: string | null; readonly item
       { to: '/entity-risk', label: 'Entity risk' },
       { to: '/ueba', label: 'Behavior analytics' },
       { to: '/lateral', label: 'Lateral movement' },
+    ] },
+    { key: 'network', label: 'Network', icon: Network, pages: [
+      { to: '/network-flows', label: 'Overview' },
+      { to: '/network-conversations', label: 'Conversations' },
+      { to: '/network-exporters', label: 'Exporters' },
     ] },
     { key: 'intel', label: 'Threat intel', icon: Hash, pages: [
       { to: '/threat-iocs', label: 'Threat IoCs' },
