@@ -19,13 +19,43 @@ PROTO_NAMES = {1: "icmp", 6: "tcp", 17: "udp", 47: "gre", 50: "esp", 51: "ah", 5
 MAX_KEYS = 200_000   # summaries held per window; past this, flows are counted as dropped
 
 
+# Networks counted as internal besides private space: the organisation's own
+# public ranges (setting netflow_internal_networks, loaded by the collector).
+_extra_networks: tuple = ()
+
+
+def parse_networks(value: str) -> list:
+    """Networks from a comma, space or newline separated list; raises ValueError
+    naming the first entry that is not an address or network."""
+    out = []
+    for part in (value or "").replace(",", " ").split():
+        try:
+            out.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            raise ValueError(f"not an IP network: {part[:64]!r}") from None
+    return out
+
+
+def set_internal_networks(networks) -> bool:
+    """Replace the extra internal networks; True when they changed."""
+    global _extra_networks
+    new = tuple(networks)
+    if new == _extra_networks:
+        return False
+    _extra_networks = new
+    is_internal.cache_clear()
+    return True
+
+
 @lru_cache(maxsize=65536)
 def is_internal(ip: str) -> bool:
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return addr.is_private or addr.is_loopback or addr.is_link_local
+    if addr.is_private or addr.is_loopback or addr.is_link_local:
+        return True
+    return any(addr in net for net in _extra_networks if net.version == addr.version)
 
 
 def direction(src: str, dst: str) -> str:

@@ -3,8 +3,8 @@ import { RefreshCw } from 'lucide-react'
 import { CanvasHeader, CanvasPage, Chip, KpiStrip, severityTone } from '@/components/canvas/Canvas'
 import { useAuthStore } from '@/stores/auth'
 import {
-  DIRECTION_LABEL, FilterRow, STALE_MS, Timeline, TopList, ago, formatBytes, hostLink, num, service, useDetections,
-  useExporters, useFilters, useSummary, useTabs, windowLabel,
+  DIRECTION_LABEL, FilterRow, SOURCE_LABEL, STALE_MS, Timeline, TopList, ago, flag, formatBytes, hostLink, num, ruleLine,
+  service, useDetections, useExporters, useFilters, useSummary, useTabs, windowLabel,
 } from './shared'
 
 export default function NetworkOverviewPage() {
@@ -35,7 +35,8 @@ export default function NetworkOverviewPage() {
         { label: 'To the internet', value: s ? formatBytes(outbound) : '–', note: s && s.bytes ? `${Math.round((outbound / s.bytes) * 100)}% of traffic` : 'internal → internet', tone: 'info' },
         { label: 'Flows', value: s ? num(s.flows) : '–', note: 'one-way flow records' },
         { label: 'Sending hosts', value: s ? num(s.hosts) : '–', note: 'distinct source addresses' },
-        { label: 'Flow alerts', value: detections.data ? num(alertTotal) : '–', note: alertTotal ? 'exfiltration, scans, sweeps' : 'none in this window', tone: alertTotal ? 'warn' : 'muted' },
+        { label: 'Threat-intel hits', value: s ? num(s.threats.flows) : '–', note: s?.threats.ips.length ? `${s.threats.ips.length} listed address${s.threats.ips.length === 1 ? '' : 'es'}` : 'no listed address seen', tone: s?.threats.flows ? 'bad' : 'muted' },
+        { label: 'Flow alerts', value: detections.data ? num(alertTotal) : '–', note: alertTotal ? 'threat intel, exfiltration, scans' : 'none in this window', tone: alertTotal ? 'warn' : 'muted' },
       ]} />
 
       <FilterRow filters={filters} set={set} exporters={exporterList} />
@@ -54,6 +55,11 @@ export default function NetworkOverviewPage() {
               <TopList title="Top destinations" note="by bytes received" rows={s?.destinations ?? []} href={r => hostLink(String(r.key), query)} />
               <TopList title="Top services" note="click to filter" rows={s?.ports ?? []} label={r => service(r.proto, r.key)} onPick={r => set({ port: String(r.key) })} />
               <TopList title="Direction" note="click to filter" rows={s?.directions ?? []} label={r => DIRECTION_LABEL[String(r.key)] ?? String(r.key)} onPick={r => set({ direction: String(r.key) })} />
+              <TopList title="Countries" note="of the remote end · click to filter" rows={s?.countries ?? []}
+                label={r => `${flag(String(r.key))} ${r.name || r.key}`} onPick={r => set({ country: String(r.key) })}
+                empty="No country yet: flows to the internet get one once GeoIP is loaded." />
+              <TopList title="Networks" note="who owns the remote address · click to filter" rows={s?.networks ?? []}
+                label={r => `${r.name || 'Unknown'} · AS${r.key}`} onPick={r => set({ asn: String(r.key) })} />
             </div>
             <div className="cv-row cv-row--between">
               <span className="cv-muted cv-small">Every conversation in this window, largest first</span>
@@ -62,6 +68,18 @@ export default function NetworkOverviewPage() {
           </div>
 
           <aside className="cv-side" aria-label="Detections and exporters">
+            <section className={`cv-card${s?.threats.ips.length ? ' cv-card--bad' : ''}`}>
+              <div className="cv-h3row"><h3 className="cv-h3">Threat intel</h3>
+                {s?.threats.ips.length ? <button type="button" className="cv-btn cv-btn--link cv-small" onClick={() => set({ threat: '1' })}>Show these flows</button> : null}</div>
+              {!s?.threats.ips.length ? <p className="cv-empty" style={{ padding: '8px 0' }}>No flow to or from a listed address {windowLabel(filters.hours)}. Flows are checked against the IP blocklist and threat feeds.</p> :
+                <ul className="netflow-alerts">{s.threats.ips.map(t => <li key={String(t.key)}>
+                  <Link to={hostLink(String(t.key), query)} className="cv-list__title cv-mono" style={{ color: '#E8ECF2' }}>{String(t.key)}</Link>
+                  <span className="cv-list__meta"><span>{SOURCE_LABEL[t.source] ?? t.source}</span><span>{formatBytes(t.bytes)} · {num(t.flows)} flows</span></span>
+                  {t.reason && <span className="cv-muted cv-small">{t.reason}</span>}
+                </li>)}</ul>}
+              {isAdmin && <Link className="cv-btn cv-btn--link cv-small" to="/ip-blocklist">Manage the IP blocklist</Link>}
+            </section>
+
             <section className="cv-card">
               <div className="cv-h3row"><h3 className="cv-h3">Detections</h3>
                 {detections.data && <Chip tone={detections.data.enabled ? 'good' : 'muted'}>{detections.data.enabled ? 'On' : 'Off'}</Chip>}</div>
@@ -70,7 +88,7 @@ export default function NetworkOverviewPage() {
                   <span style={{ fontWeight: 500 }}>{r.title}</span>
                   {r.alerts ? <Chip tone={severityTone(r.severity)}>{r.alerts} alert{r.alerts === 1 ? '' : 's'}</Chip> : <span className="cv-muted cv-small">{r.active ? 'quiet' : 'off'}</span>}
                 </div>
-                <span className="cv-muted cv-small">{r.active ? `> ${num(Number(r.threshold))} ${r.unit}` : 'Threshold 0: turned off'} · {r.mitre}</span>
+                <span className="cv-muted cv-small">{ruleLine(r)} · {r.mitre}</span>
               </div>)}
               {isAdmin && <Link className="cv-btn cv-btn--link cv-small" to="/settings">Change thresholds in Settings</Link>}
             </section>

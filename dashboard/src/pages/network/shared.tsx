@@ -4,16 +4,20 @@ import { useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { api } from '@/api/client'
-import type { CanvasTab } from '@/components/canvas/Canvas'
+import { Chip, type CanvasTab } from '@/components/canvas/Canvas'
 
-export interface Row { key: string | number; bytes: number; flows: number; proto?: string }
+export interface Row { key: string | number; bytes: number; flows: number; proto?: string; name?: string }
+export interface ThreatRow extends Row { reason: string; source: string }
 export interface Summary {
   hours: number; interval: string; bytes: number; packets: number; flows: number; hosts: number
   timeline: Row[]; sources: Row[]; destinations: Row[]; ports: Row[]; directions: Row[]; exporters: Row[]
+  countries: Row[]; networks: Row[]; threats: { flows: number; ips: ThreatRow[] }
 }
 export interface FlowDoc {
   id: string; '@timestamp': string; group_id: string; exporter: string; exporter_name: string
   src_ip: string; dst_ip: string; proto: string; port: number; bytes: number; packets: number; flows: number; direction: string
+  remote_ip?: string; remote_country?: string; remote_country_name?: string; remote_asn?: number; remote_org?: string
+  ioc_ip?: string; ioc_cidr?: string; ioc_source?: string; ioc_reason?: string
 }
 export interface Exporter { ip: string; name: string; group_id: string; version: number | null; packets: number; flows: number; bytes: number; last_seen: string | null }
 export interface Unknown { ip: string; count: number; version: number | null; last_seen: string | null }
@@ -43,13 +47,22 @@ export const service = (proto: string | undefined, port: string | number) => `${
 export const hostLink = (ip: string, query = '') => `/network-flows/host/${encodeURIComponent(ip)}${query}`
 export const windowLabel = (hours: number) => (WINDOWS.find(([h]) => h === hours)?.[1] ?? `Last ${hours} hours`).toLowerCase()
 
+/** "SG" -> "🇸🇬": the flag is decoration next to the code, never the only label. */
+export const flag = (code?: string) => code && /^[A-Z]{2}$/i.test(code)
+  ? String.fromCodePoint(...[...code.toUpperCase()].map(c => 0x1F1A5 + c.charCodeAt(0))) : ''
+/** "> 100 ports on one host…" for a threshold, the unit alone for an on/off rule. */
+export const ruleLine = (r: DetectionRule) => !r.active ? 'Turned off in Settings'
+  : /^\d+$/.test(r.threshold) ? `> ${num(Number(r.threshold))} ${r.unit}` : r.unit
+export const SOURCE_LABEL: Record<string, string> = { manual: 'IP blocklist', soar: 'SOAR block', alert: 'Alert block', feed: 'Threat feed' }
+
 /** Filters live in the URL, so moving between tabs (or sharing a link) keeps them. */
-export interface Filters { hours: number; ip: string; port: string; direction: string; exporter: string }
+export interface Filters { hours: number; ip: string; port: string; direction: string; exporter: string; country: string; asn: string; threat: string }
 export function useFilters() {
   const [params, setParams] = useSearchParams()
   const filters: Filters = {
     hours: Number(params.get('hours')) || 24, ip: params.get('ip') ?? '', port: params.get('port') ?? '',
     direction: params.get('direction') ?? '', exporter: params.get('exporter') ?? '',
+    country: params.get('country') ?? '', asn: params.get('asn') ?? '', threat: params.get('threat') ?? '',
   }
   const set = (patch: Partial<Filters>) => setParams(prev => {
     const next = new URLSearchParams(prev)
@@ -59,6 +72,8 @@ export function useFilters() {
   const apiParams = {
     hours: filters.hours, ip: filters.ip || undefined, port: filters.port === '' ? undefined : Number(filters.port),
     direction: filters.direction || undefined, exporter: filters.exporter || undefined,
+    country: filters.country || undefined, asn: filters.asn === '' ? undefined : Number(filters.asn),
+    threat: filters.threat === '1' ? true : undefined,
   }
   const query = params.toString()
   return { filters, set, params: apiParams, query: query ? `?${query}` : '' }
@@ -116,6 +131,9 @@ export function FilterRow({ filters, set, exporters, showIp = true, extra }: {
     ...(filters.port ? [['port', `Port ${filters.port}`] as [keyof Filters, string]] : []),
     ...(filters.direction ? [['direction', DIRECTION_LABEL[filters.direction] ?? filters.direction] as [keyof Filters, string]] : []),
     ...(filters.exporter ? [['exporter', `Exporter ${filters.exporter}`] as [keyof Filters, string]] : []),
+    ...(filters.country ? [['country', `Country ${filters.country}`] as [keyof Filters, string]] : []),
+    ...(filters.asn ? [['asn', `AS${filters.asn}`] as [keyof Filters, string]] : []),
+    ...(filters.threat ? [['threat', 'Threat intel only'] as [keyof Filters, string]] : []),
   ]
   return <>
     <div className="cv-row">
@@ -138,12 +156,16 @@ export function FilterRow({ filters, set, exporters, showIp = true, extra }: {
         <option value="">Exporter: all</option>
         {exporters.map(x => <option key={x.ip} value={x.name}>{x.name}</option>)}
       </select>
+      <label className="cv-check cv-small" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <input type="checkbox" checked={filters.threat === '1'} onChange={e => set({ threat: e.target.checked ? '1' : '' })} />
+        Threat intel only
+      </label>
       {extra}
     </div>
     {chips.length > 0 && <div className="cv-filters" aria-label="Active filters">
       {chips.map(([k, label]) => <span key={k} className="cv-filter">{label}
         <button type="button" aria-label={`Remove ${label}`} onClick={() => set({ [k]: '' })}>×</button></span>)}
-      <button type="button" className="cv-btn cv-btn--link cv-small" onClick={() => set({ ip: showIp ? '' : filters.ip, port: '', direction: '', exporter: '' })}>Clear all</button>
+      <button type="button" className="cv-btn cv-btn--link cv-small" onClick={() => set({ ip: showIp ? '' : filters.ip, port: '', direction: '', exporter: '', country: '', asn: '', threat: '' })}>Clear all</button>
     </div>}
   </>
 }
@@ -217,14 +239,15 @@ export function FlowTable({ rows, loading, error, onPickIp, hideExporter }: {
     ? <button type="button" className="cv-btn cv-btn--link cv-mono" onClick={() => onPickIp(ip)}>{ip}</button>
     : <Link className="cv-btn cv-btn--link cv-mono" to={hostLink(ip)}>{ip}</Link>
   return <div className="cv-tablewrap">
-    <table className="cv-table" style={{ minWidth: 820 }}>
-      <thead><tr><th>Minute</th><th>Source</th><th /><th>Destination</th><th>Service</th><th>Direction</th>
+    <table className="cv-table" style={{ minWidth: 960 }}>
+      <thead><tr><th>Minute</th><th>Source</th><th /><th>Destination</th><th>Service</th><th>Direction</th><th>Remote end</th>
         <th className="is-num">Bytes</th><th className="is-num">Packets</th><th className="is-num">Flows</th>{!hideExporter && <th>Exporter</th>}</tr></thead>
       <tbody>{rows.map(r => <tr key={r.id}>
         <td className="cv-dim cv-small" style={{ whiteSpace: 'nowrap' }}>{new Date(r['@timestamp']).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
         <td>{ipCell(r.src_ip)}</td><td className="cv-muted">→</td><td>{ipCell(r.dst_ip)}</td>
         <td className="cv-mono">{service(r.proto, r.port)}</td>
         <td className="cv-small">{r.direction === 'outbound' ? <span className="cv-t-info">{DIRECTION_LABEL[r.direction]}</span> : <span className="cv-dim">{DIRECTION_LABEL[r.direction] ?? r.direction}</span>}</td>
+        <td className="cv-small"><RemoteCell r={r} /></td>
         <td className="is-num">{formatBytes(r.bytes)}</td><td className="is-num cv-dim">{num(r.packets)}</td><td className="is-num cv-dim">{num(r.flows)}</td>
         {!hideExporter && <td className="cv-dim cv-small">{r.exporter_name}</td>}
       </tr>)}</tbody>
@@ -235,9 +258,21 @@ export function FlowTable({ rows, loading, error, onPickIp, hideExporter }: {
   </div>
 }
 
+/** Country and network of the far end, and a threat-intel chip when either end is listed. */
+export function RemoteCell({ r }: { readonly r: FlowDoc }) {
+  return <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
+    {r.ioc_ip && <span title={`${r.ioc_ip} is in ${r.ioc_cidr} · ${SOURCE_LABEL[r.ioc_source ?? ''] ?? r.ioc_source}: ${r.ioc_reason ?? ''}`}>
+      <Chip tone="bad">Threat intel</Chip></span>}
+    {r.remote_country ? <span style={{ whiteSpace: 'nowrap' }}><span aria-hidden="true">{flag(r.remote_country)} </span>{r.remote_country_name ?? r.remote_country}</span>
+      : r.remote_ip ? <span className="cv-muted">Unknown country</span> : <span className="cv-muted">—</span>}
+    {r.remote_org && <span className="cv-muted" title={`AS${r.remote_asn}`} style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.remote_org}</span>}
+  </span>
+}
+
 export function toCsv(rows: readonly FlowDoc[]): string {
-  const head = ['minute', 'src_ip', 'dst_ip', 'proto', 'port', 'direction', 'bytes', 'packets', 'flows', 'exporter']
-  const lines = rows.map(r => [r['@timestamp'], r.src_ip, r.dst_ip, r.proto, r.port, r.direction, r.bytes, r.packets, r.flows, r.exporter_name]
+  const head = ['minute', 'src_ip', 'dst_ip', 'proto', 'port', 'direction', 'bytes', 'packets', 'flows', 'exporter', 'remote_country', 'remote_asn', 'remote_org', 'ioc_ip', 'ioc_reason']
+  const lines = rows.map(r => [r['@timestamp'], r.src_ip, r.dst_ip, r.proto, r.port, r.direction, r.bytes, r.packets, r.flows, r.exporter_name,
+    r.remote_country ?? '', r.remote_asn ?? '', r.remote_org ?? '', r.ioc_ip ?? '', r.ioc_reason ?? '']
     .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
   return [head.join(','), ...lines].join('\n')
 }

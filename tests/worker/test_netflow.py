@@ -267,3 +267,124 @@ def test_failed_write_keeps_the_window(monkeypatch):
     with pytest.raises(ConnectionError):
         asyncio.run(c.flush(T0.replace(minute=1)))
     assert len(c.pending) == 1
+
+
+# ── enrichment: country/AS, threat intel, internal networks ─────────────────
+
+from worker.netflow import enrich, testgen  # noqa: E402
+
+
+class FakeGeo(enrich.Geo):
+    def __init__(self):
+        super().__init__(load=False)
+        self.city = object()   # marks it available; lookup is overridden
+
+    def lookup(self, ip):
+        return {"8.8.8.8": {"remote_country": "US", "remote_country_name": "United States",
+                            "remote_asn": 15169, "remote_org": "GOOGLE"}}.get(ip, {})
+
+
+def _doc(src, dst, group="blue", **kw):
+    return {"group_id": group, "src_ip": src, "dst_ip": dst, "direction": aggregate.direction(src, dst),
+            "proto": "tcp", "port": 443, "bytes": 1000, "flows": 2, **kw}
+
+
+def test_ioc_index_longest_prefix_per_group():
+    idx = enrich.IocIndex([("*", "185.220.101.7/32", "feed", "Tor exit node"),
+                           ("blue", "45.155.205.0/24", "manual", "C2 range"),
+                           ("red", "192.0.2.9/32", "manual", "red only"),
+                           ("*", "2001:db8::/48", "manual", "v6 range")])
+    assert idx.match("blue", "185.220.101.7").reason == "Tor exit node"
+    assert idx.match("blue", "45.155.205.200").cidr == "45.155.205.0/24"
+    assert idx.match("green", "45.155.205.200") is None            # another group's entry
+    assert idx.match("blue", "192.0.2.9") is None
+    assert idx.match("red", "2001:db8::5").source == "manual"
+    assert idx.match("blue", "not-an-ip") is None
+    assert enrich.IocIndex().match("blue", "185.220.101.7") is None
+
+
+def test_enricher_adds_country_and_threat_intel():
+    e = enrich.Enricher(FakeGeo(), enrich.IocIndex([("*", "185.220.101.7/32", "feed", "Tor exit node")]))
+    out, inbound, internal = _doc("10.0.0.5", "8.8.8.8"), _doc("185.220.101.7", "10.0.0.5"), _doc("10.0.0.5", "10.0.0.6")
+    hits = e.apply([out, inbound, internal])
+    assert out["remote_ip"] == "8.8.8.8" and out["remote_country"] == "US" and out["remote_asn"] == 15169
+    assert "ioc_ip" not in out
+    assert inbound["remote_ip"] == "185.220.101.7" and inbound["ioc_reason"] == "Tor exit node"
+    assert "remote_ip" not in internal
+    assert [h.ip for _, h in hits] == ["185.220.101.7"]
+
+
+def test_own_public_networks_count_as_internal():
+    try:
+        assert aggregate.direction("103.204.15.20", "8.8.8.8") == "external"
+        assert aggregate.set_internal_networks(aggregate.parse_networks("103.204.15.0/24, 2001:db8::/32"))
+        assert aggregate.direction("103.204.15.20", "8.8.8.8") == "outbound"
+        assert not aggregate.set_internal_networks(aggregate.parse_networks("103.204.15.0/24 2001:db8::/32"))
+        with pytest.raises(ValueError):
+            aggregate.parse_networks("10.0.0.0/8, nonsense")
+    finally:
+        aggregate.set_internal_networks([])
+    assert aggregate.direction("103.204.15.20", "8.8.8.8") == "external"
+
+
+def test_ioc_matches_one_alert_per_pair():
+    hit = enrich.IocHit("185.220.101.7", "185.220.101.7/32", "feed", "Tor exit node")
+    docs = [_doc("10.0.0.5", "185.220.101.7"), _doc("185.220.101.7", "10.0.0.5", port=443),
+            _doc("10.0.0.9", "185.220.101.7")]
+    alerts = detect.ioc_matches([(d, hit) for d in docs])
+    assert len(alerts) == 2
+    first = next(a for a in alerts if a["source_ip"] == "10.0.0.5")
+    assert first["match"]["title"] == "[NetFlow] Threat-intel match: 10.0.0.5 contacted 185.220.101.7 (Tor exit node)"
+    assert first["match"]["matched_fields"]["network.bytes"] == 2000
+    assert first["match"]["mitre_tags"] == ["attack.t1071"]
+    inbound = detect.ioc_matches([(_doc("185.220.101.7", "10.0.0.5"), hit)])[0]
+    assert "reached 10.0.0.5" in inbound["match"]["title"] and inbound["match"]["mitre_tags"] == []
+
+
+def test_flush_raises_threat_intel_alerts(monkeypatch):
+    async def write(docs):
+        return 0
+
+    raised = []
+
+    async def create_alert(**kw):
+        raised.append(kw)
+
+    async def get_setting(key, default=""):
+        return default
+
+    import worker.alert_manager as am
+    monkeypatch.setattr(store, "write", write)
+    monkeypatch.setattr(am, "create_alert", create_alert)
+    monkeypatch.setattr(detect, "get_setting", get_setting)
+    c = collector.Collector(_table(), enricher=enrich.Enricher(
+        FakeGeo(), enrich.IocIndex([("*", "185.220.101.7/32", "feed", "Tor exit node")])))
+    c.submit("10.0.0.1", v5_packet([("10.0.0.5", "185.220.101.7", 51000, 443, 6, 4, 900),
+                                    ("10.0.0.5", "8.8.8.8", 51001, 53, 17, 1, 80)]), T0)
+    assert asyncio.run(c.flush(T0.replace(minute=1))) == 2
+    assert len(raised) == 1 and raised[0]["source_ip"] == "10.0.0.5" and raised[0]["group_id"] == "blue"
+
+
+def test_silent_exporters_once_per_silence():
+    now = T0.replace(minute=30)
+    entries = {"10.0.0.1": {"name": "fw-01", "last_seen": T0.isoformat()},
+               "10.0.0.2": {"name": "fw-02", "last_seen": now.isoformat()},
+               "10.0.0.3": {"name": "gone", "last_seen": T0.isoformat()}}
+    registered = lambda ip: ip != "10.0.0.3"  # noqa: E731
+    due, clear = detect.silent_exporters(entries, {}, now, 15, registered)
+    assert [(ip, mins) for ip, _, mins in due] == [("10.0.0.1", 30)] and clear == []
+    due, clear = detect.silent_exporters(entries, {"10.0.0.1": T0.isoformat()}, now, 15, registered)
+    assert due == [] and clear == []                                     # already reported
+    entries["10.0.0.1"]["last_seen"] = now.isoformat()
+    due, clear = detect.silent_exporters(entries, {"10.0.0.1": T0.isoformat()}, now, 15, registered)
+    assert due == [] and clear == ["10.0.0.1"]                           # it came back
+    assert detect.silent_exporters(entries, {"10.0.0.1": "x"}, now, 0, registered) == ([], ["10.0.0.1"])
+
+
+def test_testgen_packets_decode():
+    import random
+    records = testgen.make_records(random.Random(1), "10.20.30.0/24", 5, "185.220.101.7")
+    pkt = testgen.v5_packet(records[:testgen.MAX_RECORDS], 0, 90_000)
+    flows = decode(pkt, "127.0.0.1", TemplateCache(), DecodeStats())
+    assert len(flows) == len(records) == 12
+    assert {f["dst"] for f in flows} >= {"185.220.101.7"}

@@ -36,6 +36,16 @@ TEMPLATE = {
                 "flows": {"type": "long"},
                 "tcp_flags": {"type": "integer"},
                 "direction": {"type": "keyword"},
+                # enrich.py: the far end's place and network, and threat intel
+                "remote_ip": {"type": "ip"},
+                "remote_country": {"type": "keyword"},
+                "remote_country_name": {"type": "keyword"},
+                "remote_asn": {"type": "long"},
+                "remote_org": {"type": "keyword"},
+                "ioc_ip": {"type": "ip"},
+                "ioc_cidr": {"type": "keyword"},
+                "ioc_source": {"type": "keyword"},
+                "ioc_reason": {"type": "keyword", "ignore_above": 256},
             },
         },
     },
@@ -47,9 +57,16 @@ def index_for(ts: str) -> str:
 
 
 async def ensure_template() -> None:
-    resp = await es_client._get_client().put("/_index_template/netflow", json=TEMPLATE)
+    client = es_client._get_client()
+    resp = await client.put("/_index_template/netflow", json=TEMPLATE)
     if resp.status_code not in (200, 201):
         log.error("netflow_template_failed", status=resp.status_code, body=resp.text[:300])
+    # the template only shapes new days: give today's index (and older ones) the
+    # fields added since it was created, so they are searchable without waiting a day
+    resp = await client.put(f"/{INDEX_PATTERN}/_mapping", params={"allow_no_indices": "true"},
+                            json={"properties": TEMPLATE["template"]["mappings"]["properties"]})
+    if resp.status_code not in (200, 201):
+        log.warning("netflow_mapping_update_failed", status=resp.status_code, body=resp.text[:300])
 
 
 async def write(docs: list[dict], chunk: int = 5000) -> int:

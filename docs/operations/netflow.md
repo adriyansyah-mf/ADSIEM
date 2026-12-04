@@ -37,7 +37,8 @@ registering the address clears it from that list.
 
 ## Device configuration
 
-FortiGate (FortiOS 7.x):
+FortiGate (FortiOS 7.4; on 7.0/7.2 `set collector-ip` sits directly under
+`config system netflow`, without the `collectors` block):
 
 ```
 config system netflow
@@ -47,9 +48,11 @@ config system netflow
             set collector-port 2055
         next
     end
+    set template-tx-timeout 60
+    set active-flow-timeout 60
 end
 config system interface
-    edit "port1"
+    edit "wan1"
         set netflow-sampler both
     next
 end
@@ -79,6 +82,32 @@ MikroTik RouterOS:
 The host ports are `NETFLOW_HOST_PORT` (default 2055) and `IPFIX_HOST_PORT`
 (default 4739) in `.env`. Allow those UDP ports from the devices only.
 
+FortiGate notes:
+
+- Set the two timeouts. They default to 1800 seconds: the v9 template, without
+  which no flow can be decoded, and every long-lived flow then arrive only every
+  half hour.
+- Put the sampler on the WAN interface for internet traffic, and on a logical
+  interface (VLAN, hard-switch, zone member) for traffic between segments, not on
+  the member ports. Traffic switched between ports of one hard-switch never
+  reaches the CPU and is not exported. Sampling both WAN and an inside interface
+  counts a session that crosses both twice.
+- Behind NAT the packets arrive from the public address: it is listed under
+  Exporters -> Dropped senders until registered.
+
+## Checking the path
+
+`worker.netflow.testgen` sends made-up NetFlow v5 records (public remote
+addresses, so country and network fill in):
+
+```
+docker compose exec netflow-collector python -m worker.netflow.testgen --minutes 2
+docker compose exec netflow-collector python -m worker.netflow.testgen --ioc <an address on the IP blocklist>
+```
+
+From inside the container the packets come from 127.0.0.1: register 127.0.0.1
+under Syslog devices for the test and remove it afterwards.
+
 ## What is stored
 
 One document per (group, exporter, source IP, destination IP, protocol,
@@ -94,7 +123,30 @@ A minute holds at most 200,000 summaries; beyond that, flows are counted as
 dropped (`siem_netflow_dropped_total{reason="window_full"}`). If Elasticsearch is
 down, up to 30 minutes of summaries are held and retried.
 
+## Enrichment
+
+Each summary gets, as it is written:
+
+| Field | From |
+|---|---|
+| `remote_ip`, `remote_country`, `remote_country_name` | the end outside the network (destination of outbound, source of inbound traffic), GeoLite2 City in `./mmdb` |
+| `remote_asn`, `remote_org` | GeoLite2 ASN: the network that owns that address |
+| `ioc_ip`, `ioc_cidr`, `ioc_source`, `ioc_reason` | either end falls in an active IP blocklist entry of the flow's group or of every group: manual blocks, SOAR and alert blocks, threat feeds such as Tor exits (IP Blocklist page) |
+
+Internal means private address space plus `netflow_internal_networks`: list the
+organisation's own public ranges there (comma separated CIDRs), or traffic from a
+public server is counted as transit and gets no country. Lookups are local; no
+address leaves the host. The blocklist is reloaded every minute.
+
 ## Detections
+
+Raised by the collector as soon as a minute is written (about a minute after
+the device exports):
+
+| Alert | Condition (setting) | Severity / MITRE |
+|---|---|---|
+| `[NetFlow] Threat-intel match: <host> contacted <ip> (<reason>)` | a flow to or from a blocklisted or feed address (`netflow_ioc_alerts`, true) | high · T1071 when the internal host reached out |
+| `[NetFlow] Exporter <name> (<ip>) stopped sending flows` | a registered exporter sent nothing for `netflow_silent_minutes` (15; 0 = off). Once per silence | medium |
 
 Every 5 minutes, as Elasticsearch aggregations:
 
@@ -108,7 +160,15 @@ Scans from the internet are not alerted on (an internet-facing firewall sees
 them all day). Alerts go through the normal path: suppressions, the IoC
 whitelist and the 30-minute dedup per title and source IP apply. Set a
 threshold to 0 to turn that detection off, or `netflow_detection_enabled` to
-`false` to turn them all off.
+`false` to turn off the three five-minute detections.
+
+## How real-time it is
+
+A flow reaches the Network pages about 1-2 minutes after the connection: the
+device exports it when it ends, or every `active-flow-timeout` while it lasts
+(60 s above); the collector writes per minute; Elasticsearch makes it searchable
+within 30 s; the pages refresh every minute. Threat-intel alerts follow the same
+path; the volume and scan detections run every 5 minutes over the last 15 or 60.
 
 ## Retention
 

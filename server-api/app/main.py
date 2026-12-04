@@ -154,6 +154,9 @@ _DEFAULT_SETTINGS = [
     ("netflow_exfil_mb",        "1024", False, "NetFlow: alert when one internal host sends more than this many MB to the internet in an hour (0=off)"),
     ("netflow_scan_ports",      "100",  False, "NetFlow: alert when one internal host reaches this many ports of one host in 15 minutes (0=off)"),
     ("netflow_sweep_hosts",     "50",   False, "NetFlow: alert when one internal host reaches this many hosts on one port in 15 minutes (0=off)"),
+    ("netflow_ioc_alerts",      "true", False, "NetFlow: alert when a flow goes to or comes from an address on the IP blocklist or a threat feed (true / false)"),
+    ("netflow_silent_minutes",  "15",   False, "NetFlow: alert when a registered exporter sends no flows for this many minutes (0=off)"),
+    ("netflow_internal_networks", "",   False, "NetFlow: your own public networks, counted as internal besides private space, comma separated (e.g. 103.204.15.0/24). Sets traffic direction and which end gets a country"),
 ]
 
 async def _merge_log_retention(db) -> None:

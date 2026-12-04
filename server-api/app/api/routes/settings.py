@@ -49,8 +49,27 @@ _NUMBER_RANGES.update({
     "es_disk_guard_percent": (0, 99), "es_disk_guard_keep_days": (1, _DAYS_MAX),
     "retention_netflow_days": (0, _DAYS_MAX), "netflow_exfil_mb": (0, 10_000_000),
     "netflow_scan_ports": (0, 65535), "netflow_sweep_hosts": (0, 1_000_000),
+    "netflow_silent_minutes": (0, 7 * 24 * 60),
 })
-_BOOLEAN_KEYS = ("case_auto_assign", "netflow_detection_enabled")
+_BOOLEAN_KEYS = ("case_auto_assign", "netflow_detection_enabled", "netflow_ioc_alerts")
+_NETWORK_LIST_KEYS = ("netflow_internal_networks",)
+_NETWORK_LIST_MAX = 200
+
+
+def _network_list(key: str, value: str) -> str:
+    """Canonical comma-separated networks, or 422 naming the bad entry."""
+    import ipaddress
+    out = []
+    for part in (value or "").replace(",", " ").split():
+        try:
+            net = ipaddress.ip_network(part, strict=False)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"{key}: {part[:64]!r} is not an IP address or network") from None
+        if str(net) not in out:
+            out.append(str(net))
+    if len(out) > _NETWORK_LIST_MAX:
+        raise HTTPException(status_code=422, detail=f"{key} takes at most {_NETWORK_LIST_MAX} networks")
+    return ", ".join(out)
 
 
 @router.put("/api/settings/{key}", response_model=SettingOut)
@@ -72,6 +91,8 @@ async def update_setting(
         body.value = (body.value or "").strip().lower()
         if body.value not in ("true", "false"):
             raise HTTPException(status_code=422, detail=f"{key} must be true or false")
+    if key in _NETWORK_LIST_KEYS:
+        body.value = _network_list(key, body.value)
     if key in _NUMBER_RANGES:
         low, high = _NUMBER_RANGES[key]
         body.value = (body.value or "").strip()

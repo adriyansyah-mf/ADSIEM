@@ -125,3 +125,40 @@ def test_side_reaches_the_query(env):
     assert get(env, "/api/netflow/flows", ip="10.0.0.5", side="dst").status_code == 200
     assert {"term": {"dst_ip": "10.0.0.5/32"}} in env.bodies[0]["query"]["bool"]["filter"]
     assert get(env, "/api/netflow/flows", side="up").status_code == 422
+
+
+def test_country_asn_and_threat_filters():
+    q = netflow.build_query(None, 1, country="sg", threat=True, asn=13335)["bool"]["filter"]
+    assert {"term": {"remote_country": "SG"}} in q and {"term": {"remote_asn": 13335}} in q
+    assert {"exists": {"field": "ioc_ip"}} in q
+
+
+def test_summary_countries_networks_and_threats(env):
+    row = lambda key, **kw: {"key": key, "bytes": {"value": 500.0}, "flows": {"value": 2.0}, **kw}  # noqa: E731
+    env.response = {"aggregations": {
+        "bytes": {"value": 500.0}, "packets": {"value": 5.0}, "flows": {"value": 2.0}, "hosts": {"value": 1},
+        "timeline": {"buckets": []}, "sources": {"buckets": []}, "destinations": {"buckets": []},
+        "ports": {"buckets": []}, "directions": {"buckets": []}, "exporters": {"buckets": []},
+        "countries": {"buckets": [row("SG", name={"buckets": [{"key": "Singapore"}]})]},
+        "networks": {"buckets": [row(13335, name={"buckets": [{"key": "CLOUDFLARENET"}]})]},
+        "threats": {"doc_count": 1, "flows": {"value": 2.0}, "ips": {"buckets": [
+            row("185.220.101.7", reason={"buckets": [{"key": "Tor exit node"}]}, source={"buckets": [{"key": "feed"}]})]}}}}
+    data = get(env, "/api/netflow/summary", country="SG", threat="true").json()
+    assert data["countries"] == [{"key": "SG", "bytes": 500, "flows": 2, "name": "Singapore"}]
+    assert data["networks"][0]["name"] == "CLOUDFLARENET"
+    assert data["threats"] == {"flows": 2, "ips": [{"key": "185.220.101.7", "bytes": 500, "flows": 2,
+                                                    "reason": "Tor exit node", "source": "feed"}]}
+    flt = env.bodies[0]["query"]["bool"]["filter"]
+    assert {"term": {"remote_country": "SG"}} in flt and {"exists": {"field": "ioc_ip"}} in flt
+    assert get(env, "/api/netflow/summary", country="Singapore").status_code == 422
+
+
+def test_internal_networks_setting_is_validated():
+    from fastapi import HTTPException
+
+    from app.api.routes import settings as settings_route
+    assert settings_route._network_list("netflow_internal_networks", "103.204.15.7/24,  2001:db8::/32 103.204.15.0/24") \
+        == "103.204.15.0/24, 2001:db8::/32"
+    assert settings_route._network_list("netflow_internal_networks", "") == ""
+    with pytest.raises(HTTPException):
+        settings_route._network_list("netflow_internal_networks", "103.204.15.0/24, nope")

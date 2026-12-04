@@ -39,6 +39,12 @@ DETECTIONS = (
     {"key": "sweep", "title": "Host sweep", "setting": "netflow_sweep_hosts", "default": "50",
      "unit": "hosts on one port in 15 minutes", "mitre": "T1046", "severity": "medium",
      "match": "[NetFlow] Host sweep"},
+    {"key": "threat_intel", "title": "Threat-intel match", "setting": "netflow_ioc_alerts", "default": "true",
+     "unit": "flow to or from an address on the IP blocklist or a threat feed, within a minute", "mitre": "T1071",
+     "severity": "high", "match": "[NetFlow] Threat-intel match", "own_switch": True},
+    {"key": "exporter_silent", "title": "Exporter silent", "setting": "netflow_silent_minutes", "default": "15",
+     "unit": "minutes without flows from a registered exporter", "mitre": "—", "severity": "medium",
+     "match": "[NetFlow] Exporter ", "own_switch": True},
 )
 
 
@@ -58,7 +64,8 @@ def _ip_filter(value: str, side: str = "any") -> dict | None:
 
 
 def build_query(group: str | None, hours: int, ip: str = "", port: int | None = None,
-                direction: str = "", exporter: str = "", side: str = "any") -> dict:
+                direction: str = "", exporter: str = "", side: str = "any", country: str = "",
+                threat: bool = False, asn: int | None = None) -> dict:
     filters: list[dict] = [{"range": {"@timestamp": {"gte": f"now-{hours}h"}}}]
     if group is not None:
         filters.append({"term": {"group_id": group}})
@@ -71,6 +78,12 @@ def build_query(group: str | None, hours: int, ip: str = "", port: int | None = 
         filters.append({"term": {"direction": direction}})
     if exporter.strip():
         filters.append({"term": {"exporter_name": exporter.strip()}})
+    if country:
+        filters.append({"term": {"remote_country": country.upper()}})
+    if asn is not None:
+        filters.append({"term": {"remote_asn": asn}})
+    if threat:
+        filters.append({"exists": {"field": "ioc_ip"}})
     return {"bool": {"filter": filters}}
 
 
@@ -107,12 +120,15 @@ def _rows(agg: dict) -> list[dict]:
 class Filters:
     def __init__(self, hours: int = Query(24, ge=1, le=24 * 30), ip: str = Query("", max_length=64),
                  port: Optional[int] = Query(None, ge=0, le=65535), direction: Direction = "",
-                 exporter: str = Query("", max_length=255), side: Side = "any"):
+                 exporter: str = Query("", max_length=255), side: Side = "any",
+                 country: str = Query("", pattern=r"^([A-Za-z]{2})?$"), threat: bool = False,
+                 asn: Optional[int] = Query(None, ge=0, le=4_294_967_295)):
         self.hours, self.ip, self.port, self.direction, self.exporter = hours, ip, port, direction, exporter
-        self.side = side
+        self.side, self.country, self.threat, self.asn = side, country, threat, asn
 
     def query(self, group: str | None) -> dict:
-        return build_query(group, self.hours, self.ip, self.port, self.direction, self.exporter, self.side)
+        return build_query(group, self.hours, self.ip, self.port, self.direction, self.exporter, self.side,
+                           self.country, self.threat, self.asn)
 
 
 @router.get("/summary")
@@ -141,12 +157,23 @@ async def summary(
                                "proto": {"terms": {"field": "proto", "size": 1}}}},
             "directions": _top("direction", 4),
             "exporters": _top("exporter_name", 20),
+            "countries": {**_top("remote_country", 15), "aggs": {**_top("remote_country", 15)["aggs"],
+                                                                 "name": {"terms": {"field": "remote_country_name", "size": 1}}}},
+            "networks": {**_top("remote_asn", 10), "aggs": {**_top("remote_asn", 10)["aggs"],
+                                                            "name": {"terms": {"field": "remote_org", "size": 1}}}},
+            "threats": {"filter": {"exists": {"field": "ioc_ip"}}, "aggs": {
+                "flows": {"sum": {"field": "flows"}},
+                "ips": {**_top("ioc_ip", 10), "aggs": {**_top("ioc_ip", 10)["aggs"],
+                                                       "reason": {"terms": {"field": "ioc_reason", "size": 1}},
+                                                       "source": {"terms": {"field": "ioc_source", "size": 1}},
+                                                       "hosts": {"cardinality": {"field": "remote_ip"}}}}}},
         },
     }
     aggs = (await _search(body)).get("aggregations")
     if not aggs:
         return {"hours": f.hours, "interval": interval, "bytes": 0, "packets": 0, "flows": 0, "hosts": 0,
-                "timeline": [], "sources": [], "destinations": [], "ports": [], "directions": [], "exporters": []}
+                "timeline": [], "sources": [], "destinations": [], "ports": [], "directions": [], "exporters": [],
+                "countries": [], "networks": [], "threats": {"flows": 0, "ips": []}}
     ports = [{**row, "proto": (b["proto"]["buckets"] or [{"key": ""}])[0]["key"]}
              for row, b in zip(_rows(aggs["ports"]), aggs["ports"]["buckets"])]
     return {
@@ -156,7 +183,26 @@ async def summary(
         "timeline": _rows(aggs["timeline"]),
         "sources": _rows(aggs["sources"]), "destinations": _rows(aggs["destinations"]), "ports": ports,
         "directions": _rows(aggs["directions"]), "exporters": _rows(aggs["exporters"]),
+        "countries": _named(aggs.get("countries", {})), "networks": _named(aggs.get("networks", {})),
+        "threats": _threats(aggs.get("threats", {})),
     }
+
+
+def _threats(agg: dict) -> dict:
+    ips = agg.get("ips", {})
+    return {"flows": int((agg.get("flows") or {}).get("value") or 0),
+            "ips": [{**row, "reason": _first(b.get("reason", {})), "source": _first(b.get("source", {}))}
+                    for row, b in zip(_rows(ips), ips.get("buckets", []))]}
+
+
+def _first(agg: dict) -> str:
+    buckets = agg.get("buckets") or []
+    return str(buckets[0]["key"]) if buckets else ""
+
+
+def _named(agg: dict) -> list[dict]:
+    """Rows of a terms aggregation with a `name` sub-aggregation (country name, AS owner)."""
+    return [{**row, "name": _first(b["name"])} for row, b in zip(_rows(agg), agg.get("buckets", []))]
 
 
 @router.get("/flows")
@@ -244,7 +290,9 @@ async def detections(
         threshold = (values.get(d["setting"]) or d["default"]).strip()
         rules.append({"key": d["key"], "title": d["title"], "threshold": threshold, "unit": d["unit"],
                       "setting": d["setting"], "mitre": d["mitre"], "severity": d["severity"],
-                      "active": enabled and threshold not in ("0", ""), "alerts": counts.get(d["key"], 0)})
+                      # netflow_detection_enabled switches the five-minute round; these two have their own setting
+                      "active": (enabled or d.get("own_switch", False)) and threshold.lower() not in ("0", "", "false"),
+                      "alerts": counts.get(d["key"], 0)})
     return {"enabled": enabled, "rules": rules,
             "recent": [{"id": str(a.id), "title": a.title, "severity": a.severity, "status": a.status,
                         "source_ip": a.source_ip, "created_at": a.created_at.isoformat() if a.created_at else None}
