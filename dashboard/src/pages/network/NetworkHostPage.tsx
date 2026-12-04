@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { WhitelistButton } from '@/components/WhitelistButton'
 import { CanvasHeader, CanvasPage, Chip, KpiStrip, severityTone } from '@/components/canvas/Canvas'
 import {
   FilterRow, FlowTable, SOURCE_LABEL, Timeline, TopList, ago, flag, formatBytes, hostLink, num, service, useDetections,
@@ -47,6 +48,10 @@ export default function NetworkHostPage() {
 
       {listed && <section className="cv-card cv-card--bad">
         <p className="cv-t-bad" style={{ margin: 0 }}><strong>Threat intel:</strong> {ip} is in {listed.ioc_cidr} on the {SOURCE_LABEL[listed.ioc_source ?? ''] ?? listed.ioc_source}{listed.ioc_reason ? ` (${listed.ioc_reason})` : ''}.</p>
+        <div className="cv-row" style={{ gap: 8, marginTop: 8, alignItems: 'center' }}>
+          <WhitelistButton value={ip} mode="silence" reason={`Trusted from Network flows host ${ip}${listed.ioc_reason ? `: ${listed.ioc_reason}` : ''}`.slice(0, 500)} />
+          <span className="cv-muted cv-small">A trusted address raises no alert and its new flows are no longer marked.</span>
+        </div>
       </section>}
 
       <FilterRow filters={filters} set={set} exporters={exporters.data?.exporters ?? []} showIp={false} />

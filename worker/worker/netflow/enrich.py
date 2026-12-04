@@ -7,6 +7,9 @@
 - whether either end is threat intel: an active entry of the IP IoC blocklist
   (ip_block_entries: manual blocks, SOAR and alert blocks, feeds such as Tor
   exits; worker/ip_iocs.py) of the flow's group or of every group ("*").
+  An address an analyst whitelisted in mode "silence" (worker/ioc_whitelist.py,
+  e.g. with the Whitelist button of the Network flows threat-intel card) is not
+  threat intel here: its flows are not marked and raise no alert.
 
 A match raises a "[NetFlow] Threat-intel match" alert as soon as its minute is
 written (collector.py), so it does not wait for the five-minute detection round.
@@ -25,6 +28,11 @@ GEO_CACHE_MAX = 100_000
 LOAD_SQL = """
 SELECT group_id, cidr, source, reason FROM ip_block_entries
 WHERE status = 'active' AND (expires_at IS NULL OR expires_at > now())
+"""
+TRUSTED_SQL = """
+SELECT group_id, id, ioc_type, value, mode, COALESCE(reason, '') FROM ioc_whitelist
+WHERE is_active AND mode = 'silence' AND ioc_type IN ('ip', 'cidr')
+  AND (expires_at IS NULL OR expires_at > now())
 """
 
 
@@ -93,7 +101,12 @@ class IocHit:
 class IocIndex:
     """Longest-prefix lookup over the active blocklist, per group plus "*"."""
 
-    def __init__(self, entries: list[tuple[str, str, str, str]] = ()):
+    def __init__(self, entries: list[tuple[str, str, str, str]] = (), trusted: list[tuple[str, object]] = ()):
+        """trusted: (group, ioc_whitelist.Entry) in mode silence; a listed
+        address they cover does not match."""
+        self.trusted: dict[str, list] = {}
+        for group, entry in trusted:
+            self.trusted.setdefault(str(group), []).append(entry)
         # (group, version, prefixlen) -> {network as int: (cidr, source, reason)}
         self.tables: dict[tuple[str, int, int], dict[int, tuple[str, str, str]]] = {}
         self.prefixes: dict[int, list[int]] = {4: [], 6: []}
@@ -135,17 +148,29 @@ class IocIndex:
                         break
                 if hit:
                     break
+        if hit and self.is_trusted(group, ip):
+            hit = None
         if len(self.cache) >= GEO_CACHE_MAX:
             self.cache.clear()
         self.cache[key] = hit
         return hit
+
+    def is_trusted(self, group: str, ip: str) -> bool:
+        entries = self.trusted.get(group, []) + self.trusted.get(ALL_GROUPS, []) if self.trusted else []
+        if not entries:
+            return False
+        from worker import ioc_whitelist
+        return ioc_whitelist.match(ip, entries) is not None
 
 
 async def load_iocs(session_factory) -> IocIndex:
     from sqlalchemy import text
     async with session_factory() as db:
         rows = (await db.execute(text(LOAD_SQL))).all()
-    return IocIndex([(r[0], r[1], r[2], r[3]) for r in rows])
+        trusted = (await db.execute(text(TRUSTED_SQL))).all()
+    from worker.ioc_whitelist import Entry
+    return IocIndex([(r[0], r[1], r[2], r[3]) for r in rows],
+                    [(t[0], Entry(str(t[1]), t[2], t[3], t[4], t[5])) for t in trusted])
 
 
 class Enricher:

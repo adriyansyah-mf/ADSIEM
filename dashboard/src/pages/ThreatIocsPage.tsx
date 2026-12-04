@@ -10,6 +10,7 @@ import { useStartHunt } from '@/hooks/useHunts'
 import { apiError, useBlockWeb } from '@/hooks/useWebProtection'
 import { CanvasHeader, CanvasPage, Chip, Empty, KpiStrip, severityTone, type Tone } from '@/components/canvas/Canvas'
 import IntelImportDialog from '@/components/IntelImportDialog'
+import { WhitelistButton, type WhitelistType } from '@/components/WhitelistButton'
 import { useAuthStore } from '@/stores/auth'
 
 const TYPE_LABEL: Record<IocType, string> = {
@@ -33,6 +34,19 @@ function ago(iso: string | null | undefined): string {
 function huntType(type: IocType): 'ip' | 'hash' | null {
   if (type === 'ip') return 'ip'
   return type === 'sha256' || type === 'sha1' || type === 'md5' ? 'hash' : null
+}
+
+/** What the IoC whitelist can hold for an indicator: a URL is trusted by its host. */
+function whitelistTarget(ioc: Ioc): { type: WhitelistType; value: string } | null {
+  if (ioc.type === 'ip' || ioc.type === 'domain' || ioc.type === 'sha256') return { type: ioc.type, value: ioc.value }
+  if (ioc.type !== 'url') return null
+  try {
+    const host = new URL(ioc.value.includes('://') ? ioc.value : `http://${ioc.value}`).hostname.replace(/^\[|\]$/g, '')
+    if (!host) return null
+    return { type: /^[\d.]+$/.test(host) || host.includes(':') ? 'ip' : 'domain', value: host }
+  } catch {
+    return null
+  }
 }
 
 function shortValue(ioc: Ioc) {
@@ -207,6 +221,7 @@ function IocDetail({ ioc, onClose }: { readonly ioc: Ioc; readonly onClose: () =
   const block = useBlockWeb()
   const navigate = useNavigate()
   const kind = huntType(ioc.type)
+  const trust = whitelistTarget(ioc)
   return (
     <section className="cv-card cv-card--accent">
       <div className="cv-card__head" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
@@ -232,7 +247,10 @@ function IocDetail({ ioc, onClose }: { readonly ioc: Ioc; readonly onClose: () =
           : <button type="button" className="cv-btn cv-btn--sm cv-btn--danger" disabled={block.isPending || block.isSuccess}
             onClick={() => block.mutate({ value: ioc.value, reason: `Threat IoC seen in ${ioc.alerts} alert(s)` })}>{block.isSuccess ? 'Blocked' : 'Block web'}</button>)}
         {ioc.type === 'ip' && <Link className="cv-btn cv-btn--sm" to={`/events?q=${encodeURIComponent(`source_ip:${ioc.value}`)}&range=7d`}>Search events</Link>}
+        {trust && <WhitelistButton type={trust.type} value={trust.value} mode="silence"
+          reason={`Trusted from Threat IoCs (seen in ${ioc.alerts} alert${ioc.alerts === 1 ? '' : 's'})`} />}
       </div>
+      {trust && ioc.type === 'url' && <span className="cv-muted cv-small">Whitelist trusts the host {trust.value} and its subdomains.</span>}
       {hunt.isError && <p className="cv-t-bad cv-small" style={{ margin: 0 }}>Hunt could not be started.</p>}
       {addHash.isError && <p className="cv-t-bad cv-small" style={{ margin: 0 }}>Could not add the hash.</p>}
       {block.isError && <p className="cv-t-bad cv-small" style={{ margin: 0 }}>{apiError(block.error, 'Could not block.')}</p>}

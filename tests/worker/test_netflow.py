@@ -388,3 +388,18 @@ def test_testgen_packets_decode():
     flows = decode(pkt, "127.0.0.1", TemplateCache(), DecodeStats())
     assert len(flows) == len(records) == 12
     assert {f["dst"] for f in flows} >= {"185.220.101.7"}
+
+
+def test_silence_whitelist_hides_a_listed_address():
+    from worker.ioc_whitelist import Entry
+    listed = [("*", "185.220.101.0/24", "feed", "Tor exit node")]
+    trusted = [("blue", Entry("1", "ip", "185.220.101.7", "silence", "our scanner"))]
+    idx = enrich.IocIndex(listed, trusted)
+    assert idx.match("blue", "185.220.101.7") is None           # whitelisted for blue
+    assert idx.match("red", "185.220.101.7") is not None        # not for another group
+    assert idx.match("blue", "185.220.101.8") is not None       # the rest of the listed network
+    every = enrich.IocIndex(listed, [("*", Entry("2", "cidr", "185.220.101.0/24", "silence", ""))])
+    assert every.match("red", "185.220.101.9") is None
+    e = enrich.Enricher(FakeGeo(), idx)
+    doc = {"src_ip": "10.0.0.5", "dst_ip": "185.220.101.7", "direction": "outbound", "group_id": "blue"}
+    assert e.apply([doc]) == [] and "ioc_ip" not in doc
