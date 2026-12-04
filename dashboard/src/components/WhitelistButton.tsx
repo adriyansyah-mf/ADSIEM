@@ -64,9 +64,10 @@ export function WhitelistButton({ value, reason, mode = 'protect', type }: {
   // the same value already trusted in mode protect: raise it to silence instead of a duplicate
   const upgrade = entry && entry.mode !== mode && entry.value.toLowerCase() === value.toLowerCase() ? entry : undefined
   const add = useMutation({
-    mutationFn: () => upgrade
-      ? api.patch(`/api/ioc-whitelist/${upgrade.id}`, { mode })
-      : api.post('/api/ioc-whitelist', { ioc_type: kind, value, mode, reason }),
+    mutationFn: async (): Promise<void> => {
+      if (upgrade) await api.patch(`/api/ioc-whitelist/${upgrade.id}`, { mode })
+      else await api.post('/api/ioc-whitelist', { ioc_type: kind, value, mode, reason })
+    },
     onSuccess: () => {
       emitToast(DONE[mode](value), 'success')
       void client.invalidateQueries({ queryKey: ['ioc-whitelist'] })
