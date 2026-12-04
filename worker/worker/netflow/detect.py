@@ -8,6 +8,12 @@ aggregations (never by pulling flows into Python):
   in 15 minutes (T1046)
 - host sweep: one internal source reached netflow_sweep_hosts or more hosts on one port
   in 15 minutes (T1046)
+- beaconing: an internal host contacted one internet address and port at a
+  regular interval over TCP/UDP (at least netflow_beacon_events active minutes in 6 hours,
+  80% of the gaps within 20% of the median gap of 2 minutes or more): malware
+  calling home to its command-and-control server (T1071). Every third round.
+  Destinations in netflow_beacon_ignore (CIDRs, AS numbers) and those reached
+  by BEACON_POPULAR or more internal hosts (a shared service) are skipped.
 
 Raised by the collector as soon as a minute is written, not in the round:
 
@@ -23,6 +29,9 @@ whitelist and its 30-minute dedup per (title, source IP) apply.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import statistics
+import time
 from dataclasses import dataclass, field
 
 import structlog
@@ -35,13 +44,27 @@ log = structlog.get_logger()
 INTERVAL = 300
 EXFIL_WINDOW, SCAN_WINDOW = "now-60m", "now-15m"
 DEFAULTS = {"netflow_exfil_mb": 1024, "netflow_scan_ports": 100, "netflow_sweep_hosts": 50,
-            "netflow_silent_minutes": 15}
+            "netflow_silent_minutes": 15, "netflow_beacon_events": 12}
+BEACON_WINDOW_MIN = 360        # minutes looked back
+BEACON_EVERY = 3               # rounds between beacon checks (15 minutes)
+BEACON_MIN_GAP = 2             # minutes: a gap of 1 is a connection that stays open, not a beacon
+BEACON_MIN_SPAN = 60           # minutes between the first and the last contact
+BEACON_SCORE = 0.8             # share of gaps within tolerance of the median gap
+BEACON_POPULAR = 10            # a destination this many internal hosts reach is a shared service
+BEACON_MAX_ACTIVE = BEACON_WINDOW_MIN // BEACON_MIN_GAP + 10   # more active minutes: always on
+BEACON_CANDIDATES = 500        # pairs examined per round
+BEACON_BATCH = 100             # pairs per histogram query (100 x 360 buckets, under search.max_buckets)
+BEACON_REALERT = 24 * 3600     # seconds before the same pair is reported again
+# TCP/UDP only: ICMP to the internet at a fixed interval is nearly always a ping monitor
+BEACON_FILTER = [{"term": {"direction": "outbound"}}, {"terms": {"proto": ["tcp", "udp"]}}]
+_beacon_alerted: dict[tuple, float] = {}
+_round = 0
 SILENT_KEY = "siem:netflow:silent"     # exporter ip -> the last_seen it was reported silent at
 
 
 @dataclass
 class Finding:
-    kind: str                     # exfil | port_scan | sweep
+    kind: str                     # exfil | port_scan | sweep | beacon
     group_id: str
     src: str
     value: int                    # bytes, ports or hosts
@@ -106,6 +129,120 @@ def scan_findings(resp: dict, ports: int, hosts: int) -> list[Finding]:
     return out
 
 
+def parse_ignore(value: str) -> tuple[list[str], list[int]]:
+    """(networks, AS numbers) from netflow_beacon_ignore: "173.243.128.0/20, AS40934 13335"."""
+    nets, asns = [], []
+    for part in (value or "").replace(",", " ").split():
+        if part.upper().startswith("AS") and part[2:].isdigit():
+            asns.append(int(part[2:]))
+        elif part.isdigit():
+            asns.append(int(part))
+        else:
+            try:
+                nets.append(str(ipaddress.ip_network(part, strict=False)))
+            except ValueError:
+                log.warning("netflow_beacon_ignore_invalid", entry=part[:64])
+    return nets, asns
+
+
+def beacon_pairs_query(min_events: int, ignore: tuple[list[str], list[int]] = ([], [])) -> dict:
+    """Outbound (group, host, remote, port) pairs seen often enough, and how many
+    internal hosts reach each remote address (to skip shared services)."""
+    nets, asns = ignore
+    must_not = ([{"terms": {"dst_ip": nets}}] if nets else []) + ([{"terms": {"remote_asn": asns}}] if asns else [])
+    query = _range(f"now-{BEACON_WINDOW_MIN}m", BEACON_FILTER)
+    if must_not:
+        query["bool"]["must_not"] = must_not
+    return {"size": 0, "query": query, "aggs": {
+        "pairs": {"multi_terms": {"terms": [{"field": "group_id"}, {"field": "src_ip"}, {"field": "dst_ip"},
+                                           {"field": "port"}],
+                                 "min_doc_count": min_events, "size": 10_000, "order": {"_count": "asc"}}},
+        "popular": {"terms": {"field": "dst_ip", "size": 1000, "order": {"hosts": "desc"}},
+                    "aggs": {"hosts": {"cardinality": {"field": "src_ip"}}}}}}
+
+
+def beacon_candidates(resp: dict) -> list[tuple]:
+    aggs = resp.get("aggregations") or {}
+    popular = {b["key"] for b in aggs.get("popular", {}).get("buckets", []) if b["hosts"]["value"] >= BEACON_POPULAR}
+    out = []
+    for b in aggs.get("pairs", {}).get("buckets", []):
+        group, src, dst, port = b["key"]
+        if dst in popular or b["doc_count"] > BEACON_MAX_ACTIVE * 4:  # a few documents a minute at most
+            continue
+        out.append((str(group), str(src), str(dst), int(port)))
+    return out[:BEACON_CANDIDATES]
+
+
+def beacon_histogram_query(pairs: list[tuple]) -> dict:
+    hist = {"date_histogram": {"field": "@timestamp", "fixed_interval": "1m", "min_doc_count": 1},
+            "aggs": {"bytes": {"sum": {"field": "bytes"}}}}
+    return {"size": 0, "query": _range(f"now-{BEACON_WINDOW_MIN}m", BEACON_FILTER),
+            "aggs": {"pairs": {"filters": {"filters": {
+                str(i): {"bool": {"filter": [{"term": {"group_id": g}}, {"term": {"src_ip": s}},
+                                             {"term": {"dst_ip": d}}, {"term": {"port": p}}]}}
+                for i, (g, s, d, p) in enumerate(pairs)}},
+                "aggs": {"minutes": hist,
+                         "country": {"terms": {"field": "remote_country", "size": 1}},
+                         "org": {"terms": {"field": "remote_org", "size": 1}},
+                         "asn": {"terms": {"field": "remote_asn", "size": 1}}}}}}
+
+
+def beacon_score(minutes: list[int], nbytes: list[float], min_events: int) -> dict | None:
+    """How regular a pair's active minutes are; None when it is not a beacon."""
+    if len(minutes) < min_events or len(minutes) > BEACON_MAX_ACTIVE:
+        return None
+    gaps = [b - a for a, b in zip(minutes, minutes[1:])]
+    interval = statistics.median(gaps)
+    span = minutes[-1] - minutes[0]
+    if interval < BEACON_MIN_GAP or span < BEACON_MIN_SPAN:
+        return None
+    tolerance = max(1.0, 0.2 * interval)
+    score = sum(abs(g - interval) <= tolerance for g in gaps) / len(gaps)
+    if score < BEACON_SCORE:
+        return None
+    mean = statistics.fmean(nbytes) if nbytes else 0
+    return {"interval": round(interval, 1), "score": round(score, 2), "span": span, "bytes": int(sum(nbytes)),
+            "bytes_cv": round(statistics.pstdev(nbytes) / mean, 2) if mean else 0.0}
+
+
+def beacon_findings(pairs: list[tuple], resp: dict, min_events: int) -> list[Finding]:
+    buckets = (resp.get("aggregations") or {}).get("pairs", {}).get("buckets", {})
+    out = []
+    for i, (group, src, dst, port) in enumerate(pairs):
+        b = buckets.get(str(i))
+        if not b:
+            continue
+        rows = b["minutes"]["buckets"]
+        found = beacon_score([r["key"] // 60_000 for r in rows], [r["bytes"]["value"] or 0 for r in rows], min_events)
+        if not found:
+            continue
+        for name, field_ in (("country", "remote_country"), ("org", "remote_org"), ("asn", "remote_asn")):
+            top = b.get(name, {}).get("buckets") or []
+            if top:
+                found[field_] = top[0]["key"]
+        out.append(Finding("beacon", group, src, len(rows), target=dst, detail={"port": port, **found}))
+    return out
+
+
+async def beacon_round(min_events: int, ignore: tuple[list[str], list[int]] = ([], []), now: float | None = None) -> list[Finding]:
+    pairs = beacon_candidates(await store.search(beacon_pairs_query(min_events, ignore)))
+    found = []
+    for i in range(0, len(pairs), BEACON_BATCH):
+        batch = pairs[i:i + BEACON_BATCH]
+        found += beacon_findings(batch, await store.search(beacon_histogram_query(batch)), min_events)
+    now = now if now is not None else time.time()
+    for key, when in list(_beacon_alerted.items()):
+        if now - when >= BEACON_REALERT:
+            del _beacon_alerted[key]
+    fresh = []
+    for f in found:  # once a day per pair: a beacon goes on for days, one alert is enough
+        key = (f.group_id, f.src, f.target, f.detail["port"])
+        if key not in _beacon_alerted:
+            _beacon_alerted[key] = now
+            fresh.append(f)
+    return fresh
+
+
 def _human(nbytes: int) -> str:
     size = float(nbytes)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -126,6 +263,17 @@ def rule_match(f: Finding) -> dict:
         title = f"[NetFlow] Port scan: {f.src} reached {f.value} ports on {f.target} in 15 minutes"
         level, tags = "medium", ["netflow", "attack.discovery", "attack.t1046"]
         fields = {"source.ip": f.src, "destination.ip": f.target, "unique_ports": f.value}
+    elif f.kind == "beacon":
+        d = f.detail
+        title = f"[NetFlow] Beaconing: {f.src} contacted {f.target} on port {d['port']} at a regular interval"
+        level, tags = "medium", ["netflow", "attack.command_and_control", "attack.t1071"]
+        fields = {"source.ip": f.src, "destination.ip": f.target, "destination.port": d["port"],
+                  "beacon.interval_minutes": d["interval"], "beacon.contacts": f.value,
+                  "beacon.regularity": d["score"], "beacon.span_minutes": d["span"],
+                  "network.bytes": d["bytes"], "beacon.bytes_cv": d["bytes_cv"]}
+        for k in ("remote_country", "remote_org", "remote_asn"):
+            if d.get(k):
+                fields[k] = d[k]
     else:
         title = f"[NetFlow] Host sweep: {f.src} reached {f.value} hosts on port {f.target} in 15 minutes"
         level, tags = "medium", ["netflow", "attack.discovery", "attack.t1046"]
@@ -151,6 +299,14 @@ async def run_once() -> list[Finding]:
     ports, hosts = await _int("netflow_scan_ports"), await _int("netflow_sweep_hosts")
     if ports > 0 or hosts > 0:
         findings += scan_findings(await store.search(scan_query()), ports or 10**9, hosts or 10**9)
+    global _round
+    events = await _int("netflow_beacon_events")
+    if events > 0 and _round % BEACON_EVERY == 0:
+        try:
+            findings += await beacon_round(events, parse_ignore(await get_setting("netflow_beacon_ignore", "")))
+        except Exception as exc:  # noqa: BLE001 — the other detections still alert
+            log.warning("netflow_beacon_failed", error=str(exc))
+    _round += 1
     from worker.alert_manager import create_alert
     for f in findings:
         try:

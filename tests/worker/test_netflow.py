@@ -403,3 +403,133 @@ def test_silence_whitelist_hides_a_listed_address():
     e = enrich.Enricher(FakeGeo(), idx)
     doc = {"src_ip": "10.0.0.5", "dst_ip": "185.220.101.7", "direction": "outbound", "group_id": "blue"}
     assert e.apply([doc]) == [] and "ioc_ip" not in doc
+
+
+@pytest.mark.parametrize("dst", ["ff02::16", "224.0.0.251", "239.255.255.250", "255.255.255.255"])
+def test_multicast_and_broadcast_stay_local(dst):
+    src = "fe80::1" if ":" in dst else "192.168.1.5"
+    assert aggregate.direction(src, dst) == "internal"
+
+
+# template: src dst sport dport proto bytes pkts, input/output ifIndex (10, 14), post-NAT src/dst (225, 226)
+NAT_FIELDS = FIELDS + [(10, 2), (14, 2), (225, 4), (226, 4)]
+
+
+def nat_record(src, dst, in_if, out_if, nat_src="0.0.0.0", nat_dst="0.0.0.0", nbytes=1000):
+    return record(src, dst, 50000, 443, 6, nbytes, 10) + struct.pack("!HH", in_if, out_if) + ip4(nat_src) + ip4(nat_dst)
+
+
+def test_v9_interfaces_and_post_nat_addresses():
+    cache, stats = TemplateCache(), DecodeStats()
+    data = flowset(256, nat_record("192.168.1.20", "1.1.1.1", 5, 3, nat_src="103.204.15.99")
+                   + nat_record("1.1.1.1", "103.204.15.10", 3, 5, nat_dst="192.168.1.30")
+                   + nat_record("192.168.1.20", "192.168.2.9", 5, 6, nat_src="192.168.1.20"))
+    flows = decode(v9_packet(template_set(0, fields=NAT_FIELDS), data), "10.0.0.1", cache, stats)
+    assert [(f["in_if"], f["out_if"], f["nat_src"], f["nat_dst"]) for f in flows] == [
+        (5, 3, "103.204.15.99", None), (3, 5, None, "192.168.1.30"),
+        (5, 6, None, None)]                       # unchanged by NAT: not repeated
+    assert stats.new_templates == [("10.0.0.1", 9, 256, False, [f for f, _ in NAT_FIELDS])]
+    stats.new_templates.clear()
+    decode(v9_packet(template_set(0, fields=NAT_FIELDS)), "10.0.0.1", cache, stats)
+    assert stats.new_templates == []              # the same template again is not news
+
+    agg = aggregate.Aggregator()
+    agg.add("blue", "10.0.0.1", flows, T0)
+    docs = aggregate.documents(agg.take_if_due(T0.replace(minute=1)), {}, {"10.0.0.1": {5: "internal", 3: "wan1"}})
+    out = next(d for d in docs if d["dst_ip"] == "1.1.1.1")
+    assert (out["in_iface"], out["out_iface"], out["in_if"], out["nat_src_ip"]) == ("internal", "wan1", 5, "103.204.15.99")
+    assert "nat_dst_ip" not in out
+    lan = next(d for d in docs if d["dst_ip"] == "192.168.2.9")
+    assert lan["out_iface"] == "if6" and "nat_src_ip" not in lan   # no name sent for ifIndex 6
+
+
+def test_same_conversation_on_two_interfaces_stays_apart():
+    agg = aggregate.Aggregator()
+    f = dict(flow("192.168.1.20", "1.1.1.1", 50000, 443), in_if=5, out_if=3)
+    agg.add("g", "e", [f, dict(f, in_if=7, out_if=3), dict(f)], T0)
+    assert len(agg.current.rows) == 2 and sum(r[2] for r in agg.current.rows.values()) == 3
+
+
+def test_v9_options_records_name_interfaces():
+    # options template 257: scope Interface (v9 scope type 2, 4 bytes), then IF_NAME (82, 16) and an unrelated field
+    tmpl = struct.pack("!HHH", 257, 4, 8) + struct.pack("!HHHHHH", 2, 4, 82, 16, 34, 4)
+    rec = struct.pack("!I", 3) + b"wan1".ljust(16, b"\0") + struct.pack("!I", 1)
+    rec += struct.pack("!I", 5) + b"internal".ljust(16, b"\0") + struct.pack("!I", 1)
+    cache = TemplateCache()
+    assert decode(v9_packet(flowset(1, tmpl), flowset(257, rec)), "10.0.0.1", cache) == []
+    assert cache.interfaces == {"10.0.0.1": {3: "wan1", 5: "internal"}}
+
+
+def test_ipfix_options_records_name_interfaces():
+    # scope ingressInterface (10), then interfaceName (82, variable length) and interfaceDescription (83)
+    opt = struct.pack("!HHH", 400, 3, 1) + struct.pack("!HHHHHH", 10, 4, 82, 65535, 83, 65535)
+    rec = struct.pack("!I", 12) + bytes([4]) + b"port" + bytes([3]) + b"LAN"
+    rec += struct.pack("!I", 13) + bytes([0]) + bytes([5]) + b"DMZ-1"   # no name: the description stands in
+    cache = TemplateCache()
+    assert decode(ipfix_packet(flowset(3, opt), flowset(400, rec)), "10.0.0.1", cache) == []
+    assert cache.interfaces["10.0.0.1"] == {12: "port", 13: "DMZ-1"}
+
+
+def test_collector_names_interfaces_in_documents():
+    c = collector.Collector(_table(), enricher=enrich.Enricher(FakeGeo()))
+    tmpl = struct.pack("!HHH", 257, 4, 4) + struct.pack("!HHHH", 2, 4, 82, 16)
+    names = flowset(1, tmpl) + flowset(257, struct.pack("!I", 3) + b"wan1".ljust(16, b"\0"))
+    flows = flowset(256, nat_record("192.168.1.20", "1.1.1.1", 5, 3))
+    assert c.submit("10.0.0.1", v9_packet(template_set(0, fields=NAT_FIELDS), names, flows), T0) == 1
+    docs = aggregate.documents(c.agg.take_if_due(T0.replace(minute=1)), c.names, c.cache.interfaces)
+    assert docs[0]["out_iface"] == "wan1" and docs[0]["in_iface"] == "if5"
+
+
+def test_beacon_score_regular_and_irregular():
+    every5 = list(range(0, 120, 5))                               # 24 contacts, one every 5 minutes
+    found = detect.beacon_score(every5, [300.0] * len(every5), 12)
+    assert found["interval"] == 5 and found["score"] == 1.0 and found["span"] == 115 and found["bytes_cv"] == 0
+    jitter = [0, 5, 9, 15, 20, 26, 30, 35, 41, 45, 50, 55, 61, 65, 70]   # +-1 minute of jitter still counts
+    assert detect.beacon_score(jitter, [1.0] * len(jitter), 12)["score"] == 1.0
+    assert detect.beacon_score(list(range(0, 90)), [1.0] * 90, 12) is None            # open all the time
+    assert detect.beacon_score(every5[:8], [1.0] * 8, 12) is None                     # too few contacts
+    assert detect.beacon_score(list(range(0, 50, 4)), [1.0] * 13, 12) is None         # spans under an hour
+    browsing = [0, 3, 4, 20, 22, 41, 47, 48, 70, 90, 91, 130, 135]
+    assert detect.beacon_score(browsing, [1.0] * len(browsing), 12) is None
+
+
+def test_beacon_ignore_list():
+    assert detect.parse_ignore("AS40934, 13335 173.243.128.0/20 nonsense") == (["173.243.128.0/20"], [40934, 13335])
+    q = detect.beacon_pairs_query(12, (["173.243.128.0/20"], [40934]))
+    assert q["query"]["bool"]["must_not"] == [{"terms": {"dst_ip": ["173.243.128.0/20"]}}, {"terms": {"remote_asn": [40934]}}]
+    assert "must_not" not in detect.beacon_pairs_query(12)["query"]["bool"]
+
+
+def test_beacon_round_alerts_once_per_pair(monkeypatch):
+    minute = 60_000
+    pairs = {"buckets": [
+        {"key": ["blue", "10.0.0.5", "45.9.1.1", 443], "doc_count": 30},
+        {"key": ["blue", "10.0.0.6", "45.9.1.1", 443], "doc_count": 30},
+        {"key": ["blue", "10.0.0.5", "8.8.8.8", 53], "doc_count": 30}]}
+    popular = {"buckets": [{"key": "8.8.8.8", "hosts": {"value": 40}}, {"key": "45.9.1.1", "hosts": {"value": 2}}]}
+    beacon = [{"key": t * minute, "bytes": {"value": 420.0}} for t in range(1000, 1150, 5)]
+    noisy = [{"key": t * minute, "bytes": {"value": 420.0}} for t in (1000, 1001, 1013, 1040, 1041, 1077, 1099, 1100,
+                                                                     1130, 1131, 1140, 1149)]
+    calls = []
+
+    async def search(body):
+        calls.append(body)
+        if "pairs" in body["aggs"] and "multi_terms" in body["aggs"]["pairs"]:
+            return {"aggregations": {"pairs": pairs, "popular": popular}}
+        filters = body["aggs"]["pairs"]["filters"]["filters"]
+        assert len(filters) == 2                                  # 8.8.8.8 reached by 40 hosts: skipped
+        return {"aggregations": {"pairs": {"buckets": {
+            "0": {"minutes": {"buckets": beacon}, "country": {"buckets": [{"key": "NL"}]},
+                  "org": {"buckets": [{"key": "Bad Hosting"}]}, "asn": {"buckets": []}},
+            "1": {"minutes": {"buckets": noisy}, "country": {"buckets": []}, "org": {"buckets": []},
+                  "asn": {"buckets": []}}}}}}
+
+    monkeypatch.setattr(store, "search", search)
+    monkeypatch.setattr(detect, "_beacon_alerted", {})
+    found = asyncio.run(detect.beacon_round(12, now=1000.0))
+    assert [(f.src, f.target, f.detail["port"], f.detail["interval"]) for f in found] == [("10.0.0.5", "45.9.1.1", 443, 5)]
+    match = detect.rule_match(found[0])
+    assert match["title"] == "[NetFlow] Beaconing: 10.0.0.5 contacted 45.9.1.1 on port 443 at a regular interval"
+    assert match["matched_fields"]["remote_country"] == "NL" and "attack.t1071" in match["mitre_tags"]
+    assert asyncio.run(detect.beacon_round(12, now=2000.0)) == []                    # already reported today
+    assert len(asyncio.run(detect.beacon_round(12, now=1000.0 + 25 * 3600))) == 1    # a day later, again

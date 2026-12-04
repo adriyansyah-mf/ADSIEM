@@ -11,13 +11,14 @@ export interface ThreatRow extends Row { reason: string; source: string; whiteli
 export interface Summary {
   hours: number; interval: string; bytes: number; packets: number; flows: number; hosts: number
   timeline: Row[]; sources: Row[]; destinations: Row[]; ports: Row[]; directions: Row[]; exporters: Row[]
-  countries: Row[]; networks: Row[]; threats: { flows: number; ips: ThreatRow[] }
+  countries: Row[]; networks: Row[]; interfaces_in: Row[]; interfaces_out: Row[]; threats: { flows: number; ips: ThreatRow[] }
 }
 export interface FlowDoc {
   id: string; '@timestamp': string; group_id: string; exporter: string; exporter_name: string
   src_ip: string; dst_ip: string; proto: string; port: number; bytes: number; packets: number; flows: number; direction: string
   remote_ip?: string; remote_country?: string; remote_country_name?: string; remote_asn?: number; remote_org?: string
   ioc_ip?: string; ioc_cidr?: string; ioc_source?: string; ioc_reason?: string
+  in_if?: number; out_if?: number; in_iface?: string; out_iface?: string; nat_src_ip?: string; nat_dst_ip?: string
 }
 export interface Exporter { ip: string; name: string; group_id: string; version: number | null; packets: number; flows: number; bytes: number; last_seen: string | null }
 export interface Unknown { ip: string; count: number; version: number | null; last_seen: string | null }
@@ -56,13 +57,14 @@ export const ruleLine = (r: DetectionRule) => !r.active ? 'Turned off in Setting
 export const SOURCE_LABEL: Record<string, string> = { manual: 'IP blocklist', soar: 'SOAR block', alert: 'Alert block', feed: 'Threat feed' }
 
 /** Filters live in the URL, so moving between tabs (or sharing a link) keeps them. */
-export interface Filters { hours: number; ip: string; port: string; direction: string; exporter: string; country: string; asn: string; threat: string }
+export interface Filters { hours: number; ip: string; port: string; direction: string; exporter: string; country: string; asn: string; threat: string; iface: string }
 export function useFilters() {
   const [params, setParams] = useSearchParams()
   const filters: Filters = {
     hours: Number(params.get('hours')) || 24, ip: params.get('ip') ?? '', port: params.get('port') ?? '',
     direction: params.get('direction') ?? '', exporter: params.get('exporter') ?? '',
     country: params.get('country') ?? '', asn: params.get('asn') ?? '', threat: params.get('threat') ?? '',
+    iface: params.get('iface') ?? '',
   }
   const set = (patch: Partial<Filters>) => setParams(prev => {
     const next = new URLSearchParams(prev)
@@ -73,7 +75,7 @@ export function useFilters() {
     hours: filters.hours, ip: filters.ip || undefined, port: filters.port === '' ? undefined : Number(filters.port),
     direction: filters.direction || undefined, exporter: filters.exporter || undefined,
     country: filters.country || undefined, asn: filters.asn === '' ? undefined : Number(filters.asn),
-    threat: filters.threat === '1' ? true : undefined,
+    threat: filters.threat === '1' ? true : undefined, iface: filters.iface || undefined,
   }
   const query = params.toString()
   return { filters, set, params: apiParams, query: query ? `?${query}` : '' }
@@ -134,6 +136,7 @@ export function FilterRow({ filters, set, exporters, showIp = true, extra }: {
     ...(filters.country ? [['country', `Country ${filters.country}`] as [keyof Filters, string]] : []),
     ...(filters.asn ? [['asn', `AS${filters.asn}`] as [keyof Filters, string]] : []),
     ...(filters.threat ? [['threat', 'Threat intel only'] as [keyof Filters, string]] : []),
+    ...(filters.iface ? [['iface', `Interface ${filters.iface}`] as [keyof Filters, string]] : []),
   ]
   return <>
     <div className="cv-row">
@@ -165,7 +168,7 @@ export function FilterRow({ filters, set, exporters, showIp = true, extra }: {
     {chips.length > 0 && <div className="cv-filters" aria-label="Active filters">
       {chips.map(([k, label]) => <span key={k} className="cv-filter">{label}
         <button type="button" aria-label={`Remove ${label}`} onClick={() => set({ [k]: '' })}>×</button></span>)}
-      <button type="button" className="cv-btn cv-btn--link cv-small" onClick={() => set({ ip: showIp ? '' : filters.ip, port: '', direction: '', exporter: '', country: '', asn: '', threat: '' })}>Clear all</button>
+      <button type="button" className="cv-btn cv-btn--link cv-small" onClick={() => set({ ip: showIp ? '' : filters.ip, port: '', direction: '', exporter: '', country: '', asn: '', threat: '', iface: '' })}>Clear all</button>
     </div>}
   </>
 }
@@ -235,17 +238,24 @@ export function FlowTable({ rows, loading, error, onPickIp, hideExporter }: {
   readonly rows: readonly FlowDoc[]; readonly loading: boolean; readonly error: boolean
   readonly onPickIp?: (ip: string) => void; readonly hideExporter?: boolean
 }) {
-  const ipCell = (ip: string) => onPickIp
+  const link = (ip: string) => onPickIp
     ? <button type="button" className="cv-btn cv-btn--link cv-mono" onClick={() => onPickIp(ip)}>{ip}</button>
     : <Link className="cv-btn cv-btn--link cv-mono" to={hostLink(ip)}>{ip}</Link>
+  // the address after NAT, when the firewall translated it, under the original
+  const ipCell = (ip: string, nat?: string) => !nat ? link(ip)
+    : <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>{link(ip)}
+      <span className="cv-muted cv-small" style={{ whiteSpace: 'nowrap' }} title="Address after NAT">NAT {link(nat)}</span></span>
+  const showIface = rows.some(r => r.in_iface || r.out_iface)
   return <div className="cv-tablewrap">
     <table className="cv-table" style={{ minWidth: 960 }}>
-      <thead><tr><th>Minute</th><th>Source</th><th /><th>Destination</th><th>Service</th><th>Direction</th><th>Remote end</th>
+      <thead><tr><th>Minute</th><th>Source</th><th /><th>Destination</th><th>Service</th>{showIface && <th>Interface</th>}<th>Direction</th><th>Remote end</th>
         <th className="is-num">Bytes</th><th className="is-num">Packets</th><th className="is-num">Flows</th>{!hideExporter && <th>Exporter</th>}</tr></thead>
       <tbody>{rows.map(r => <tr key={r.id}>
         <td className="cv-dim cv-small" style={{ whiteSpace: 'nowrap' }}>{new Date(r['@timestamp']).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
-        <td>{ipCell(r.src_ip)}</td><td className="cv-muted">→</td><td>{ipCell(r.dst_ip)}</td>
+        <td>{ipCell(r.src_ip, r.nat_src_ip)}</td><td className="cv-muted">→</td><td>{ipCell(r.dst_ip, r.nat_dst_ip)}</td>
         <td className="cv-mono">{service(r.proto, r.port)}</td>
+        {showIface && <td className="cv-mono cv-small" style={{ whiteSpace: 'nowrap' }} title="Interface in → interface out">
+          {r.in_iface ?? '—'} <span className="cv-muted">→</span> {r.out_iface ?? '—'}</td>}
         <td className="cv-small">{r.direction === 'outbound' ? <span className="cv-t-info">{DIRECTION_LABEL[r.direction]}</span> : <span className="cv-dim">{DIRECTION_LABEL[r.direction] ?? r.direction}</span>}</td>
         <td className="cv-small"><RemoteCell r={r} /></td>
         <td className="is-num">{formatBytes(r.bytes)}</td><td className="is-num cv-dim">{num(r.packets)}</td><td className="is-num cv-dim">{num(r.flows)}</td>
@@ -270,9 +280,11 @@ export function RemoteCell({ r }: { readonly r: FlowDoc }) {
 }
 
 export function toCsv(rows: readonly FlowDoc[]): string {
-  const head = ['minute', 'src_ip', 'dst_ip', 'proto', 'port', 'direction', 'bytes', 'packets', 'flows', 'exporter', 'remote_country', 'remote_asn', 'remote_org', 'ioc_ip', 'ioc_reason']
+  const head = ['minute', 'src_ip', 'dst_ip', 'proto', 'port', 'direction', 'bytes', 'packets', 'flows', 'exporter', 'remote_country', 'remote_asn', 'remote_org', 'ioc_ip', 'ioc_reason',
+    'in_iface', 'out_iface', 'nat_src_ip', 'nat_dst_ip']
   const lines = rows.map(r => [r['@timestamp'], r.src_ip, r.dst_ip, r.proto, r.port, r.direction, r.bytes, r.packets, r.flows, r.exporter_name,
-    r.remote_country ?? '', r.remote_asn ?? '', r.remote_org ?? '', r.ioc_ip ?? '', r.ioc_reason ?? '']
+    r.remote_country ?? '', r.remote_asn ?? '', r.remote_org ?? '', r.ioc_ip ?? '', r.ioc_reason ?? '',
+    r.in_iface ?? '', r.out_iface ?? '', r.nat_src_ip ?? '', r.nat_dst_ip ?? '']
     .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
   return [head.join(','), ...lines].join('\n')
 }

@@ -132,13 +132,17 @@ def test_exporters_scoped_and_unknown_for_superadmin_only(env):
 def test_side_limits_the_ip_to_one_end():
     src = netflow.build_query(None, 1, "10.0.0.5", side="src")["bool"]["filter"][1]
     dst = netflow.build_query(None, 1, "10.0.0.5", side="dst")["bool"]["filter"][1]
-    assert src == {"term": {"src_ip": "10.0.0.5/32"}} and dst == {"term": {"dst_ip": "10.0.0.5/32"}}
+    assert src["bool"]["should"] == [{"term": {"src_ip": "10.0.0.5/32"}}, {"term": {"nat_src_ip": "10.0.0.5/32"}}]
+    assert dst["bool"]["should"] == [{"term": {"dst_ip": "10.0.0.5/32"}}, {"term": {"nat_dst_ip": "10.0.0.5/32"}}]
+    both = netflow.build_query(None, 1, "103.204.15.99")["bool"]["filter"][1]["bool"]["should"]
+    assert {"term": {"nat_src_ip": "103.204.15.99/32"}} in both and len(both) == 4   # a translated address finds its flows
 
 
 def test_side_reaches_the_query(env):
     env.response = {"hits": {"total": {"value": 0}, "hits": []}}
     assert get(env, "/api/netflow/flows", ip="10.0.0.5", side="dst").status_code == 200
-    assert {"term": {"dst_ip": "10.0.0.5/32"}} in env.bodies[0]["query"]["bool"]["filter"]
+    assert {"bool": {"should": [{"term": {"dst_ip": "10.0.0.5/32"}}, {"term": {"nat_dst_ip": "10.0.0.5/32"}}],
+                     "minimum_should_match": 1}} in env.bodies[0]["query"]["bool"]["filter"]
     assert get(env, "/api/netflow/flows", side="up").status_code == 422
 
 
@@ -146,6 +150,20 @@ def test_country_asn_and_threat_filters():
     q = netflow.build_query(None, 1, country="sg", threat=True, asn=13335)["bool"]["filter"]
     assert {"term": {"remote_country": "SG"}} in q and {"term": {"remote_asn": 13335}} in q
     assert {"exists": {"field": "ioc_ip"}} in q
+
+
+def test_interface_filter_and_summary(env):
+    q = netflow.build_query(None, 1, iface="wan1")["bool"]["filter"]
+    assert {"bool": {"should": [{"term": {"in_iface": "wan1"}}, {"term": {"out_iface": "wan1"}}],
+                     "minimum_should_match": 1}} in q
+    empty = {"buckets": []}
+    env.response = {"aggregations": {
+        "bytes": {"value": 900.0}, "packets": {"value": 5.0}, "flows": {"value": 3.0}, "hosts": {"value": 1},
+        **{k: empty for k in ("timeline", "sources", "destinations", "ports", "directions", "exporters")},
+        "interfaces_in": {"buckets": [{"key": "internal", "bytes": {"value": 900.0}, "flows": {"value": 3.0}}]}}}
+    data = get(env, "/api/netflow/summary", iface="wan1").json()
+    assert data["interfaces_in"] == [{"key": "internal", "bytes": 900, "flows": 3}] and data["interfaces_out"] == []
+    assert "interfaces_out" in env.bodies[0]["aggs"]
 
 
 def test_summary_countries_networks_and_threats(env):
@@ -192,3 +210,6 @@ def test_internal_networks_setting_is_validated():
     assert settings_route._network_list("netflow_internal_networks", "") == ""
     with pytest.raises(HTTPException):
         settings_route._network_list("netflow_internal_networks", "103.204.15.0/24, nope")
+    assert settings_route._network_list("netflow_beacon_ignore", "as40934, 173.243.130.1/20 AS40934")         == "AS40934, 173.243.128.0/20"
+    with pytest.raises(HTTPException):
+        settings_route._network_list("netflow_internal_networks", "AS40934")   # own networks: no AS numbers

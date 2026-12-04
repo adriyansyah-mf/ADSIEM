@@ -61,6 +61,12 @@ export default function NetworkOverviewPage() {
                 empty="No country yet: flows to the internet get one once GeoIP is loaded." />
               <TopList title="Networks" note="who owns the remote address · click to filter" rows={s?.networks ?? []}
                 label={r => `${r.name || 'Unknown'} · AS${r.key}`} onPick={r => set({ asn: String(r.key) })} />
+              {(s?.interfaces_in.length || s?.interfaces_out.length) ? <>
+                <TopList title="Interfaces in" note="where traffic entered the exporter · click to filter" rows={s.interfaces_in}
+                  onPick={r => set({ iface: String(r.key) })} />
+                <TopList title="Interfaces out" note="where it left · click to filter" rows={s.interfaces_out}
+                  onPick={r => set({ iface: String(r.key) })} />
+              </> : null}
             </div>
             <div className="cv-row cv-row--between">
               <span className="cv-muted cv-small">Every conversation in this window, largest first</span>

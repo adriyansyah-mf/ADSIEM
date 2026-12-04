@@ -150,12 +150,14 @@ _DEFAULT_SETTINGS = [
     ("retro_hunt_on_block",     "true", False, "Adding an IP, domain or hash to a blocklist searches the stored logs for it (retro-hunt) and alerts on every host that saw it (true / false)"),
     ("retro_hunt_days",         "30",   False, "How many days back a retro-hunt searches by default (1-365)"),
     ("retention_netflow_days",  "30",   False, "Delete NetFlow/IPFIX flow summaries (Network flows page) older than N days (0=keep forever)"),
-    ("netflow_detection_enabled", "true", False, "Alert on large outbound transfers, port scans and host sweeps seen in NetFlow/IPFIX (true / false)"),
+    ("netflow_detection_enabled", "true", False, "Alert on large outbound transfers, port scans, host sweeps and beaconing seen in NetFlow/IPFIX (true / false)"),
     ("netflow_exfil_mb",        "1024", False, "NetFlow: alert when one internal host sends more than this many MB to the internet in an hour (0=off)"),
     ("netflow_scan_ports",      "100",  False, "NetFlow: alert when one internal host reaches this many ports of one host in 15 minutes (0=off)"),
     ("netflow_sweep_hosts",     "50",   False, "NetFlow: alert when one internal host reaches this many hosts on one port in 15 minutes (0=off)"),
     ("netflow_ioc_alerts",      "true", False, "NetFlow: alert when a flow goes to or comes from an address on the IP blocklist or a threat feed (true / false)"),
     ("netflow_silent_minutes",  "15",   False, "NetFlow: alert when a registered exporter sends no flows for this many minutes (0=off)"),
+    ("netflow_beacon_events",   "12",   False, "NetFlow: alert when an internal host contacts one internet address and port at a regular interval, seen in at least this many minutes of the last 6 hours (0=off)"),
+    ("netflow_beacon_ignore",   "",     False, "NetFlow: destinations never reported as beaconing: CIDRs and AS numbers, comma separated (e.g. AS40934 for FortiGuard, 13.107.0.0/16)"),
     ("netflow_internal_networks", "",   False, "NetFlow: your own public networks, counted as internal besides private space, comma separated (e.g. 103.204.15.0/24). Sets traffic direction and which end gets a country"),
 ]
 

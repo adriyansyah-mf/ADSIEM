@@ -110,14 +110,35 @@ under Syslog devices for the test and remove it afterwards.
 
 ## What is stored
 
-One document per (group, exporter, source IP, destination IP, protocol,
-service port) per minute: `bytes`, `packets`, `flows`, OR-ed `tcp_flags`,
-`direction`. NetFlow is one-way, so a TCP session is two documents. The
-service port is the lower of the two ports, so a request and its response share
-the same port (443) and ephemeral client ports do not multiply documents.
+One document per (group, exporter, source IP, destination IP, protocol, service
+port, input and output interface, post-NAT addresses) per minute: `bytes`,
+`packets`, `flows`, OR-ed `tcp_flags`, `direction`. NetFlow is one-way, so a TCP
+session is two documents. The service port is the lower of the two ports, so a
+request and its response share the same port (443) and ephemeral client ports
+do not multiply documents.
 
-`direction` compares both sides against private/loopback/link-local ranges:
+`direction` compares both sides against private, loopback, link-local and
+multicast/broadcast ranges (plus `netflow_internal_networks`, below):
 `outbound` (internal → internet), `inbound`, `internal`, `external` (transit).
+Multicast and broadcast (`ff02::16`, `224.0.0.251`, `255.255.255.255`) count as
+internal: they never leave the local network.
+
+| Field | From |
+|---|---|
+| `in_if`, `out_if` | the ifIndex the flow entered and left the exporter by (`INPUT_SNMP`/`OUTPUT_SNMP`, IE 10/14); absent when the exporter sends 0 |
+| `in_iface`, `out_iface` | the interface's name, when the exporter describes its interfaces in options records (ifIndex with `interfaceName`/`interfaceDescription`, IE 82/83); otherwise `if<index>` |
+| `nat_src_ip`, `nat_dst_ip` | the address after NAT (`postNATSourceIPv4Address`/`postNATDestinationIPv4Address`, IE 225/226, and the IPv6 pair 281/282), only when it differs from the original |
+
+Because the interfaces are part of the key, a session exported on two
+interfaces (sampler on WAN and LAN) is two documents: filter on one interface
+(the **Interfaces in/out** cards of the Overview, or `iface=` in the URL) to
+count it once. Searching an IP also finds flows whose post-NAT address is that
+IP, so the firewall's public address shows the internal hosts behind it.
+
+Each new or changed template is logged once by the collector
+(`netflow_template`, with its field IDs): `docker compose logs netflow-collector
+| grep netflow_template` shows whether a device sends interfaces, NAT or
+interface names.
 
 A minute holds at most 200,000 summaries; beyond that, flows are counted as
 dropped (`siem_netflow_dropped_total{reason="window_full"}`). If Elasticsearch is
@@ -165,12 +186,33 @@ Every 5 minutes, as Elasticsearch aggregations:
 | `[NetFlow] Large outbound transfer from <ip>` | an internal host sent more than `netflow_exfil_mb` (1024) MB to the internet in the last hour | high · T1048 |
 | `[NetFlow] Port scan: <ip> reached N ports on <host>` | an internal host reached `netflow_scan_ports` (100) ports of one host in 15 minutes | medium · T1046 |
 | `[NetFlow] Host sweep: <ip> reached N hosts on port P` | an internal host reached `netflow_sweep_hosts` (50) hosts on one port in 15 minutes | medium · T1046 |
+| `[NetFlow] Beaconing: <ip> contacted <remote> on port P at a regular interval` | an internal host contacted one internet address and port over TCP/UDP in at least `netflow_beacon_events` (12) minutes of the last 6 hours, at a regular interval (see below). Checked every 15 minutes; one alert per pair a day | medium · T1071 |
+
+**Beaconing** is how most malware calls home: a request every few minutes to
+its command-and-control server, for hours. With one-minute summaries, a pair
+(internal host, remote address, port) counts as a beacon when:
+
+- it was active in at least `netflow_beacon_events` minutes of the last 6 hours,
+  first and last contact at least an hour apart;
+- the median gap between active minutes is 2 minutes or more (a gap of 1 is a
+  connection held open, not a beacon);
+- 80% of the gaps are within 20% (at least ±1 minute) of that median.
+
+The alert gives the interval, how regular it is, the bytes and how much their
+size varies (`beacon.bytes_cv`: near 0 means identical check-ins). Destinations
+that 10 or more internal hosts reach are shared services and skipped.
+
+Legitimate software beacons too: update checks, telemetry, and the firewall
+itself (a FortiGate polls FortiGuard, AS40934, every two minutes). List what you
+trust in `netflow_beacon_ignore`: CIDRs and AS numbers, comma separated, e.g.
+`AS40934, 13.107.0.0/16`. A silence entry on the IoC whitelist, or a suppression
+on the alert, also works for a single address.
 
 Scans from the internet are not alerted on (an internet-facing firewall sees
 them all day). Alerts go through the normal path: suppressions, the IoC
 whitelist and the 30-minute dedup per title and source IP apply. Set a
 threshold to 0 to turn that detection off, or `netflow_detection_enabled` to
-`false` to turn off the three five-minute detections.
+`false` to turn off the exfiltration, scan, sweep and beaconing detections.
 
 ## How real-time it is
 

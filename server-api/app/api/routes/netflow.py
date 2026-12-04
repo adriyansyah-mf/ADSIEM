@@ -39,6 +39,9 @@ DETECTIONS = (
     {"key": "sweep", "title": "Host sweep", "setting": "netflow_sweep_hosts", "default": "50",
      "unit": "hosts on one port in 15 minutes", "mitre": "T1046", "severity": "medium",
      "match": "[NetFlow] Host sweep"},
+    {"key": "beacon", "title": "Beaconing", "setting": "netflow_beacon_events", "default": "12",
+     "unit": "regular contacts from one host to one internet address and port in 6 hours", "mitre": "T1071",
+     "severity": "medium", "match": "[NetFlow] Beaconing"},
     {"key": "threat_intel", "title": "Threat-intel match", "setting": "netflow_ioc_alerts", "default": "true",
      "unit": "flow to or from an address on the IP blocklist or a threat feed, within a minute", "mitre": "T1071",
      "severity": "high", "match": "[NetFlow] Threat-intel match", "own_switch": True},
@@ -56,16 +59,15 @@ def _ip_filter(value: str, side: str = "any") -> dict | None:
         net = str(ipaddress.ip_network(value, strict=False))
     except ValueError as exc:
         raise HTTPException(422, "ip must be an IP address or network, e.g. 10.0.0.5 or 10.0.0.0/24") from exc
-    if side == "src":
-        return {"term": {"src_ip": net}}
-    if side == "dst":
-        return {"term": {"dst_ip": net}}
-    return {"bool": {"should": [{"term": {"src_ip": net}}, {"term": {"dst_ip": net}}], "minimum_should_match": 1}}
+    # an address also matches as the post-NAT source/destination (a public IP the firewall translated to)
+    fields = {"src": ("src_ip", "nat_src_ip"), "dst": ("dst_ip", "nat_dst_ip")}.get(
+        side, ("src_ip", "dst_ip", "nat_src_ip", "nat_dst_ip"))
+    return {"bool": {"should": [{"term": {f: net}} for f in fields], "minimum_should_match": 1}}
 
 
 def build_query(group: str | None, hours: int, ip: str = "", port: int | None = None,
                 direction: str = "", exporter: str = "", side: str = "any", country: str = "",
-                threat: bool = False, asn: int | None = None) -> dict:
+                threat: bool = False, asn: int | None = None, iface: str = "") -> dict:
     filters: list[dict] = [{"range": {"@timestamp": {"gte": f"now-{hours}h"}}}]
     if group is not None:
         filters.append({"term": {"group_id": group}})
@@ -84,6 +86,10 @@ def build_query(group: str | None, hours: int, ip: str = "", port: int | None = 
         filters.append({"term": {"remote_asn": asn}})
     if threat:
         filters.append({"exists": {"field": "ioc_ip"}})
+    if iface.strip():
+        name = iface.strip()
+        filters.append({"bool": {"should": [{"term": {"in_iface": name}}, {"term": {"out_iface": name}}],
+                                 "minimum_should_match": 1}})
     return {"bool": {"filter": filters}}
 
 
@@ -122,13 +128,14 @@ class Filters:
                  port: Optional[int] = Query(None, ge=0, le=65535), direction: Direction = "",
                  exporter: str = Query("", max_length=255), side: Side = "any",
                  country: str = Query("", pattern=r"^([A-Za-z]{2})?$"), threat: bool = False,
-                 asn: Optional[int] = Query(None, ge=0, le=4_294_967_295)):
+                 asn: Optional[int] = Query(None, ge=0, le=4_294_967_295),
+                 iface: str = Query("", max_length=64)):
         self.hours, self.ip, self.port, self.direction, self.exporter = hours, ip, port, direction, exporter
-        self.side, self.country, self.threat, self.asn = side, country, threat, asn
+        self.side, self.country, self.threat, self.asn, self.iface = side, country, threat, asn, iface
 
     def query(self, group: str | None) -> dict:
         return build_query(group, self.hours, self.ip, self.port, self.direction, self.exporter, self.side,
-                           self.country, self.threat, self.asn)
+                           self.country, self.threat, self.asn, self.iface)
 
 
 @router.get("/summary")
@@ -158,6 +165,9 @@ async def summary(
                                "proto": {"terms": {"field": "proto", "size": 1}}}},
             "directions": _top("direction", 4),
             "exporters": _top("exporter_name", 20),
+            # traffic by the interface it entered the device on (in_iface) and left it by (out_iface)
+            "interfaces_in": _top("in_iface", 10),
+            "interfaces_out": _top("out_iface", 10),
             "countries": {**_top("remote_country", 15), "aggs": {**_top("remote_country", 15)["aggs"],
                                                                  "name": {"terms": {"field": "remote_country_name", "size": 1}}}},
             "networks": {**_top("remote_asn", 10), "aggs": {**_top("remote_asn", 10)["aggs"],
@@ -174,7 +184,8 @@ async def summary(
     if not aggs:
         return {"hours": f.hours, "interval": interval, "bytes": 0, "packets": 0, "flows": 0, "hosts": 0,
                 "timeline": [], "sources": [], "destinations": [], "ports": [], "directions": [], "exporters": [],
-                "countries": [], "networks": [], "threats": {"flows": 0, "ips": []}}
+                "countries": [], "networks": [], "interfaces_in": [], "interfaces_out": [],
+                "threats": {"flows": 0, "ips": []}}
     ports = [{**row, "proto": (b["proto"]["buckets"] or [{"key": ""}])[0]["key"]}
              for row, b in zip(_rows(aggs["ports"]), aggs["ports"]["buckets"])]
     return {
@@ -185,6 +196,7 @@ async def summary(
         "sources": _rows(aggs["sources"]), "destinations": _rows(aggs["destinations"]), "ports": ports,
         "directions": _rows(aggs["directions"]), "exporters": _rows(aggs["exporters"]),
         "countries": _named(aggs.get("countries", {})), "networks": _named(aggs.get("networks", {})),
+        "interfaces_in": _rows(aggs.get("interfaces_in", {})), "interfaces_out": _rows(aggs.get("interfaces_out", {})),
         "threats": await _mark_trusted(db, group, _threats(aggs.get("threats", {}))),
     }
 
