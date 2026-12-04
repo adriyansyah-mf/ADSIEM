@@ -186,12 +186,33 @@ Every 5 minutes, as Elasticsearch aggregations:
 | `[NetFlow] Large outbound transfer from <ip>` | an internal host sent more than `netflow_exfil_mb` (1024) MB to the internet in the last hour | high · T1048 |
 | `[NetFlow] Port scan: <ip> reached N ports on <host>` | an internal host reached `netflow_scan_ports` (100) ports of one host in 15 minutes | medium · T1046 |
 | `[NetFlow] Host sweep: <ip> reached N hosts on port P` | an internal host reached `netflow_sweep_hosts` (50) hosts on one port in 15 minutes | medium · T1046 |
+| `[NetFlow] Beaconing: <ip> contacted <remote> on port P at a regular interval` | an internal host contacted one internet address and port over TCP/UDP in at least `netflow_beacon_events` (12) minutes of the last 6 hours, at a regular interval (see below). Checked every 15 minutes; one alert per pair a day | medium · T1071 |
+
+**Beaconing** is how most malware calls home: a request every few minutes to
+its command-and-control server, for hours. With one-minute summaries, a pair
+(internal host, remote address, port) counts as a beacon when:
+
+- it was active in at least `netflow_beacon_events` minutes of the last 6 hours,
+  first and last contact at least an hour apart;
+- the median gap between active minutes is 2 minutes or more (a gap of 1 is a
+  connection held open, not a beacon);
+- 80% of the gaps are within 20% (at least ±1 minute) of that median.
+
+The alert gives the interval, how regular it is, the bytes and how much their
+size varies (`beacon.bytes_cv`: near 0 means identical check-ins). Destinations
+that 10 or more internal hosts reach are shared services and skipped.
+
+Legitimate software beacons too: update checks, telemetry, and the firewall
+itself (a FortiGate polls FortiGuard, AS40934, every two minutes). List what you
+trust in `netflow_beacon_ignore`: CIDRs and AS numbers, comma separated, e.g.
+`AS40934, 13.107.0.0/16`. A silence entry on the IoC whitelist, or a suppression
+on the alert, also works for a single address.
 
 Scans from the internet are not alerted on (an internet-facing firewall sees
 them all day). Alerts go through the normal path: suppressions, the IoC
 whitelist and the 30-minute dedup per title and source IP apply. Set a
 threshold to 0 to turn that detection off, or `netflow_detection_enabled` to
-`false` to turn off the three five-minute detections.
+`false` to turn off the exfiltration, scan, sweep and beaconing detections.
 
 ## How real-time it is
 

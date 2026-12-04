@@ -72,6 +72,8 @@ const SETTING_LABELS: Record<string, string> = {
   netflow_ioc_alerts: 'Network Flows: Threat-Intel Match Alerts',
   netflow_silent_minutes: 'Network Flows: Silent Exporter Alert (minutes)',
   netflow_internal_networks: 'Network Flows: Own Public Networks (CIDR list)',
+  netflow_beacon_events: 'Network Flows: Beaconing (min. contacts in 6 hours)',
+  netflow_beacon_ignore: 'Network Flows: Beaconing Ignore List (CIDRs, AS numbers)',
 }
 
 const SETTING_HINTS: Record<string, string> = {

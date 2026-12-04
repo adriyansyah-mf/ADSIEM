@@ -210,3 +210,6 @@ def test_internal_networks_setting_is_validated():
     assert settings_route._network_list("netflow_internal_networks", "") == ""
     with pytest.raises(HTTPException):
         settings_route._network_list("netflow_internal_networks", "103.204.15.0/24, nope")
+    assert settings_route._network_list("netflow_beacon_ignore", "as40934, 173.243.130.1/20 AS40934")         == "AS40934, 173.243.128.0/20"
+    with pytest.raises(HTTPException):
+        settings_route._network_list("netflow_internal_networks", "AS40934")   # own networks: no AS numbers

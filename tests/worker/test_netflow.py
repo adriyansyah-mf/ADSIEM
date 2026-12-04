@@ -478,3 +478,58 @@ def test_collector_names_interfaces_in_documents():
     assert c.submit("10.0.0.1", v9_packet(template_set(0, fields=NAT_FIELDS), names, flows), T0) == 1
     docs = aggregate.documents(c.agg.take_if_due(T0.replace(minute=1)), c.names, c.cache.interfaces)
     assert docs[0]["out_iface"] == "wan1" and docs[0]["in_iface"] == "if5"
+
+
+def test_beacon_score_regular_and_irregular():
+    every5 = list(range(0, 120, 5))                               # 24 contacts, one every 5 minutes
+    found = detect.beacon_score(every5, [300.0] * len(every5), 12)
+    assert found["interval"] == 5 and found["score"] == 1.0 and found["span"] == 115 and found["bytes_cv"] == 0
+    jitter = [0, 5, 9, 15, 20, 26, 30, 35, 41, 45, 50, 55, 61, 65, 70]   # +-1 minute of jitter still counts
+    assert detect.beacon_score(jitter, [1.0] * len(jitter), 12)["score"] == 1.0
+    assert detect.beacon_score(list(range(0, 90)), [1.0] * 90, 12) is None            # open all the time
+    assert detect.beacon_score(every5[:8], [1.0] * 8, 12) is None                     # too few contacts
+    assert detect.beacon_score(list(range(0, 50, 4)), [1.0] * 13, 12) is None         # spans under an hour
+    browsing = [0, 3, 4, 20, 22, 41, 47, 48, 70, 90, 91, 130, 135]
+    assert detect.beacon_score(browsing, [1.0] * len(browsing), 12) is None
+
+
+def test_beacon_ignore_list():
+    assert detect.parse_ignore("AS40934, 13335 173.243.128.0/20 nonsense") == (["173.243.128.0/20"], [40934, 13335])
+    q = detect.beacon_pairs_query(12, (["173.243.128.0/20"], [40934]))
+    assert q["query"]["bool"]["must_not"] == [{"terms": {"dst_ip": ["173.243.128.0/20"]}}, {"terms": {"remote_asn": [40934]}}]
+    assert "must_not" not in detect.beacon_pairs_query(12)["query"]["bool"]
+
+
+def test_beacon_round_alerts_once_per_pair(monkeypatch):
+    minute = 60_000
+    pairs = {"buckets": [
+        {"key": ["blue", "10.0.0.5", "45.9.1.1", 443], "doc_count": 30},
+        {"key": ["blue", "10.0.0.6", "45.9.1.1", 443], "doc_count": 30},
+        {"key": ["blue", "10.0.0.5", "8.8.8.8", 53], "doc_count": 30}]}
+    popular = {"buckets": [{"key": "8.8.8.8", "hosts": {"value": 40}}, {"key": "45.9.1.1", "hosts": {"value": 2}}]}
+    beacon = [{"key": t * minute, "bytes": {"value": 420.0}} for t in range(1000, 1150, 5)]
+    noisy = [{"key": t * minute, "bytes": {"value": 420.0}} for t in (1000, 1001, 1013, 1040, 1041, 1077, 1099, 1100,
+                                                                     1130, 1131, 1140, 1149)]
+    calls = []
+
+    async def search(body):
+        calls.append(body)
+        if "pairs" in body["aggs"] and "multi_terms" in body["aggs"]["pairs"]:
+            return {"aggregations": {"pairs": pairs, "popular": popular}}
+        filters = body["aggs"]["pairs"]["filters"]["filters"]
+        assert len(filters) == 2                                  # 8.8.8.8 reached by 40 hosts: skipped
+        return {"aggregations": {"pairs": {"buckets": {
+            "0": {"minutes": {"buckets": beacon}, "country": {"buckets": [{"key": "NL"}]},
+                  "org": {"buckets": [{"key": "Bad Hosting"}]}, "asn": {"buckets": []}},
+            "1": {"minutes": {"buckets": noisy}, "country": {"buckets": []}, "org": {"buckets": []},
+                  "asn": {"buckets": []}}}}}}
+
+    monkeypatch.setattr(store, "search", search)
+    monkeypatch.setattr(detect, "_beacon_alerted", {})
+    found = asyncio.run(detect.beacon_round(12, now=1000.0))
+    assert [(f.src, f.target, f.detail["port"], f.detail["interval"]) for f in found] == [("10.0.0.5", "45.9.1.1", 443, 5)]
+    match = detect.rule_match(found[0])
+    assert match["title"] == "[NetFlow] Beaconing: 10.0.0.5 contacted 45.9.1.1 on port 443 at a regular interval"
+    assert match["matched_fields"]["remote_country"] == "NL" and "attack.t1071" in match["mitre_tags"]
+    assert asyncio.run(detect.beacon_round(12, now=2000.0)) == []                    # already reported today
+    assert len(asyncio.run(detect.beacon_round(12, now=1000.0 + 25 * 3600))) == 1    # a day later, again
