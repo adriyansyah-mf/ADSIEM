@@ -69,6 +69,9 @@ const SETTING_LABELS: Record<string, string> = {
   netflow_exfil_mb: 'Network Flows: Large Outbound Transfer (MB/hour)',
   netflow_scan_ports: 'Network Flows: Port Scan Threshold (ports)',
   netflow_sweep_hosts: 'Network Flows: Host Sweep Threshold (hosts)',
+  netflow_ioc_alerts: 'Network Flows: Threat-Intel Match Alerts',
+  netflow_silent_minutes: 'Network Flows: Silent Exporter Alert (minutes)',
+  netflow_internal_networks: 'Network Flows: Own Public Networks (CIDR list)',
 }
 
 const SETTING_HINTS: Record<string, string> = {
@@ -138,9 +141,11 @@ const CHOICE_KEYS: Readonly<Record<string, readonly string[]>> = {
   investigation_debate_agents: ['0', '1', '2', '3', '4', '5', '6'],
   investigation_debate_rounds: ['1', '2', '3'],
   case_auto_assign: ['false', 'true'],
+  netflow_detection_enabled: ['true', 'false'],
+  netflow_ioc_alerts: ['true', 'false'],
 }
 // settings where an empty value means something (none auto-approved)
-const EMPTY_OK_KEYS = new Set(['ai_command_autoapprove', 'case_ioc_exclusions', 'malware_hash_block_groups'])
+const EMPTY_OK_KEYS = new Set(['ai_command_autoapprove', 'case_ioc_exclusions', 'malware_hash_block_groups', 'netflow_internal_networks'])
 
 function SettingRow({ setting }: { setting: Setting }) {
   const [value, setValue] = useState(setting.is_secret ? '' : setting.value)

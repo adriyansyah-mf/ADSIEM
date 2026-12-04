@@ -2,13 +2,10 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 import { CanvasHeader, CanvasPage, Chip, KpiStrip, severityTone } from '@/components/canvas/Canvas'
 import {
-  FilterRow, FlowTable, Timeline, TopList, ago, formatBytes, hostLink, num, service, useDetections, useExporters,
-  useFilters, useFlows, useSummary, useTabs, windowLabel,
+  FilterRow, FlowTable, SOURCE_LABEL, Timeline, TopList, ago, flag, formatBytes, hostLink, num, service, useDetections,
+  useExporters, useFilters, useFlows, useSummary, useTabs, windowLabel,
 } from './shared'
 
-function isPrivate(ip: string): boolean {
-  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|f[cd][0-9a-f]{2}:|fe80:)/i.test(ip)
-}
 
 export default function NetworkHostPage() {
   const { ip = '' } = useParams<{ ip: string }>()
@@ -23,11 +20,19 @@ export default function NetworkHostPage() {
   const out = sent.data, inn = received.data
   const alerts = detections.data?.recent ?? []
   const peers = new Set([...(out?.destinations ?? []).map(r => String(r.key)), ...(inn?.sources ?? []).map(r => String(r.key))])
+  // the collector stamps the far end with its country and network, and either end with threat intel
+  const items = flows.data?.items ?? []
+  const asRemote = items.find(f => f.remote_ip === ip)
+  const listed = items.find(f => f.ioc_ip === ip)
+  const internal = items.length ? !asRemote : null
   const refresh = () => { void sent.refetch(); void received.refetch(); void flows.refetch(); void detections.refetch() }
 
   return <CanvasPage>
     <CanvasHeader title={<span className="cv-mono" style={{ fontSize: 'inherit' }}>{ip}</span>} crumb={`Host ${ip}`} tabs={tabs}
-      sub={<>{isPrivate(ip) ? 'Internal address' : 'External address'} · what it sent, what reached it, and its flow alerts, {windowLabel(filters.hours)}</>}
+      sub={<>{internal === null ? 'Address' : internal ? 'Internal address' : <>External address
+        {asRemote?.remote_country && <> in <span aria-hidden="true">{flag(asRemote.remote_country)} </span>{asRemote.remote_country_name ?? asRemote.remote_country}</>}
+        {asRemote?.remote_org && <> · {asRemote.remote_org} (AS{asRemote.remote_asn})</>}</>}
+        {' '}· what it sent, what reached it, and its flow alerts, {windowLabel(filters.hours)}</>}
       actions={<>
         <Link className="cv-btn" to={`/network-flows${query}`}><ArrowLeft size={14} /> Overview</Link>
         <button type="button" className="cv-btn" onClick={refresh}><RefreshCw size={14} /> Refresh</button>
@@ -39,6 +44,10 @@ export default function NetworkHostPage() {
         { label: 'Peers', value: out && inn ? (peers.size >= 20 ? '20+' : String(peers.size)) : '–', note: 'addresses it exchanged traffic with' },
         { label: 'Flow alerts', value: detections.data ? String(alerts.length) : '–', note: alerts.length ? 'raised for this address' : 'none in this window', tone: alerts.length ? 'warn' : 'muted' },
       ]} />
+
+      {listed && <section className="cv-card cv-card--bad">
+        <p className="cv-t-bad" style={{ margin: 0 }}><strong>Threat intel:</strong> {ip} is in {listed.ioc_cidr} on the {SOURCE_LABEL[listed.ioc_source ?? ''] ?? listed.ioc_source}{listed.ioc_reason ? ` (${listed.ioc_reason})` : ''}.</p>
+      </section>}
 
       <FilterRow filters={filters} set={set} exporters={exporters.data?.exporters ?? []} showIp={false} />
 

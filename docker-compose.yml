@@ -317,10 +317,15 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       NETFLOW_PORT: "2055"
       IPFIX_PORT: "4739"
+      GEOIP_DIR: /app/mmdb
     ports:
       - "${NETFLOW_HOST_PORT:-2055}:2055/udp"
       - "${IPFIX_HOST_PORT:-4739}:4739/udp"
+    volumes:
+      - ./mmdb:/app/mmdb:ro       # country and AS of the far end (worker/netflow/enrich.py)
     depends_on:
+      geoip-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:

@@ -8,17 +8,21 @@ import { STALE_MS, VERSION_LABEL, ago, formatBytes, num, useExporters, useFilter
 type Vendor = 'fortigate' | 'cisco' | 'mikrotik' | 'juniper'
 const GUIDES: Record<Vendor, { label: string; note: string; config: string }> = {
   fortigate: {
-    label: 'FortiGate', note: 'FortiOS 7.x, NetFlow v9. Enable the sampler on each interface to watch.',
+    label: 'FortiGate',
+    note: 'FortiOS 7.4+, NetFlow v9. The timeouts matter: by default FortiOS sends its template and long flows only every 30 minutes, so nothing shows for half an hour. Put the sampler on the WAN interface for internet traffic, and on a logical interface (VLAN, hard-switch) for traffic between segments, not on its member ports. On FortiOS 7.0/7.2 the collector is set directly (set collector-ip) without the collectors block. Traffic offloaded to the NP processor between ports of one hard-switch is not exported.',
     config: `config system netflow
     config collectors
         edit 1
             set collector-ip <SIEM IP>
             set collector-port 2055
+            # set source-ip <FortiGate address the SIEM registered>
         next
     end
+    set template-tx-timeout 60
+    set active-flow-timeout 60
 end
 config system interface
-    edit "port1"
+    edit "wan1"
         set netflow-sampler both
     next
 end`,
@@ -114,7 +118,7 @@ export default function NetworkExportersPage() {
             <ol className="netflow-steps">
               <li>Register the device's address under <Link className="cv-btn cv-btn--link" to="/syslog">Syslog devices</Link>. One entry admits both its syslog and its flows.</li>
               <li>Export to this server on <span className="cv-mono">UDP 2055</span> (NetFlow v5/v9) or <span className="cv-mono">UDP 4739</span> (IPFIX).</li>
-              <li>Flows show up on Overview within a minute.</li>
+              <li>Flows show up on Overview within a minute or two. If the device sits behind NAT, register the address the packets arrive from: it is listed under Dropped senders.</li>
             </ol>
             <Seg label="Device" value={vendor} onChange={setVendor}
               options={(Object.keys(GUIDES) as Vendor[]).map(v => ({ value: v, label: GUIDES[v].label }))} />
@@ -126,6 +130,9 @@ export default function NetworkExportersPage() {
             <div className="cv-kv">
               <div><span>Stored</span><span>per-minute summaries</span></div>
               <div><span>Kept</span><span>retention_netflow_days</span></div>
+              <div><span>Enriched with</span><span>country and network (GeoLite2), threat intel</span></div>
+              <div><span>Delay</span><span>about 1–2 minutes after the device exports</span></div>
+              <div><span>Silent alert</span><span>netflow_silent_minutes</span></div>
               <div><span>sFlow</span><span>not supported</span></div>
               <div><span>Sampling</span><span>scaled back up</span></div>
             </div>

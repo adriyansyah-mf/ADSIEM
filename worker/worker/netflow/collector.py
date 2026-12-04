@@ -25,7 +25,7 @@ import structlog
 from prometheus_client import Counter, Gauge, start_http_server
 
 from worker import config
-from worker.netflow import aggregate, detect, store
+from worker.netflow import aggregate, detect, enrich, store
 from worker.netflow.decode import DecodeError, DecodeStats, TemplateCache, decode
 from worker.syslog_parse import SourceTable, normalize_ip
 
@@ -37,6 +37,7 @@ UNKNOWN_KEY = "siem:netflow:unknown"
 STATS_TTL = 7 * 86400
 UNKNOWN_MAX = 500
 RELOAD_INTERVAL = 15
+IOC_RELOAD_EVERY = 4          # housekeeping rounds (one minute) between blocklist reloads
 FLUSH_CHECK = 5
 MAX_PENDING_WINDOWS = 30      # windows kept for retry while Elasticsearch is down
 
@@ -44,12 +45,16 @@ packets_total = Counter("siem_netflow_packets_total", "Export packets received",
 flows_total = Counter("siem_netflow_flows_total", "Flow records decoded")
 dropped_total = Counter("siem_netflow_dropped_total", "Export packets or flows dropped", ["reason"])
 docs_total = Counter("siem_netflow_docs_total", "Flow summaries written to Elasticsearch")
+ioc_hits_total = Counter("siem_netflow_ioc_hits_total", "Flow summaries touching a blocklisted address")
+iocs_gauge = Gauge("siem_netflow_iocs", "IP IoC blocklist entries matched against flows")
 templates_gauge = Gauge("siem_netflow_templates", "v9/IPFIX templates held")
 
 
 class Collector:
-    def __init__(self, table: SourceTable | None = None, window_seconds: int = 60):
+    def __init__(self, table: SourceTable | None = None, window_seconds: int = 60,
+                 enricher: enrich.Enricher | None = None):
         self.table = table or SourceTable()
+        self.enricher = enricher if enricher is not None else enrich.Enricher()
         self.cache = TemplateCache()
         self.stats = DecodeStats()
         self.agg = aggregate.Aggregator(window_seconds)
@@ -117,12 +122,19 @@ class Collector:
         written = 0
         while self.pending:
             docs = aggregate.documents(self.pending[0], self.names)
+            hits = self.enricher.apply(docs)
             refused = await store.write(docs)
             if refused:
                 dropped_total.labels(reason="es_refused").inc(refused)
             docs_total.inc(len(docs) - refused)
             written += len(docs) - refused
             self.pending.pop(0)
+            if hits:
+                ioc_hits_total.inc(len(hits))
+                try:
+                    await detect.raise_ioc_alerts(hits)
+                except Exception as exc:  # noqa: BLE001 — the minute is written; only its alert is lost
+                    log.warning("netflow_ioc_alerts_failed", error=str(exc))
         return written
 
     async def publish_stats(self, redis) -> None:
@@ -175,17 +187,41 @@ async def flush_loop(collector: Collector) -> None:
             delay = min(delay * 2, 60)
 
 
+async def load_internal_networks() -> None:
+    from worker.settings_cache import get_setting
+    try:
+        nets = aggregate.parse_networks(await get_setting("netflow_internal_networks", ""))
+    except ValueError as exc:  # the API validates; a bad value written by hand keeps the last good list
+        log.warning("netflow_internal_networks_invalid", error=str(exc))
+        return
+    if aggregate.set_internal_networks(nets):
+        log.info("netflow_internal_networks", networks=[str(n) for n in nets])
+
+
 async def housekeeping_loop(collector: Collector, session_factory, redis) -> None:
     from worker.syslog_receiver import load_table
+    rounds = 0
     while True:
         try:
             collector.table = await load_table(session_factory)
         except Exception as exc:  # noqa: BLE001 — keep the last good table
             log.warning("netflow_source_reload_failed", error=str(exc))
+        if rounds % IOC_RELOAD_EVERY == 0:
+            try:
+                collector.enricher.iocs = await enrich.load_iocs(session_factory)
+                iocs_gauge.set(collector.enricher.iocs.size)
+            except Exception as exc:  # noqa: BLE001 — keep the last good blocklist
+                log.warning("netflow_ioc_reload_failed", error=str(exc))
+            await load_internal_networks()
         try:
             await collector.publish_stats(redis)
         except Exception as exc:  # noqa: BLE001
             log.warning("netflow_stats_failed", error=str(exc))
+        try:
+            await detect.check_silent(redis, lambda ip: collector.table.lookup(ip) is not None)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("netflow_silent_check_failed", error=str(exc))
+        rounds += 1
         await asyncio.sleep(RELOAD_INTERVAL)
 
 
@@ -206,7 +242,7 @@ async def main() -> None:
                                                            local_addr=(config.NETFLOW_BIND, port))
         transports.append(transport)
     log.info("netflow_collector_listening", bind=config.NETFLOW_BIND,
-             ports=sorted({config.NETFLOW_PORT, config.IPFIX_PORT}))
+             ports=sorted({config.NETFLOW_PORT, config.IPFIX_PORT}), geoip=collector.enricher.geo.available)
     try:
         await asyncio.gather(flush_loop(collector),
                              housekeeping_loop(collector, AsyncSessionLocal, await get_redis()),
