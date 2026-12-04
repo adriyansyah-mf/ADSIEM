@@ -1,4 +1,6 @@
 fastapi==0.165.0
+# fastapi 0.165 telemetry calls _logs.get_logger() with the 1.45 signature; 1.46.0 breaks every request
+opentelemetry-api==1.45.3
 uvicorn[standard]==0.54.0
 sqlalchemy[asyncio]==2.1.9
 asyncpg==0.32.0
