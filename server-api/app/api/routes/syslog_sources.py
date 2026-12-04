@@ -28,6 +28,7 @@ router = APIRouter(prefix="/api/syslog-sources", tags=["syslog"])
 
 # Shared with worker/worker/syslog_receiver.py
 UNKNOWN_KEY = "siem:syslog:unknown"
+NETFLOW_UNKNOWN_KEY = "siem:netflow:unknown"  # worker/worker/netflow/collector.py: the same entry admits flows
 _LOG_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,99}$")
 # broader than this would claim other tenants' senders, so only a superadmin may
 _MIN_PREFIX = {4: 16, 6: 48}
@@ -158,9 +159,10 @@ async def create_source(
     await db.refresh(row)
     try:  # registered now: stop listing it as unknown
         net = ipaddress.ip_network(row.cidr)
-        known = [ip for ip in (await redis.hkeys(UNKNOWN_KEY) or []) if ipaddress.ip_address(ip) in net]
-        if known:
-            await redis.hdel(UNKNOWN_KEY, *known)
+        for key in (UNKNOWN_KEY, NETFLOW_UNKNOWN_KEY):
+            known = [ip for ip in (await redis.hkeys(key) or []) if ipaddress.ip_address(ip) in net]
+            if known:
+                await redis.hdel(key, *known)
     except Exception:  # noqa: BLE001 — cosmetic; the entry expires on its own
         pass
     await audit_log(db, user.id, "syslog_source.create", "syslog_source", str(row.id),

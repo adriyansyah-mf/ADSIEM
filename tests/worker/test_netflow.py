@@ -1,0 +1,269 @@
+# tests/worker/test_netflow.py
+"""NetFlow v5/v9/IPFIX decoding, per-minute aggregation, the collector's
+exporter check and the flow detections (worker/worker/netflow)."""
+import asyncio
+import ipaddress
+import json
+import os
+import struct
+import sys
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../worker"))
+
+import pytest  # noqa: E402
+
+from worker.netflow import aggregate, collector, detect, store  # noqa: E402
+from worker.netflow.decode import DecodeError, DecodeStats, TemplateCache, decode  # noqa: E402
+from worker.syslog_parse import SourceEntry, SourceTable  # noqa: E402
+
+T0 = datetime(2026, 12, 4, 10, 0, 5, tzinfo=timezone.utc)
+
+
+def ip4(s):
+    return ipaddress.IPv4Address(s).packed
+
+
+def v5_packet(records, sampling=0):
+    head = struct.pack("!HHIIIIBBH", 5, len(records), 1000, 1_700_000_000, 0, 1, 0, 0, sampling)
+    body = b"".join(struct.pack("!4s4s4sHHIIIIHHBBBBHHBBH", ip4(src), ip4(dst), ip4("0.0.0.0"), 1, 2,
+                                pkts, octets, 0, 0, sport, dport, 0, 0x18, proto, 0, 0, 0, 0, 0, 0)
+                    for src, dst, sport, dport, proto, pkts, octets in records)
+    return head + body
+
+
+# template: src(8,4) dst(12,4) sport(7,2) dport(11,2) proto(4,1) bytes(1,4) pkts(2,4)
+FIELDS = [(8, 4), (12, 4), (7, 2), (11, 2), (4, 1), (1, 4), (2, 4)]
+
+
+def record(src, dst, sport, dport, proto, nbytes, pkts):
+    return ip4(src) + ip4(dst) + struct.pack("!HHBII", sport, dport, proto, nbytes, pkts)
+
+
+def flowset(set_id, body):
+    pad = (-len(body)) % 4
+    return struct.pack("!HH", set_id, 4 + len(body) + pad) + body + b"\0" * pad
+
+
+def template_set(set_id, tid=256, fields=FIELDS):
+    return flowset(set_id, struct.pack("!HH", tid, len(fields)) + b"".join(struct.pack("!HH", *f) for f in fields))
+
+
+def v9_packet(*sets, source_id=7):
+    return struct.pack("!HHIIII", 9, len(sets), 1000, 1_700_000_000, 1, source_id) + b"".join(sets)
+
+
+def ipfix_packet(*sets, domain=7):
+    body = b"".join(sets)
+    return struct.pack("!HHIII", 10, 16 + len(body), 1_700_000_000, 1, domain) + body
+
+
+def test_v5_records_and_sampling():
+    pkt = v5_packet([("10.0.0.5", "8.8.8.8", 51000, 53, 17, 2, 150),
+                     ("10.0.0.5", "1.1.1.1", 51001, 443, 6, 10, 9000)], sampling=0x4000 | 10)
+    flows = decode(pkt, "10.0.0.1", TemplateCache())
+    assert [(f["src"], f["dst"], f["dport"], f["proto"]) for f in flows] == [
+        ("10.0.0.5", "8.8.8.8", 53, 17), ("10.0.0.5", "1.1.1.1", 443, 6)]
+    assert flows[1]["bytes"] == 90000 and flows[1]["packets"] == 100  # 1-in-10 sampling scaled back up
+    with pytest.raises(DecodeError):
+        decode(pkt[:-10], "10.0.0.1", TemplateCache())
+
+
+def test_v9_needs_its_template_first():
+    cache, stats = TemplateCache(), DecodeStats()
+    data = flowset(256, record("10.0.0.5", "203.0.113.9", 50000, 22, 6, 4000, 30))
+    assert decode(v9_packet(data), "10.0.0.1", cache, stats) == [] and stats.no_template == 1
+    flows = decode(v9_packet(template_set(0), data), "10.0.0.1", cache, stats)
+    assert flows[0]["dst"] == "203.0.113.9" and flows[0]["bytes"] == 4000 and flows[0]["dport"] == 22
+    assert decode(v9_packet(data), "10.0.0.1", cache, stats)[0]["packets"] == 30   # template remembered
+    assert decode(v9_packet(data), "10.0.0.2", cache, stats) == []                  # per exporter
+    assert decode(v9_packet(data, source_id=8), "10.0.0.1", cache, stats) == []     # per source id
+
+
+def test_ipfix_with_variable_length_and_enterprise_fields():
+    fields = [(8, 4), (12, 4), (7, 2), (11, 2), (4, 1), (85, 8), (86, 8)]
+    tmpl = struct.pack("!HH", 300, len(fields) + 2) + b"".join(struct.pack("!HH", *f) for f in fields)
+    tmpl += struct.pack("!HH", 82, 65535)                          # interfaceName, variable length
+    tmpl += struct.pack("!HHI", 0x8000 | 12, 4, 12356)              # vendor field (Fortinet PEN)
+    rec = (ip4("192.168.1.20") + ip4("198.51.100.7") + struct.pack("!HHBQQ", 40000, 443, 6, 123456, 99)
+           + bytes([4]) + b"port" + b"\0\0\0\1")
+    flows = decode(ipfix_packet(flowset(2, tmpl), flowset(300, rec)), "10.0.0.1", TemplateCache())
+    assert len(flows) == 1
+    assert flows[0]["src"] == "192.168.1.20" and flows[0]["bytes"] == 123456 and flows[0]["packets"] == 99
+
+
+def test_ipfix_options_records_are_not_flows():
+    opt = struct.pack("!HHH", 400, 2, 1) + struct.pack("!HHHH", 149, 4, 8, 4)  # scope obs domain + an IPv4 field
+    data = flowset(400, struct.pack("!I", 7) + ip4("10.0.0.1"))
+    assert decode(ipfix_packet(flowset(3, opt), data), "10.0.0.1", TemplateCache()) == []
+
+
+def test_garbage_is_refused():
+    for junk in (b"", b"\x00\x05", b"\x00\x07" + b"\0" * 30, b"\x00\x09\x00\x01" + b"\0" * 16 + b"\x01\x00\x00\x02"):
+        with pytest.raises(DecodeError):
+            decode(junk, "10.0.0.1", TemplateCache())
+
+
+def flow(src, dst, sport, dport, proto=6, nbytes=100, packets=1):
+    return {"src": src, "dst": dst, "sport": sport, "dport": dport, "proto": proto, "bytes": nbytes,
+            "packets": packets, "tcp_flags": 2}
+
+
+def test_aggregation_sums_a_conversation_per_minute():
+    agg = aggregate.Aggregator()
+    flows = [flow("10.0.0.5", "1.1.1.1", 50000 + i, 443, nbytes=1000) for i in range(20)]
+    flows.append(flow("1.1.1.1", "10.0.0.5", 443, 50001, nbytes=5000))   # the response
+    assert agg.add("blue", "10.0.0.1", flows, T0) == []
+    closed = agg.add("blue", "10.0.0.1", [flow("10.0.0.5", "1.1.1.1", 1, 443)], T0.replace(minute=1))
+    docs = {(d["src_ip"], d["dst_ip"]): d for d in aggregate.documents(closed[0], {"10.0.0.1": "fw-01"})}
+    out = docs[("10.0.0.5", "1.1.1.1")]
+    assert out["bytes"] == 20000 and out["flows"] == 20 and out["port"] == 443 and out["direction"] == "outbound"
+    assert out["exporter_name"] == "fw-01" and out["@timestamp"] == "2026-12-04T10:00:00+00:00"
+    back = docs[("1.1.1.1", "10.0.0.5")]
+    assert back["port"] == 443 and back["direction"] == "inbound" and back["proto"] == "tcp"
+
+
+def test_window_is_bounded_and_closes_when_quiet():
+    agg = aggregate.Aggregator(max_keys=3)
+    agg.add("g", "e", [flow("10.0.0.5", f"1.1.1.{i}", 5000, 443) for i in range(5)], T0)
+    assert len(agg.current.rows) == 3 and agg.current.dropped == 2
+    assert agg.take_if_due(T0) is None
+    assert agg.take_if_due(T0.replace(minute=1)) is not None and agg.current is None
+
+
+@pytest.mark.parametrize("src,dst,want", [("10.0.0.1", "10.0.0.2", "internal"), ("10.0.0.1", "8.8.8.8", "outbound"),
+                                          ("8.8.8.8", "192.168.1.1", "inbound"), ("8.8.8.8", "1.1.1.1", "external")])
+def test_direction(src, dst, want):
+    assert aggregate.direction(src, dst) == want
+
+
+def test_service_port():
+    assert aggregate.service_port(6, 51234, 22) == 22
+    assert aggregate.service_port(17, 53, 40000) == 53
+    assert aggregate.service_port(1, 0, 771) == 0
+
+
+def test_expired_indices():
+    names = ["netflow-2026.11.01", "netflow-2026.11.04", "netflow-2026.12.03", "netflow-x", "logs"]
+    assert store.expired_indices(names, 30, T0) == ["netflow-2026.11.01"]
+    assert store.expired_indices(names, 0, T0) == []
+    assert store.index_for("2026-12-04T10:00:00+00:00") == "netflow-2026.12.04"
+
+
+def _bucket(key, **aggs):
+    return {"key": key, **aggs}
+
+
+def test_exfil_findings():
+    resp = {"aggregations": {"groups": {"buckets": [_bucket("blue", src={"buckets": [
+        _bucket("10.0.0.5", bytes={"value": 3 * 1024 ** 3},
+                dst={"buckets": [_bucket("203.0.113.9", bytes={"value": 3 * 1024 ** 3})]},
+                ports={"buckets": [_bucket(443, bytes={"value": 3 * 1024 ** 3})]}),
+        _bucket("10.0.0.6", bytes={"value": 5 * 1024 ** 2}, dst={"buckets": []}, ports={"buckets": []}),
+    ]})]}}}
+    found = detect.exfil_findings(resp, 1024 ** 3)
+    assert [(f.group_id, f.src) for f in found] == [("blue", "10.0.0.5")]
+    match = detect.rule_match(found[0])
+    assert "3.0 GB" in match["title"] and match["mitre_tags"] == ["attack.t1048"]
+    assert match["matched_fields"]["destination.ip"] == "203.0.113.9"
+
+
+def test_scan_and_sweep_findings():
+    resp = {"aggregations": {"groups": {"buckets": [_bucket("blue", src={"buckets": [
+        _bucket("10.0.0.7", by_dst={"buckets": [_bucket("10.0.0.20", n={"value": 900})]},
+                by_port={"buckets": [_bucket(445, n={"value": 3})]}),
+        _bucket("10.0.0.8", by_dst={"buckets": [_bucket("10.0.0.21", n={"value": 2})]},
+                by_port={"buckets": [_bucket(445, n={"value": 120})]}),
+        _bucket("10.0.0.9", by_dst={"buckets": []}, by_port={"buckets": []}),
+    ]})]}}}
+    found = detect.scan_findings(resp, 100, 50)
+    assert [(f.kind, f.src, f.target, f.value) for f in found] == [
+        ("port_scan", "10.0.0.7", "10.0.0.20", 900), ("sweep", "10.0.0.8", "445", 120)]
+    assert "445" in detect.rule_match(found[1])["title"]
+    assert detect.scan_query()["query"]["bool"]["filter"][2] == {"terms": {"direction": ["internal", "outbound"]}}
+
+
+def test_detection_raises_alerts(monkeypatch):
+    settings = {"netflow_exfil_mb": "1", "netflow_scan_ports": "0", "netflow_sweep_hosts": "0"}
+
+    async def get_setting(key, default=""):
+        return settings.get(key, default)
+
+    async def search(body):
+        return {"aggregations": {"groups": {"buckets": [_bucket("blue", src={"buckets": [
+            _bucket("10.0.0.5", bytes={"value": 2 * 1024 ** 2}, dst={"buckets": []}, ports={"buckets": []})]})]}}}
+
+    raised = []
+
+    async def create_alert(**kw):
+        raised.append(kw)
+
+    import worker.alert_manager as am
+    monkeypatch.setattr(detect, "get_setting", get_setting)
+    monkeypatch.setattr(store, "search", search)
+    monkeypatch.setattr(am, "create_alert", create_alert)
+    found = asyncio.run(detect.run_once())
+    assert len(found) == 1 and raised[0]["group_id"] == "blue" and raised[0]["source_ip"] == "10.0.0.5"
+    settings["netflow_detection_enabled"] = "false"
+    assert asyncio.run(detect.run_once()) == []
+
+
+def _table():
+    return SourceTable([SourceEntry("id-1", "fw-01", "blue", "fortigate_traffic", ipaddress.ip_network("10.0.0.0/30"))])
+
+
+def test_collector_accepts_only_registered_exporters():
+    c = collector.Collector(_table())
+    pkt = v5_packet([("10.0.0.5", "8.8.8.8", 51000, 53, 17, 2, 150)])
+    assert c.submit("10.0.0.1", pkt, T0) == 1
+    assert c.submit("::ffff:10.0.0.2", pkt, T0) == 1          # IPv4-mapped peer
+    assert c.submit("172.16.0.9", pkt, T0) == 0
+    assert c.unknown["172.16.0.9"]["count"] == 1
+    assert c.submit("10.0.0.1", b"\x00\x05junk", T0) == 0     # malformed: dropped, not raised
+    assert c.exporters["10.0.0.1"]["group_id"] == "blue" and c.exporters["10.0.0.1"]["flows"] == 1
+
+
+class FakeRedis:
+    def __init__(self):
+        self.hashes = {}
+
+    async def hmget(self, key, fields):
+        return [self.hashes.get(key, {}).get(f) for f in fields]
+
+    async def hset(self, key, mapping):
+        self.hashes.setdefault(key, {}).update(mapping)
+
+    async def expire(self, key, ttl):
+        return True
+
+
+def test_collector_flush_and_stats(monkeypatch):
+    written = []
+
+    async def write(docs):
+        written.extend(docs)
+        return 0
+
+    monkeypatch.setattr(store, "write", write)
+    c = collector.Collector(_table())
+    c.submit("10.0.0.1", v5_packet([("10.0.0.5", "8.8.8.8", 51000, 53, 17, 2, 150)]), T0)
+    assert asyncio.run(c.flush(T0)) == 0                       # the minute is still open
+    assert asyncio.run(c.flush(T0.replace(minute=1))) == 1
+    assert written[0]["exporter_name"] == "fw-01" and written[0]["group_id"] == "blue"
+    r = FakeRedis()
+    asyncio.run(c.publish_stats(r))
+    c.submit("10.0.0.1", v5_packet([("10.0.0.5", "8.8.8.8", 51000, 53, 17, 2, 150)]), T0)
+    asyncio.run(c.publish_stats(r))
+    assert json.loads(r.hashes[collector.EXPORTERS_KEY]["10.0.0.1"])["packets"] == 2
+
+
+def test_failed_write_keeps_the_window(monkeypatch):
+    async def down(docs):
+        raise ConnectionError("es down")
+
+    monkeypatch.setattr(store, "write", down)
+    c = collector.Collector(_table())
+    c.submit("10.0.0.1", v5_packet([("10.0.0.5", "8.8.8.8", 51000, 53, 17, 2, 150)]), T0)
+    with pytest.raises(ConnectionError):
+        asyncio.run(c.flush(T0.replace(minute=1)))
+    assert len(c.pending) == 1

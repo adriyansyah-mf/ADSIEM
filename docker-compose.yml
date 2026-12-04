@@ -299,6 +299,45 @@ services:
     networks:
       - siem-net
 
+  # NetFlow v5/v9 and IPFIX from routers, switches and firewalls. Exporters are
+  # admitted by the same Log Sources -> Syslog registration (docs/operations/netflow.md).
+  # Flows are summed per minute into the netflow-* indices, outside the log pipeline.
+  netflow-collector:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-}
+    command: ["python", "-m", "worker.netflow.collector"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://soc:soc@postgres:5432/soc_platform}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      NETFLOW_PORT: "2055"
+      IPFIX_PORT: "4739"
+    ports:
+      - "${NETFLOW_HOST_PORT:-2055}:2055/udp"
+      - "${IPFIX_HOST_PORT:-4739}:4739/udp"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      server-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8003/')\""]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    networks:
+      - siem-net
+
   dashboard:
     build:
       context: ./dashboard

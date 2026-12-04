@@ -26,6 +26,10 @@ const DecodersPage = lazy(() => import('@/pages/DecodersPage'))
 const UsersPage = lazy(() => import('@/pages/UsersPage'))
 const WebhooksPage = lazy(() => import('@/pages/WebhooksPage'))
 const SyslogSourcesPage = lazy(() => import('@/pages/SyslogSourcesPage'))
+const NetworkOverviewPage = lazy(() => import('@/pages/network/NetworkOverviewPage'))
+const NetworkConversationsPage = lazy(() => import('@/pages/network/NetworkConversationsPage'))
+const NetworkExportersPage = lazy(() => import('@/pages/network/NetworkExportersPage'))
+const NetworkHostPage = lazy(() => import('@/pages/network/NetworkHostPage'))
 const CasesPage = lazy(() => import('@/pages/CasesPage'))
 const CaseDetailPage = lazy(() => import('@/pages/CaseDetailPage'))
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'))
@@ -91,6 +95,10 @@ export default function App() {
             <Route path="/rule-quality" element={<RuleQualityPage />} />
             <Route path="/decoders" element={<DecodersPage />} />
             <Route path="/syslog" element={<SyslogSourcesPage />} />
+            <Route path="/network-flows" element={<NetworkOverviewPage />} />
+            <Route path="/network-flows/host/:ip" element={<NetworkHostPage />} />
+            <Route path="/network-conversations" element={<NetworkConversationsPage />} />
+            <Route path="/network-exporters" element={<NetworkExportersPage />} />
             <Route path="/users" element={<ProtectedRoute minRole="superadmin"><UsersPage /></ProtectedRoute>} />
             <Route path="/webhooks" element={<ProtectedRoute minRole="admin"><WebhooksPage /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute minRole="admin"><SettingsPage /></ProtectedRoute>} />

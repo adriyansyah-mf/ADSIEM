@@ -64,6 +64,11 @@ const SETTING_LABELS: Record<string, string> = {
   ueba_enabled: 'UEBA Engine',
   ueba_alerts_enabled: 'UEBA Alerts',
   ueba_anomaly_threshold: 'UEBA Anomaly Threshold',
+  retention_netflow_days: 'Network Flows Retention (days)',
+  netflow_detection_enabled: 'Network Flows: Detections',
+  netflow_exfil_mb: 'Network Flows: Large Outbound Transfer (MB/hour)',
+  netflow_scan_ports: 'Network Flows: Port Scan Threshold (ports)',
+  netflow_sweep_hosts: 'Network Flows: Host Sweep Threshold (hosts)',
 }
 
 const SETTING_HINTS: Record<string, string> = {

@@ -47,8 +47,10 @@ _NUMBER_RANGES.update({
     "backup_keep": (1, _DAYS_MAX), "es_snapshot_retain_days": (1, _DAYS_MAX),
     "redis_stream_maxlen": (10_000, 100_000_000), "dlq_maxlen": (1_000, 100_000_000),
     "es_disk_guard_percent": (0, 99), "es_disk_guard_keep_days": (1, _DAYS_MAX),
+    "retention_netflow_days": (0, _DAYS_MAX), "netflow_exfil_mb": (0, 10_000_000),
+    "netflow_scan_ports": (0, 65535), "netflow_sweep_hosts": (0, 1_000_000),
 })
-_BOOLEAN_KEYS = ("case_auto_assign",)
+_BOOLEAN_KEYS = ("case_auto_assign", "netflow_detection_enabled")
 
 
 @router.put("/api/settings/{key}", response_model=SettingOut)

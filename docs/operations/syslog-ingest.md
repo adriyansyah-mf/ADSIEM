@@ -142,3 +142,8 @@ the page. A device that goes quiet is visible from its *Last message* column.
 Syslog events have no agent, so agent-only actions (live response, isolation)
 don't apply to them. Their `hostname` is the syslog header's host, or the
 source's name when the header has none. `location` is `syslog://<sender-ip>`.
+
+## Flows
+
+The same registration admits NetFlow v5/v9 and IPFIX from the device: see
+[netflow.md](netflow.md).
