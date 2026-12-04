@@ -2,9 +2,22 @@
 import asyncio
 import structlog
 from worker.redis_client import get_redis
+from worker.ueba.scorer import SCORE_INTERVAL, flush_dirty
 from worker.ueba.trainer import take_snapshots, train_models
 
 log = structlog.get_logger()
+
+
+async def ueba_score_loop() -> None:
+    """Score the entities the ingest path marked dirty, in batches
+    (scorer.flush_dirty): the consumer only updates counters."""
+    redis = await get_redis()
+    while True:
+        await asyncio.sleep(SCORE_INTERVAL)
+        try:
+            await flush_dirty(redis)
+        except Exception as exc:
+            log.error("ueba_score_flush_failed", error=str(exc))
 
 
 async def ueba_snapshot_loop() -> None:

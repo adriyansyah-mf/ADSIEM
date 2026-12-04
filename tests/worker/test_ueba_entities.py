@@ -157,11 +157,11 @@ def test_host_and_process_scoring_is_throttled(monkeypatch):
     async def loaded(redis):
         return True
 
-    async def handle(redis, entity_type, value, bundle, feat, group_id, decoded):
+    async def mark(redis, entity_type, value, group_id, decoded):
         scored.append((entity_type, value))
 
     monkeypatch.setattr(scorer, "_load_models", loaded)
-    monkeypatch.setattr(scorer, "_handle_score", handle)
+    monkeypatch.setattr(scorer, "_mark_dirty", mark)
     monkeypatch.setitem(scorer._bundles, "host", object())
     monkeypatch.setitem(scorer._bundles, "process", object())
     for _ in range(5):
