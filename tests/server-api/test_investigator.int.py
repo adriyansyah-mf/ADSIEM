@@ -253,6 +253,10 @@ def test_disabled_enrichment_does_not_contact_the_provider(env, monkeypatch):
     _run(setup())
 
     async def reject_request(request):
+        # The case's own NetFlow lookup goes to the internal Elasticsearch; only
+        # an external enrichment provider is forbidden here.
+        if request.url.host == "elasticsearch":
+            return httpx.Response(200, json={"hits": {"total": {"value": 0}}, "aggregations": {}})
         pytest.fail("disabled enrichment must not contact an external provider")
     transport = httpx.MockTransport(reject_request)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request",
