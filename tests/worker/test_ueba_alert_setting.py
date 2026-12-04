@@ -90,8 +90,8 @@ def harness(monkeypatch):
 
 
 def _score(redis=None):
-    asyncio.run(scorer._handle_score(redis or FakeRedis(), "ip", "45.156.87.6", Bundle(),
-                                     {"login_failures": 500}, "default", {}))
+    asyncio.run(scorer._record_score(redis or FakeRedis(), "ip", "45.156.87.6", Bundle(),
+                                     {"login_failures": 500}, -0.5, "default", {}))
 
 
 def test_anomaly_without_alert_by_default(harness):

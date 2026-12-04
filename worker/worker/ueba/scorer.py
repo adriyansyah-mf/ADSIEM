@@ -37,6 +37,14 @@ WORSE_BY = 0.1               # …unless its anomaly strength grew by this much
 
 SCORE_EVERY = 60            # host and process entities: telemetry is high volume, score each at most once a minute
 
+# Scoring is off the ingest path: an event updates its entities' counters and
+# marks them dirty here (field "<type>\x1f<value>" -> latest event context);
+# ueba_score_loop scores every dirty entity with one model call per entity
+# type. One-row IsolationForest calls plus a Postgres round trip per event
+# held a worker to ~40 events/s; a batch costs ~1/150 of that per row.
+DIRTY_KEY = "ueba:dirty"
+SCORE_INTERVAL = 10         # seconds between flushes of the dirty set
+
 _FEATURE_KEYS = {"user": USER_FEATURE_KEYS, "ip": IP_FEATURE_KEYS,
                  "host": HOST_FEATURE_KEYS, "process": PROCESS_FEATURE_KEYS}
 _bundles: dict[str, ModelBundle | None] = {"user": None, "ip": None, "host": None, "process": None}
@@ -107,13 +115,12 @@ async def _load_models(redis) -> bool:
     return any(_bundles.values())
 
 
-async def _handle_score(
+async def _record_score(
     redis, entity_type: str, entity_value: str, bundle: ModelBundle,
-    feat: dict, group_id: str, decoded: dict,
+    feat: dict, score: float, group_id: str, decoded: dict,
 ) -> None:
-    vec = np.array([vector_from_dict(feat, bundle.feature_keys)])
-    score = float(bundle.model.decision_function(vec)[0])
-
+    """Explain one entity's score, record an anomaly (and alert) when it is a
+    new one, and update the entity's risk."""
     now = datetime.now(timezone.utc)
     async with AsyncSessionLocal() as db:
         row = await db.get(UebaEntityScore, (entity_type, entity_value))
@@ -229,10 +236,23 @@ async def _raise_alert(entity_type, entity_value, risk, score, reasons, mitre, f
     return alert_id
 
 
+def _dirty_field(entity_type: str, value: str) -> str:
+    return f"{entity_type}\x1f{value}"
+
+
+async def _mark_dirty(redis, entity_type: str, value: str, group_id: str, decoded: dict) -> None:
+    """Queue the entity for the next flush. The latest event's group and
+    context win; they only name the alert's group, source IP and host."""
+    ctx = {"group_id": group_id, "source.ip": decoded.get("source.ip"),
+           "hostname": decoded.get("hostname") or decoded.get("host.hostname")}
+    await redis.hset(DIRTY_KEY, _dirty_field(entity_type, value), json.dumps(ctx))
+
+
 async def score_event(redis, decoded: dict, group_id: str, log_type: str = "") -> None:
-    """Entry point called from consumer.py after each event is saved. Logins
-    feed the user and IP entities; agent process and network telemetry feed
-    the host and process entities."""
+    """Entry point called from consumer.py for each event. Logins feed the
+    user and IP entities; agent process and network telemetry feed the host
+    and process entities. Only counters are updated here: the entities are
+    scored in batches by flush_dirty (ueba_score_loop)."""
     user = clean_user(decoded.get("user.name"))
     ip   = decoded.get("source.ip")
 
@@ -249,24 +269,77 @@ async def score_event(redis, decoded: dict, group_id: str, log_type: str = "") -
         return  # model cold, not yet trained, or unusable (logged once)
 
     if user and _bundles["user"] is not None:
-        login  = int(await redis.get(f"ueba:u:{user}:login")  or 0)
-        failed = int(await redis.get(f"ueba:u:{user}:failed") or 0)
-        feat = await build_user_vector_dict(redis, user, login, failed)
-        await _handle_score(redis, "user", user, _bundles["user"], feat, group_id, decoded)
-
+        await _mark_dirty(redis, "user", user, group_id, decoded)
     if ip and _bundles["ip"] is not None:
-        total  = int(await redis.get(f"ueba:ip:{ip}:total")  or 0)
-        failed = int(await redis.get(f"ueba:ip:{ip}:failed") or 0)
-        feat = await build_ip_vector_dict(redis, ip, total, failed)
-        await _handle_score(redis, "ip", ip, _bundles["ip"], feat, group_id, decoded)
-
+        await _mark_dirty(redis, "ip", ip, group_id, decoded)
     for entity_type, value in entities:
-        bundle = _bundles[entity_type]
-        if bundle is None or not await redis.set(f"ueba:sc:{entity_type}:{value}", "1", nx=True, ex=SCORE_EVERY):
+        if _bundles[entity_type] is None or not await redis.set(
+                f"ueba:sc:{entity_type}:{value}", "1", nx=True, ex=SCORE_EVERY):
             continue
-        feat = await (build_host_vector_dict(redis, value) if entity_type == "host"
-                      else build_process_vector_dict(redis, value))
-        await _handle_score(redis, entity_type, value, bundle, feat, group_id, decoded)
+        await _mark_dirty(redis, entity_type, value, group_id, decoded)
+
+
+async def _user_features(redis, user: str) -> dict:
+    login  = int(await redis.get(f"ueba:u:{user}:login")  or 0)
+    failed = int(await redis.get(f"ueba:u:{user}:failed") or 0)
+    return await build_user_vector_dict(redis, user, login, failed)
+
+
+async def _ip_features(redis, ip: str) -> dict:
+    total  = int(await redis.get(f"ueba:ip:{ip}:total")  or 0)
+    failed = int(await redis.get(f"ueba:ip:{ip}:failed") or 0)
+    return await build_ip_vector_dict(redis, ip, total, failed)
+
+
+_entity_features = {"user": _user_features, "ip": _ip_features,
+                    "host": build_host_vector_dict, "process": build_process_vector_dict}
+
+
+async def flush_dirty(redis) -> int:
+    """Score every dirty entity: one decision_function call per entity type.
+    The set is taken atomically (read and delete in one transaction), so
+    another replica's flush never scores the same entities. Returns how many
+    were taken."""
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.hgetall(DIRTY_KEY)
+        pipe.delete(DIRTY_KEY)
+        dirty, _ = await pipe.execute()
+    if not dirty:
+        return 0
+    if not await _load_models(redis):
+        return len(dirty)  # the models went cold since: nothing to score with
+
+    by_type: dict[str, list[tuple[str, dict]]] = {}
+    for field_, raw_ctx in dirty.items():
+        entity_type, _, value = field_.partition("\x1f")
+        try:
+            ctx = json.loads(raw_ctx)
+        except ValueError:
+            ctx = {}
+        by_type.setdefault(entity_type, []).append((value, ctx))
+
+    for entity_type, items in by_type.items():
+        bundle = _bundles.get(entity_type)
+        build = _entity_features.get(entity_type)
+        if bundle is None or build is None:
+            continue
+        rows = []
+        for value, ctx in items:
+            try:
+                rows.append((value, ctx, await build(redis, value)))
+            except Exception as exc:  # noqa: BLE001 — one entity must not drop the batch
+                log.warning("ueba_features_failed", entity_type=entity_type, error=str(exc))
+        if not rows:
+            continue
+        matrix = np.array([vector_from_dict(feat, bundle.feature_keys) for _, _, feat in rows])
+        scores = bundle.model.decision_function(matrix)
+        for (value, ctx, feat), score in zip(rows, scores):
+            try:
+                await _record_score(redis, entity_type, value, bundle, feat, float(score),
+                                    ctx.get("group_id") or "default", ctx)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("ueba_score_error", entity_type=entity_type, error=str(exc))
+    return len(dirty)
 
 
 async def _telemetry_counters(redis, decoded: dict, group_id: str, log_type: str) -> list[tuple[str, str]]:
