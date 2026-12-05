@@ -533,3 +533,20 @@ def test_beacon_round_alerts_once_per_pair(monkeypatch):
     assert match["matched_fields"]["remote_country"] == "NL" and "attack.t1071" in match["mitre_tags"]
     assert asyncio.run(detect.beacon_round(12, now=2000.0)) == []                    # already reported today
     assert len(asyncio.run(detect.beacon_round(12, now=1000.0 + 25 * 3600))) == 1    # a day later, again
+
+
+def test_detect_does_not_reregister_collector_metrics():
+    # compose runs `python -m worker.netflow.collector`, so the collector module already defines the
+    # Prometheus metrics under __main__; importing detect used to import the collector a second time
+    # and fail with "Duplicated timeseries" on every silent-exporter check. Reproduce that order:
+    # execute the collector source under another name first, then import detect.
+    import subprocess
+    worker_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../worker"))
+    code = ("import runpy, sys\n"
+            "runpy.run_path('worker/netflow/collector.py', run_name='collector_as_main')\n"
+            "from worker.netflow import detect\n"
+            "assert detect.EXPORTERS_KEY == 'siem:netflow:exporters'\n"
+            "print('ok')\n")
+    out = subprocess.run([sys.executable, "-c", code], cwd=worker_dir, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert "Duplicated timeseries" not in out.stderr
