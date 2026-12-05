@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,54 @@ type HeartbeatRequest struct {
 	// without a status (stopping, uninstall check) leave them out.
 	ConfigVersion *string `json:"config_version,omitempty"`
 	ConfigError   *string `json:"config_error,omitempty"`
+	// The host's own addresses (no loopback, link-local or multicast), so the
+	// server can name this host in network flows and other IP-only data.
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+// maxAddresses caps what one heartbeat reports (the server keeps as many).
+const maxAddresses = 32
+
+// listAddrs lists the host's interface addresses (tests replace it).
+var listAddrs = net.InterfaceAddrs
+
+// hostAddresses returns the host's unicast addresses, IPv4 first, without
+// loopback, link-local, multicast or unspecified ones.
+func hostAddresses() []string {
+	addrs, err := listAddrs()
+	if err != nil {
+		return nil
+	}
+	var v4, v6 []string
+	seen := map[string]bool{}
+	for _, a := range addrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+			ip.IsMulticast() || ip.IsUnspecified() {
+			continue
+		}
+		s := ip.String()
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		if ip.To4() != nil {
+			v4 = append(v4, s)
+		} else {
+			v6 = append(v6, s)
+		}
+	}
+	out := append(v4, v6...)
+	if len(out) > maxAddresses {
+		out = out[:maxAddresses]
+	}
+	return out
 }
 
 // Updater, when set, reports its status on every heartbeat and receives the
@@ -438,7 +487,8 @@ func Loop(
 			Integrity:     integrity,
 			Session:       Session,
 			Seq:           seq.Add(1),
-			TokenRotation: 1}
+			TokenRotation: 1,
+			Addresses:     hostAddresses()}
 		if EvidenceHealth != nil {
 			payload.EvidenceHealth = EvidenceHealth()
 		}

@@ -8,7 +8,17 @@ import { Chip, type CanvasTab } from '@/components/canvas/Canvas'
 
 export interface Row { key: string | number; bytes: number; flows: number; proto?: string; name?: string }
 export interface ThreatRow extends Row { reason: string; source: string; whitelisted?: 'protect' | 'silence' | null }
+/** The agents known by an address (heartbeat addresses), so a page can name the host. */
+export interface AgentRef { id: string; hostname: string; status: string }
+export type AgentMap = Record<string, AgentRef[]>
+export const hostnameOf = (agents: AgentMap | undefined, ip: string) => {
+  const list = agents?.[ip]
+  return list?.length ? list.map(a => a.hostname).join(', ') : undefined
+}
+export const agentLink = (a: AgentRef) => `/agents?search=${encodeURIComponent(a.hostname)}`
+
 export interface Summary {
+  agents: AgentMap
   hours: number; interval: string; bytes: number; packets: number; flows: number; hosts: number
   timeline: Row[]; sources: Row[]; destinations: Row[]; ports: Row[]; directions: Row[]; exporters: Row[]
   countries: Row[]; networks: Row[]; interfaces_in: Row[]; interfaces_out: Row[]; threats: { flows: number; ips: ThreatRow[] }
@@ -99,7 +109,7 @@ export function useSummary(params: object, extra: object = {}) {
   })
 }
 export function useFlows(params: object, extra: object = {}) {
-  return useQuery<{ total: number; items: FlowDoc[] }>({
+  return useQuery<{ total: number; items: FlowDoc[]; agents?: AgentMap }>({
     queryKey: ['netflow-flows', params, extra],
     queryFn: () => api.get('/api/netflow/flows', { params: { ...params, ...extra } }).then(r => r.data),
     refetchInterval: 60_000,
@@ -234,17 +244,21 @@ export function TopList({ title, note, rows, label, href, onPick, empty = 'Nothi
   </section>
 }
 
-export function FlowTable({ rows, loading, error, onPickIp, hideExporter }: {
+export function FlowTable({ rows, loading, error, onPickIp, hideExporter, agents }: {
   readonly rows: readonly FlowDoc[]; readonly loading: boolean; readonly error: boolean
-  readonly onPickIp?: (ip: string) => void; readonly hideExporter?: boolean
+  readonly onPickIp?: (ip: string) => void; readonly hideExporter?: boolean; readonly agents?: AgentMap
 }) {
   const link = (ip: string) => onPickIp
     ? <button type="button" className="cv-btn cv-btn--link cv-mono" onClick={() => onPickIp(ip)}>{ip}</button>
     : <Link className="cv-btn cv-btn--link cv-mono" to={hostLink(ip)}>{ip}</Link>
-  // the address after NAT, when the firewall translated it, under the original
-  const ipCell = (ip: string, nat?: string) => !nat ? link(ip)
-    : <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>{link(ip)}
-      <span className="cv-muted cv-small" style={{ whiteSpace: 'nowrap' }} title="Address after NAT">NAT {link(nat)}</span></span>
+  // the agent's hostname, and the address after NAT when the firewall translated it, under the original
+  const ipCell = (ip: string, nat?: string) => {
+    const host = hostnameOf(agents, ip) ?? (nat ? hostnameOf(agents, nat) : undefined)
+    if (!nat && !host) return link(ip)
+    return <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>{link(ip)}
+      {host && <span className="cv-dim cv-small" style={{ whiteSpace: 'nowrap' }} title="Agent with this address">{host}</span>}
+      {nat && <span className="cv-muted cv-small" style={{ whiteSpace: 'nowrap' }} title="Address after NAT">NAT {link(nat)}</span>}</span>
+  }
   const showIface = rows.some(r => r.in_iface || r.out_iface)
   return <div className="cv-tablewrap">
     <table className="cv-table" style={{ minWidth: 960 }}>

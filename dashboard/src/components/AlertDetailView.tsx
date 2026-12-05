@@ -18,6 +18,7 @@ import MarkdownNote from './MarkdownNote'
 import AiFeedbackWidget from './AiFeedbackWidget'
 import { MlFalsePositiveButton } from './MlFalsePositives'
 import { WhitelistButton } from './WhitelistButton'
+import NetworkActivity, { flowIps } from './NetworkActivity'
 
 interface Props {
   alertId: string
@@ -512,6 +513,9 @@ function AlertDetailBody({ alert, detail, variant, onClose }: {
             </div>
           )}
         </div>
+        <NetworkActivity since={alert.created_at} ips={flowIps([alert.source_ip,
+          ...['destination.ip', 'dst_ip', 'DestinationIp', 'dstip', 'source.ip', 'src_ip', 'SourceIp']
+            .map(k => alert.context?.matched_fields?.[k])])} />
         <div className="cv-row cv-row--between">
           <div className="cv-seg" role="group" aria-label="Alert detail view">
             {tabs.map(([key, label, icon]) => (

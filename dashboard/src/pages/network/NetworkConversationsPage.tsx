@@ -33,7 +33,7 @@ export default function NetworkConversationsPage() {
           {flows.data.total > rows.length && <> · showing the {num(rows.length)} largest</>}</> : '…'}</span>
         <span className="cv-muted">NetFlow is one-way: a session shows as a request row and a response row</span>
       </div>
-      <FlowTable rows={rows} loading={flows.isLoading} error={flows.isError} onPickIp={ip => navigate(hostLink(ip, query))} />
+      <FlowTable rows={rows} agents={flows.data?.agents} loading={flows.isLoading} error={flows.isError} onPickIp={ip => navigate(hostLink(ip, query))} />
     </div>
   </CanvasPage>
 }

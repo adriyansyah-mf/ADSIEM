@@ -190,6 +190,8 @@ def test_ai_selects_hash_lookup_and_records_evidence(env, monkeypatch, provider_
     requests = []
 
     async def respond(request):
+        if request.url.host == "elasticsearch":  # the case's NetFlow lookup, not the provider
+            return httpx.Response(200, json={"hits": {"total": {"value": 0}}, "aggregations": {}})
         requests.append(request)
         return httpx.Response(provider_status, json={"query_status": "ok", "data": [{
             "sha256_hash": h, "signature": "ExampleFamily", "tags": ["trojan"],
@@ -253,6 +255,10 @@ def test_disabled_enrichment_does_not_contact_the_provider(env, monkeypatch):
     _run(setup())
 
     async def reject_request(request):
+        # The case's own NetFlow lookup goes to the internal Elasticsearch; only
+        # an external enrichment provider is forbidden here.
+        if request.url.host == "elasticsearch":
+            return httpx.Response(200, json={"hits": {"total": {"value": 0}}, "aggregations": {}})
         pytest.fail("disabled enrichment must not contact an external provider")
     transport = httpx.MockTransport(reject_request)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request",

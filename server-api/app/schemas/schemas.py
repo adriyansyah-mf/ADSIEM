@@ -348,6 +348,8 @@ class HeartbeatRequest(BaseModel):
     # config error (agents with the dashboard config); unset keeps the stored ones
     config_version: str | None = Field(None, max_length=64)
     config_error: str | None = Field(None, max_length=500)
+    # the host's own unicast addresses (agents >= 1.38): app/services/agent_addresses.py
+    addresses: list[Annotated[str, Field(max_length=64)]] | None = Field(None, max_length=32)
 
     @field_validator("config_error", mode="before")
     @classmethod

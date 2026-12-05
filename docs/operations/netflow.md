@@ -214,6 +214,25 @@ whitelist and the 30-minute dedup per title and source IP apply. Set a
 threshold to 0 to turn that detection off, or `netflow_detection_enabled` to
 `false` to turn off the exfiltration, scan, sweep and beaconing detections.
 
+## Where flows show up elsewhere
+
+| Place | What it shows |
+|---|---|
+| Alert detail (page and drawer) | a **Network flows** card for the alert's source IP and the IPs in its matched fields: bytes each way, peer count, threat-intel flows, a link to the host's flows over a window reaching back to the alert |
+| Case detail | the same card for the IPs of the case's alerts and its indicators |
+| Network pages | the agent behind an address (hostname under the IP, a link on the host page), from the addresses agents report |
+| Retro-hunt | an IP hunt also searches `netflow-*`: every address that exchanged traffic with the IP, with bytes, services and first/last flow, and an alert per address (`Retro-hunt: IP <ip> Seen In Past Network Flows Of <host>`) when the hunt alerts. Blocking an IP starts this hunt as before |
+| AI assistant | tools `network_flows` (one IP, or the addresses of an agent by hostname) and `network_overview` (top talkers, countries, threat-intel hits, NetFlow alerts) |
+| Investigate AI | the same two tools, plus a few lines of flow activity for the case's IPs in its starting context; the C2, exfiltration and lateral-movement skills use them |
+
+`GET /api/netflow/ip-activity?ip=&hours=` is the shared summary behind the
+cards and tools (`server-api/app/services/netflow_activity.py`).
+
+**Which agent has an address.** Agents report their own unicast addresses on
+each heartbeat (agent >= 1.38; no loopback, link-local or multicast). For older
+agents the address their heartbeats come from stands in, which is the NAT
+address when the agent sits behind one. Stored in `agents.ip_addresses`.
+
 ## How real-time it is
 
 A flow reaches the Network pages about 1-2 minutes after the connection: the

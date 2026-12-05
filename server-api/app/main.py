@@ -484,7 +484,7 @@ async def _migrate_agent_integrity() -> None:
     from sqlalchemy import text
     async with engine.begin() as conn:
         for col in ("binary_sha256 VARCHAR(64)", "config_sha256 VARCHAR(64)", "integrity_version VARCHAR(50)",
-                    "stop_reason VARCHAR(30)"):
+                    "stop_reason VARCHAR(30)", "ip_addresses JSONB", "ip_addresses_at TIMESTAMPTZ"):
             await conn.execute(text(f"ALTER TABLE agents ADD COLUMN IF NOT EXISTS {col}"))
 
 async def _migrate_malware_hashes_tlsh() -> None:

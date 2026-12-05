@@ -116,7 +116,7 @@ def test_superadmin_sees_every_group(env):
     env.user = user(group="", role="superadmin")
     env.response = {"hits": {"total": {"value": 1}, "hits": [{"_id": "a", "_source": {"src_ip": "10.0.0.5"}}]}}
     data = get(env, "/api/netflow/flows").json()
-    assert data == {"total": 1, "items": [{"id": "a", "src_ip": "10.0.0.5"}]}
+    assert data == {"total": 1, "items": [{"id": "a", "src_ip": "10.0.0.5"}], "agents": {}}
     assert not any("group_id" in json.dumps(f) for f in env.bodies[0]["query"]["bool"]["filter"])
 
 

@@ -16,6 +16,10 @@ find every host the attacker reached, including the ones that did not alert.
   type 3), service installs (7045), and WinRM/WMI process creation.
 - `run_artifact Windows.EventLogs.ServiceInstalls` and
   `Windows.EventLogs.RDPLogons` on each candidate destination.
+- `network_flows` on the first compromised host's address: the internal
+  hosts it reached and on which services (445, 3389, 5985, 22), including
+  hosts without an agent. A `[NetFlow] Host sweep` or `Port scan` alert shows
+  the discovery that came before.
 - `run_artifact Linux.Network.Netstat` / `Windows.Network.Netstat` on each
   hop for live sessions.
 

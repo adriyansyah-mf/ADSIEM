@@ -438,6 +438,45 @@ TOOLS: list[dict] = [
             "required": [],
         },
     },
+    {
+        "name": "network_flows",
+        "description": (
+            "What one IP address (or the host behind a hostname) did on the network, from NetFlow/IPFIX "
+            "flow records of routers and firewalls: bytes sent and received, top peers, services, remote "
+            "countries and networks, threat-intel hits, first/last flow, and the agent with that address. "
+            "Covers devices without an agent too. Use it for any IP in an alert or case: is it talking, to "
+            "whom, how much, since when."
+        ),
+        "parameters": {
+            "ip": "IP address or CIDR (or give hostname instead)",
+            "hostname": "agent hostname: looks up the addresses that agent reports",
+            "hours": "lookback in hours, default 24, max 720",
+        },
+        "schema": {
+            "type": "object",
+            "properties": {
+                "ip": {"type": "string", "description": "IP address or network, e.g. 10.0.0.5"},
+                "hostname": {"type": "string", "description": "agent hostname, instead of ip"},
+                "hours": {"type": "integer", "description": "lookback hours (default 24, max 720)"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "network_overview",
+        "description": (
+            "The network as NetFlow/IPFIX sees it over a window: total traffic, top talkers (with agent "
+            "hostnames), top destinations, remote countries, addresses on the IP blocklist or threat feeds "
+            "that were contacted, and the [NetFlow] alerts raised (exfiltration, scans, beaconing). Use for "
+            "'anything unusual on the network', 'who uses the most bandwidth', 'any C2 traffic'."
+        ),
+        "parameters": {"hours": "lookback in hours, default 24, max 720"},
+        "schema": {
+            "type": "object",
+            "properties": {"hours": {"type": "integer", "description": "lookback hours (default 24, max 720)"}},
+            "required": [],
+        },
+    },
 ]
 
 
@@ -567,7 +606,7 @@ async def run_tool(name: str, args: dict, db: AsyncSession, group_filter: str | 
         q = q.order_by(Agent.hostname.asc()).limit(clamp(args.get("limit"), 20, 50))
         rows = (await db.execute(q)).scalars().all()
         return {"agents": [
-            {"name": a.name, "hostname": a.hostname, "status": a.status,
+            {"name": a.name, "hostname": a.hostname, "status": a.status, "ip_addresses": a.ip_addresses or [],
              "is_isolated": a.is_isolated, "last_seen_at": a.last_seen_at.isoformat() if a.last_seen_at else None}
             for a in rows
         ]}
@@ -1125,4 +1164,76 @@ async def run_tool(name: str, args: dict, db: AsyncSession, group_filter: str | 
         return {"results": out, "note": "status allowed = an analyst marked it not malware; "
                                         "not known is not a clean verdict"}
 
+    if name in ("network_flows", "network_overview"):
+        return await _network_tool(name, args, db, group_filter, clamp(_arg(args, "hours"), 24, 720))
+
     return {"error": f"unknown tool: {name}"}
+
+
+async def _network_tool(name: str, args: dict, db: AsyncSession, group_filter: str | None, hours: int) -> dict:
+    """network_flows / network_overview over the netflow-* indices (services/netflow_activity.py)."""
+    from app.services import netflow_activity
+    from app.services.agent_addresses import agents_by_ip
+    if name == "network_flows":
+        ip = str(args.get("ip") or args.get("ioc") or args.get("value") or "").strip()
+        hostname = str(args.get("hostname") or "").strip()
+        if ip:
+            ips = [ip]
+        elif hostname:
+            q = select(Agent.hostname, Agent.ip_addresses).where(Agent.hostname.ilike(hostname))
+            if group_filter:
+                q = q.where(Agent.group_id == group_filter)
+            row = (await db.execute(q.limit(1))).first()
+            if not row:
+                return {"error": f"no agent named {hostname}"}
+            ips = list(row[1] or [])[:5]
+            if not ips:
+                return {"hostname": row[0], "error": "this agent has not reported its addresses yet"}
+        else:
+            return {"error": "ip or hostname is required"}
+        out = []
+        for one in ips:
+            try:
+                a = await netflow_activity.ip_activity(one, hours, group_filter)
+            except ValueError:
+                return {"error": f"not an IP address or network: {one[:64]}"}
+            except Exception as exc:  # noqa: BLE001 — Elasticsearch down or no flow indices
+                return {"error": f"network flows unavailable: {str(exc)[:200]}"}
+            a["agents"] = (await agents_by_ip(db, [a["ip"]], group_filter)).get(a["ip"], [])
+            out.append(a)
+        return out[0] if len(out) == 1 else {"hostname": hostname, "addresses": out}
+
+    from app.api.routes.netflow import ALERT_PREFIX, build_query, _search, _top, _rows
+    body = {"size": 0, "track_total_hits": False, "query": build_query(group_filter, hours),
+            "aggs": {"bytes": {"sum": {"field": "bytes"}}, "flows": {"sum": {"field": "flows"}},
+                     "sources": _top("src_ip", 10), "destinations": _top("dst_ip", 10),
+                     "countries": _top("remote_country", 10), "directions": _top("direction", 4),
+                     "threats": {"filter": {"exists": {"field": "ioc_ip"}}, "aggs": {
+                         "ips": {"terms": {"field": "ioc_ip", "size": 10}, "aggs": {
+                             "reason": {"terms": {"field": "ioc_reason", "size": 1}},
+                             "peers": {"terms": {"field": "src_ip", "size": 5}}}}}}}}
+    try:
+        aggs = (await _search(body)).get("aggregations") or {}
+    except Exception as exc:  # noqa: BLE001
+        return {"error": f"network flows unavailable: {str(exc)[:200]}"}
+    sources, destinations = _rows(aggs.get("sources", {})), _rows(aggs.get("destinations", {}))
+    names = await agents_by_ip(db, [r["key"] for r in (*sources, *destinations)], group_filter)
+    for r in (*sources, *destinations):
+        r["agents"] = [x["hostname"] for x in names.get(str(r["key"]), [])]
+    aq = select(Alert.title, Alert.severity, Alert.source_ip, Alert.created_at).where(
+        Alert.title.startswith(ALERT_PREFIX), Alert.created_at >= _now() - timedelta(hours=hours))
+    if group_filter:
+        aq = aq.where(Alert.group_id == group_filter)
+    alerts = (await db.execute(aq.order_by(Alert.created_at.desc()).limit(20))).all()
+    return {
+        "hours": hours, "bytes": int((aggs.get("bytes") or {}).get("value") or 0),
+        "flows": int((aggs.get("flows") or {}).get("value") or 0),
+        "directions": _rows(aggs.get("directions", {})), "top_sources": sources, "top_destinations": destinations,
+        "countries": _rows(aggs.get("countries", {})),
+        "threat_intel": [{"ip": b["key"], "flow_summaries": b["doc_count"],
+                          "reason": ((b.get("reason") or {}).get("buckets") or [{"key": ""}])[0]["key"],
+                          "internal_peers": [p["key"] for p in (b.get("peers") or {}).get("buckets", [])]}
+                         for b in (aggs.get("threats") or {}).get("ips", {}).get("buckets", [])],
+        "netflow_alerts": [{"title": t, "severity": s, "source_ip": ip, "at": at.isoformat()}
+                           for t, s, ip, at in alerts],
+    }

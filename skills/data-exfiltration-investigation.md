@@ -16,6 +16,10 @@ quote times and byte counts exactly.
 - `search_events` for the destination: domain, URL, method (POST/PUT),
   user agent. File-sharing (mega, transfer services, pastebins, cloud
   buckets), personal email, and bare IPs are the usual targets.
+- `network_flows` on the host's address and on the destination: bytes sent
+  versus received, per destination and service, from the firewall's NetFlow
+  (counts traffic the endpoint did not log). A `[NetFlow] Large outbound
+  transfer` alert names the top destinations and ports.
 - `pivot_ioc` on the destination; check whether other hosts send there.
 
 ## 2. What was sent
