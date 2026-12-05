@@ -131,3 +131,26 @@ async def test_heartbeat_advertises_the_batch_limit(enabled):
     body = (await enabled.client.post("/api/ingest/heartbeat", json={"agent_id": str(blue), "status": "online"},
                                       headers=enabled.headers)).json()
     assert body["evidence_protocols"] == [2] and body["evidence_batch_max"] == 500
+
+
+async def test_batch_rows_match_single_event_acceptance(enabled):
+    """The batch path stores the same digest, payload and charge as the single
+    endpoint: a resend through either is a duplicate with the same receipt."""
+    from app.models import models
+    blue = enabled.agents["blue"]
+    single = envelope(blue, raw_message='quote " and é and <tag>')
+    r = await enabled.client.post("/api/ingest/v2/log", json=single, headers=enabled.headers)
+    assert r.status_code == 202, r.text
+    batched = envelope(blue, raw_message='quote " and é and <tag>')
+    results = (await post(enabled, [single, batched])).json()["results"]
+    assert [x["status"] for x in results] == ["duplicate", "accepted"]
+    assert results[0]["receipt_id"] == r.json()["receipt_id"]
+    again = await enabled.client.post("/api/ingest/v2/log", json=batched, headers=enabled.headers)
+    assert again.json()["status"] == "duplicate" and again.json()["receipt_id"] == results[1]["receipt_id"]
+    rows = {row.event_id.hex: row for row in await inbox_rows(enabled)}
+    a, b = rows[single["event_id"].replace("-", "")], rows[batched["event_id"].replace("-", "")]
+    assert a.payload_bytes == b.payload_bytes and a.status == b.status == "pending"
+    assert b.received_at is not None and b.next_dispatch_at is not None
+    async with enabled.sessions() as db:
+        usage = await db.get(models.EvidenceGroupUsage, a.group_id)
+    assert usage.payload_bytes == a.payload_bytes + b.payload_bytes

@@ -1,4 +1,5 @@
 """Durable acceptance only. Redis dispatch belongs to the inbox consumer."""
+import hashlib
 import json
 import uuid
 from datetime import datetime
@@ -38,30 +39,37 @@ async def check_evidence_durability(db: AsyncSession) -> bool:
             for setting in ("fsync", "full_page_writes"):
                 if (await db.execute(text(f"SHOW {setting}"))).scalar_one() != "on":
                     return False
-            # Resolve using this connection's search_path. Unlogged and temporary
-            # relations do not have the durable WAL semantics promised by a receipt.
-            persisted = await db.scalar(text("""
-                SELECT count(*) = 2 FROM pg_class
-                WHERE oid IN (to_regclass('evidence_inbox'), to_regclass('evidence_group_usage'))
-                  AND relpersistence = 'p' AND relkind = 'r'
-            """))
-            if not persisted:
-                return False
-            # Verify every mapped column before advertising a partially migrated schema.
-            await db.execute(select(EvidenceInbox).limit(0))
-            await db.execute(select(EvidenceGroupUsage).limit(0))
-            constraints = await db.scalar(text("""
-                SELECT count(*) = 3 FROM pg_constraint
-                WHERE (conrelid = 'evidence_inbox'::regclass AND
-                       ((contype = 'p' AND pg_get_constraintdef(oid) = 'PRIMARY KEY (receipt_id)') OR
-                        (contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (agent_id, event_id)')))
-                   OR (conrelid = 'evidence_group_usage'::regclass AND contype = 'p'
-                       AND pg_get_constraintdef(oid) = 'PRIMARY KEY (group_id)')
-            """))
-            return bool(constraints)
+            # One catalog query, resolved with this connection's search_path:
+            # both tables persistent (unlogged and temporary relations do not
+            # have the durable WAL semantics a receipt promises), every mapped
+            # column present (a partially migrated schema is not advertised) and
+            # the identity constraints in place.
+            return bool(await db.scalar(_DURABLE_SCHEMA, {
+                "inbox_columns": _INBOX_COLUMNS, "usage_columns": _USAGE_COLUMNS,
+            }))
     except (SQLAlchemyError, OSError):
         log.warning("evidence_durability_unavailable")
         return False
+
+
+_INBOX_COLUMNS = [c.name for c in EvidenceInbox.__table__.columns]
+_USAGE_COLUMNS = [c.name for c in EvidenceGroupUsage.__table__.columns]
+_DURABLE_SCHEMA = text("""
+    WITH t AS (SELECT to_regclass('evidence_inbox') AS inbox, to_regclass('evidence_group_usage') AS usage)
+    SELECT
+        (SELECT count(*) FROM pg_class, t WHERE oid IN (t.inbox, t.usage)
+            AND relpersistence = 'p' AND relkind = 'r') = 2
+        AND (SELECT count(*) FROM pg_attribute, t WHERE attrelid = t.inbox AND NOT attisdropped
+            AND attnum > 0 AND attname = ANY(CAST(:inbox_columns AS text[]))) = cardinality(CAST(:inbox_columns AS text[]))
+        AND (SELECT count(*) FROM pg_attribute, t WHERE attrelid = t.usage AND NOT attisdropped
+            AND attnum > 0 AND attname = ANY(CAST(:usage_columns AS text[]))) = cardinality(CAST(:usage_columns AS text[]))
+        AND (SELECT count(*) FROM pg_constraint, t
+            WHERE (conrelid = t.inbox AND
+                   ((contype = 'p' AND pg_get_constraintdef(oid) = 'PRIMARY KEY (receipt_id)') OR
+                    (contype = 'u' AND pg_get_constraintdef(oid) = 'UNIQUE (agent_id, event_id)')))
+               OR (conrelid = t.usage AND contype = 'p'
+                   AND pg_get_constraintdef(oid) = 'PRIMARY KEY (group_id)')) = 3
+""")
 
 
 def _receipt(row: EvidenceInbox, status: Literal["accepted", "duplicate"]) -> EvidenceReceipt:
@@ -179,10 +187,11 @@ async def accept_evidence_batch(db: AsyncSession, agent: Agent, items: list) -> 
         event_ids = [e.event_id for e, _ in parsed if e is not None]
         known: dict = {}  # event_id -> (digest, receipt_id), stored or earlier in this batch
         if event_ids:
-            for row in (await db.execute(select(EvidenceInbox).where(
-                EvidenceInbox.agent_id == current_agent.id, EvidenceInbox.event_id.in_(event_ids),
-            ))).scalars():
-                known[row.event_id] = (row.payload_digest, row.receipt_id)
+            for event_id, digest, receipt_id in (await db.execute(
+                select(EvidenceInbox.event_id, EvidenceInbox.payload_digest, EvidenceInbox.receipt_id).where(
+                    EvidenceInbox.agent_id == current_agent.id, EvidenceInbox.event_id.in_(event_ids),
+                ))).all():
+                known[event_id] = (digest, receipt_id)
         await db.execute(insert(EvidenceGroupUsage).values(
             group_id=current_agent.group_id, payload_bytes=0,
         ).on_conflict_do_nothing(index_elements=[EvidenceGroupUsage.group_id]))
@@ -191,6 +200,8 @@ async def accept_evidence_batch(db: AsyncSession, agent: Agent, items: list) -> 
         ).with_for_update())).scalar_one()
 
         results: list[dict] = []
+        rows: list[dict] = []
+        charged = 0
         budget_full = False
         for envelope, raw in parsed:
             if envelope is None:
@@ -201,28 +212,33 @@ async def accept_evidence_batch(db: AsyncSession, agent: Agent, items: list) -> 
             if envelope.encoded_size > MAX_EVENT_BYTES:
                 results.append(_rejected(event_id, 413, "evidence_event_too_large"))
                 continue
-            digest = envelope.digest()
+            # Serialize once: the digest is the SHA-256 of this canonical JSON.
+            payload = envelope.canonical_json()
+            digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
             if envelope.event_id in known:
                 prior_digest, receipt_id = known[envelope.event_id]
                 results.append(_rejected(event_id, 409, "evidence_identity_conflict") if prior_digest != digest
                                else {"event_id": event_id, "status": "duplicate", "receipt_id": str(receipt_id)})
                 continue
-            payload = envelope.canonical_json()
             payload_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-            if budget_full or over_budget(usage.payload_bytes + payload_bytes):
+            if budget_full or over_budget(usage.payload_bytes + charged + payload_bytes):
                 budget_full = True
                 results.append({"event_id": event_id, "status": "retry", "code": 429, "detail": "evidence_group_capacity"})
                 continue
-            usage.payload_bytes += payload_bytes
-            row = EvidenceInbox(
-                receipt_id=uuid.uuid4(), agent_id=current_agent.id, event_id=envelope.event_id,
-                group_id=current_agent.group_id, hostname=current_agent.hostname,
-                payload_digest=digest, payload=payload, payload_bytes=payload_bytes,
-                collected_at=datetime.fromisoformat(envelope.collected_at.replace("Z", "+00:00")),
-            )
-            db.add(row)
-            known[envelope.event_id] = (digest, row.receipt_id)
-            results.append({"event_id": event_id, "status": "accepted", "receipt_id": str(row.receipt_id)})
+            charged += payload_bytes
+            receipt_id = uuid.uuid4()
+            rows.append({
+                "receipt_id": receipt_id, "agent_id": current_agent.id, "event_id": envelope.event_id,
+                "group_id": current_agent.group_id, "hostname": current_agent.hostname,
+                "payload_digest": digest, "payload": payload, "payload_bytes": payload_bytes,
+                "collected_at": datetime.fromisoformat(envelope.collected_at.replace("Z", "+00:00")),
+            })
+            known[envelope.event_id] = (digest, receipt_id)
+            results.append({"event_id": event_id, "status": "accepted", "receipt_id": str(receipt_id)})
+        if rows:
+            # One multi-row INSERT instead of one ORM object per event.
+            await db.execute(insert(EvidenceInbox), rows)
+            usage.payload_bytes += charged
         await db.flush()
         await db.commit()
         return results
