@@ -141,7 +141,9 @@ async def test_batch_rows_match_single_event_acceptance(enabled):
     single = envelope(blue, raw_message='quote " and é and <tag>')
     r = await enabled.client.post("/api/ingest/v2/log", json=single, headers=enabled.headers)
     assert r.status_code == 202, r.text
-    batched = envelope(blue, raw_message='quote " and é and <tag>')
+    # Same content and collected_at; only the event_id differs (same length), so
+    # the stored byte counts must match exactly.
+    batched = {**single, "event_id": str(uuid4())}
     results = (await post(enabled, [single, batched])).json()["results"]
     assert [x["status"] for x in results] == ["duplicate", "accepted"]
     assert results[0]["receipt_id"] == r.json()["receipt_id"]
