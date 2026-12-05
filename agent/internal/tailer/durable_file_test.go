@@ -533,6 +533,10 @@ func TestDurableTailDiskPressureRetriesTheSameLine(t *testing.T) {
 		return env.journal.Snapshot().Sources[fileSourcePrefix+path].State == "paused"
 	})
 	waitFor(t, "both lines", func() bool { return len(r.cap.lines()) == 2 })
+	// healthy is recorded after the write returns: stopping first cancels that write
+	waitFor(t, "healthy source", func() bool {
+		return env.journal.Snapshot().Sources[fileSourcePrefix+path].State == "healthy"
+	})
 	r.stop(t)
 	if got := strings.Join(r.cap.lines(), ","); got != "1,2" {
 		t.Fatalf("got %s", got)
@@ -544,9 +548,6 @@ func TestDurableTailDiskPressureRetriesTheSameLine(t *testing.T) {
 		if d.RawMessage != "1" || d.Cursor.Offset != 2 {
 			t.Fatalf("retry changed the draft: %+v", d)
 		}
-	}
-	if s := env.journal.Snapshot().Sources[fileSourcePrefix+path]; s.State != "healthy" {
-		t.Fatalf("source not healthy after pressure: %+v", s)
 	}
 }
 
