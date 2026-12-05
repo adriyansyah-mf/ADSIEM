@@ -8,10 +8,8 @@ separate queues.
   tactic shows up for the entity within TACTIC_WINDOW: an entity moving
   through the kill chain climbs faster than one repeating the same thing
 - decays with a 24 h half-life; capped at 100
-- risk-based alerting: when an entity reaches `entity_risk_alert_threshold`
-  (platform setting, default 70) with at least MIN_TACTICS tactics in the
-  last 24 h, one "[Risk]" alert is raised (at most once per RISK_ALERT_EVERY),
-  carrying the contributing alerts. Those alerts add no risk themselves.
+- a score only: it ranks hosts and users on the Entity risk page and raises
+  no alert of its own (the alerts it sums are already in the queue)
 
 Deduplicated and suppressed alerts add nothing (create_alert only calls
 record() for a new alert row). Never raises into alert creation."""
@@ -25,20 +23,15 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from worker import settings_cache
 from worker.database import AsyncSessionLocal
 from worker.ti.mitre import stage_for_techniques
 
 log = structlog.get_logger()
 
-RULE_ID = "entity-risk"
 POINTS = {"informational": 2, "info": 2, "low": 5, "medium": 15, "high": 30, "critical": 50}
 NEW_TACTIC_BONUS = 10
 HALF_LIFE = 24 * 3600
 TACTIC_WINDOW = 24 * 3600
-MIN_TACTICS = 2
-DEFAULT_THRESHOLD = 70
-RISK_ALERT_EVERY = 24 * 3600
 MAX_RECENT = 20
 _IGNORED_USERS = {"", "-", "n/a", "none", "null", "unknown"}
 
@@ -104,11 +97,6 @@ def active_tactics(state: dict, now: float) -> list[str]:
     return sorted(t for t, at in (state.get("tactics") or {}).items() if now - float(at) <= TACTIC_WINDOW)
 
 
-def wants_risk_alert(state: dict, last_risk_alert: float | None, threshold: float, now: float) -> bool:
-    return (state["risk_score"] >= threshold and len(active_tactics(state, now)) >= MIN_TACTICS
-            and (last_risk_alert is None or now - last_risk_alert >= RISK_ALERT_EVERY))
-
-
 def entities_of(hostname: str | None, user: str | None, rule_match: dict) -> list[tuple[str, str]]:
     out = []
     if hostname and str(hostname).strip().lower() not in _IGNORED_USERS:
@@ -122,37 +110,24 @@ def entities_of(hostname: str | None, user: str | None, rule_match: dict) -> lis
 
 async def record(*, alert_id, rule_match: dict, techniques: list[str], group_id: str,
                  hostname: str | None, user: str | None, agent_id=None, sessions=None) -> list[str]:
-    """Add one new alert to its entities' risk; raise risk alerts that are due.
-    `sessions` is the caller's session factory (create_alert passes its own, so
-    the alert and its risk share one database binding). Returns the risk
-    alerts raised (entity values), for tests and logs."""
-    if rule_match.get("id") == RULE_ID:
-        return []  # a risk alert must not feed itself
+    """Add one new alert to its entities' risk. `sessions` is the caller's
+    session factory (create_alert passes its own, so the alert and its risk
+    share one database binding). Returns the entity values updated."""
     points = POINTS.get(str(rule_match.get("level") or "").lower(), 5)
     tactics = tactics_of(rule_match, techniques)
-    source = source_of(rule_match)
     now = time.time()
-    try:
-        threshold = float(await settings_cache.get_setting("entity_risk_alert_threshold", str(DEFAULT_THRESHOLD))
-                          or DEFAULT_THRESHOLD)
-    except (TypeError, ValueError):
-        threshold = DEFAULT_THRESHOLD
     entry = {"alert_id": str(alert_id), "title": str(rule_match.get("title") or "")[:200],
-             "severity": str(rule_match.get("level") or ""), "source": source, "tactics": tactics,
+             "severity": str(rule_match.get("level") or ""), "source": source_of(rule_match), "tactics": tactics,
              "at": datetime.fromtimestamp(now, timezone.utc).isoformat()}
-    due = []
+    updated = []
     for entity_type, value in entities_of(hostname, user, rule_match):
-        state, raise_alert = await _update(entity_type, value, group_id or "default", points, tactics, entry,
-                                           now, threshold, sessions or AsyncSessionLocal)
-        if raise_alert:
-            due.append((entity_type, value, state))
-    for entity_type, value, state in due:
-        await _raise(entity_type, value, state, group_id or "default", agent_id, hostname, now)
-    return [v for _, v, _ in due]
+        await _update(entity_type, value, group_id or "default", points, tactics, entry, now,
+                      sessions or AsyncSessionLocal)
+        updated.append(value)
+    return updated
 
 
-async def _update(entity_type, value, group_id, points, tactics, entry, now, threshold,
-                  sessions) -> tuple[dict, bool]:
+async def _update(entity_type, value, group_id, points, tactics, entry, now, sessions) -> None:
     from worker.models import EntityRisk
     key = {"entity_type": entity_type, "entity_value": value, "group_id": group_id}
     async with sessions() as db:
@@ -166,37 +141,7 @@ async def _update(entity_type, value, group_id, points, tactics, entry, now, thr
                  "tactics": row.tactics, "sources": row.sources, "recent": row.recent,
                  "updated": row.updated_at.timestamp() if row.updated_at else now}
         state, _ = apply(state, points=points, tactics=tactics, entry=entry, now=now)
-        last = row.risk_alert_at.timestamp() if row.risk_alert_at else None
-        raise_alert = wants_risk_alert(state, last, threshold, now)
         row.risk_score, row.peak_score, row.alert_count = state["risk_score"], state["peak_score"], state["alert_count"]
         row.tactics, row.sources, row.recent = state["tactics"], state["sources"], state["recent"]
         row.updated_at = row.last_alert_at = datetime.fromtimestamp(now, timezone.utc)
-        if raise_alert:
-            row.risk_alert_at = row.updated_at
         await db.commit()
-    return state, raise_alert
-
-
-async def _raise(entity_type, value, state, group_id, agent_id, hostname, now) -> None:
-    from worker.alert_manager import create_alert
-    risk = state["risk_score"]
-    tactics = active_tactics(state, now)
-    label = "Host" if entity_type == "host" else "User"
-    top = state["recent"][:8]
-    await create_alert(
-        rule_match={
-            "id": RULE_ID,
-            "title": f"[Risk] {label} {value}: risk {risk:.0f}/100 across {len(tactics)} tactics",
-            "level": "critical" if risk >= 90 else "high",
-            "tags": ["entity_risk", f"entity_risk.{entity_type}"] + [f"attack.{t}" for t in tactics],
-            "mitre_tags": [f"attack.{t}" for t in tactics],
-            # handed to the AI analyst as the event context
-            "matched_fields": {"entity_type": entity_type, "entity_value": value, "risk_score": risk,
-                               "tactics": tactics, "alert_count": state["alert_count"], "sources": state["sources"],
-                               "contributing_alerts": [f"{e['severity']}: {e['title']}" for e in top]},
-        },
-        event_id=None, agent_id=agent_id if entity_type == "host" else None, group_id=group_id, source_ip=None,
-        hostname=value if entity_type == "host" else hostname,
-        user=value if entity_type == "user" else None,
-    )
-    log.info("entity_risk_alert", entity_type=entity_type, entity_value=value, risk=risk, tactics=tactics)

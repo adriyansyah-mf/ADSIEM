@@ -119,7 +119,7 @@ export default function EntityRiskPage() {
           </div>
           <p className="cv-muted cv-small" style={{ margin: 0 }}>
             Each alert adds points by severity (low 5, medium 15, high 30, critical 50), plus 10 for a tactic new in the last 24 h.
-            A [Risk] alert is raised when an entity crosses the threshold across two or more tactics.
+            The score ranks entities; it raises no alert of its own.
           </p>
         </section>
 

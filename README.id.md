@@ -270,8 +270,7 @@ tidak bisa begitu saja menghentikannya.
   yang sama dianggap normal.
 - **Risiko entitas** (`/entity-risk`): setiap alert menambah risiko ke host dan user-nya
   (menurut severity, plus bonus untuk setiap taktik MITRE baru, berkurang setengah setiap
-  24 jam). Entitas yang melewati `entity_risk_alert_threshold` (default 70) dengan dua taktik
-  atau lebih memicu satu alert `[Risk]`.
+  24 jam). Hanya peringkat: skor ini tidak membuat alert sendiri.
 - **Graf lateral movement** (`/lateral`): siapa menjangkau host mana, lewat apa (SSH, RDP, SMB,
   WinRM, RPC, network logon), dan sebagai siapa, dibangun dari login SSH, event Windows 4624,
   dan koneksi agen. Jalur baru, satu host yang menyebar ke banyak host, dan rantai

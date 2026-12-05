@@ -13,11 +13,9 @@ Every new alert, whatever produced it (Sigma rules, IOA chains, IoC matches, beh
 
 Deduplicated (same title within 30 min) and suppressed alerts add nothing. Users come from the alert's user or its `user.name` / `User` / `TargetUserName` field.
 
-## Risk-based alerts
+## No alert of its own
 
-When an entity reaches `entity_risk_alert_threshold` (platform setting, default 70) **and** shows at least two tactics in the last 24 h, one alert is raised:
-
-`[Risk] Host web-01: risk 100/100 across 3 tactics` — high (critical at 90+), tagged with those tactics, carrying the contributing alerts for the AI analyst. At most one per entity per 24 h; risk alerts add no risk themselves. They go through triage, SOAR and notifications like any alert.
+The score ranks hosts and users; it does not raise an alert. The alerts it adds up are already in the queue, and a `[Risk]` summary alert on top of them only doubled the noise. Earlier versions raised `[Risk] Host …: risk N/100 across N tactics` at `entity_risk_alert_threshold`; that setting is no longer read, and the `risk_alert_at` column stays empty.
 
 ## Where to see it
 

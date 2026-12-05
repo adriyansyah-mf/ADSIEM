@@ -265,8 +265,7 @@ cannot simply stop it.
   an external host, and a new listening port. First-seen findings start after `behavior_learning_hours` (default 72),
   and what several hosts of the group do counts as normal.
 - **Entity risk** (`/entity-risk`): every alert adds risk to its host and user (by severity,
-  plus a bonus per new MITRE tactic, halving every 24 h). An entity over
-  `entity_risk_alert_threshold` (default 70) with two or more tactics raises one `[Risk]` alert.
+  plus a bonus per new MITRE tactic, halving every 24 h). A ranking only: it raises no alert of its own.
 - **Lateral movement graph** (`/lateral`): who reaches which host, how (SSH, RDP, SMB, WinRM,
   RPC, network logon) and as whom, built from SSH logins, Windows 4624 and agent connections.
   New paths, one host fanning out to many, and `A → B → C` chains raise alerts.
