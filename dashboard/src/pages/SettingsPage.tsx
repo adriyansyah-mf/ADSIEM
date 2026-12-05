@@ -53,6 +53,11 @@ const SETTING_LABELS: Record<string, string> = {
   es_snapshot_retain_days: 'Elasticsearch Snapshots Kept (days)',
   redis_stream_maxlen: 'Log Queue Size (lines)',
   dlq_maxlen: 'Dead-Letter Queue Size (lines)',
+  ingest_batch_size: 'Ingest: Batch Size (lines)',
+  ingest_concurrency_min: 'Ingest: Min. Sources in Parallel',
+  ingest_concurrency_max: 'Ingest: Max. Sources in Parallel',
+  es_logs_replicas: 'Elasticsearch: Logs Index Replicas',
+  es_logs_refresh_seconds: 'Elasticsearch: Logs Refresh Interval (seconds)',
   smtp_enabled: 'Email Notifications',
   smtp_host: 'SMTP Host',
   smtp_port: 'SMTP Port',
@@ -120,6 +125,11 @@ const SETTING_HINTS: Record<string, string> = {
   es_snapshot_retain_days: 'Elasticsearch snapshots older than this are deleted. Applies within a day. The archive, not snapshots, is the long-term copy.',
   redis_stream_maxlen: 'Most log lines the Redis queue holds before the oldest are dropped. Applies within a minute. A bigger queue rides out longer outages but needs more Redis memory.',
   dlq_maxlen: 'Most log lines the dead-letter queue keeps for retry. Applies within a minute.',
+  ingest_batch_size: 'Most log lines one worker reads from the queue per batch (10–5000). Empty = the worker default (100). Raise to 500–1000 for high EPS. Applies within a minute.',
+  ingest_concurrency_min: 'Fewest log sources one worker processes at once (1–256). Empty = the worker default (4). Applies within a minute.',
+  ingest_concurrency_max: 'Most log sources one worker processes at once while the queue lags and the container has room (1–256). Empty = the worker default (16). More throughput needs more worker replicas or CPU as well. Applies within a minute.',
+  es_logs_replicas: 'Replica copies of the logs index (0–5). Empty = leave as is. Capped at data nodes − 1: a single-node install should use 0, otherwise the cluster stays yellow. Applies within 5 minutes.',
+  es_logs_refresh_seconds: 'How often new log lines become searchable (0–300 s, 0 = Elasticsearch default 1 s). Empty = leave as is. 30 cuts indexing load a lot at high EPS; searches see new lines that much later. Applies within 5 minutes.',
   smtp_enabled: 'Send email notifications for new alerts (true / false)',
   smtp_host: 'Hostname or IP of your SMTP server',
   smtp_port: 'SMTP port — typically 587 (STARTTLS) or 465 (SSL)',
@@ -455,7 +465,7 @@ function sectionOf(key: string): SectionKey {
   // case_ settings first: case_ioc_exclusions / case_ioc_window_days would match the intel regex (ioc_)
   if (/^case_/.test(key)) return 'detection'
   if (/(virustotal|malwarebazaar|abusech|abuseipdb|otx|urlhaus|phishtank|feed|threat|ioc_|ti_|web_block|malware_hash)/.test(key)) return 'intel'
-  if (/^(retention_|archive_|es_disk|es_snapshot|evidence_|storage|backup_|redis_|dlq_)/.test(key)) return 'data'
+  if (/^(retention_|archive_|es_disk|es_snapshot|es_logs_|ingest_|evidence_|storage|backup_|redis_|dlq_)/.test(key)) return 'data'
   if (/^(case_|bruteforce|agent_|retro_hunt|alert_|rule_|ueba|sigma)/.test(key)) return 'detection'
   return 'other'
 }

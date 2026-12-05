@@ -71,3 +71,20 @@ def test_stream_lag_reads_our_group():
         async def xinfo_groups(self, _key):
             return [{"name": "other", "lag": 9}, {"name": adaptive.REDIS_CONSUMER_GROUP, "lag": 4321}]
     assert asyncio.run(adaptive.stream_lag(R())) == 4321
+
+
+async def test_bounds_come_from_settings_with_env_defaults(monkeypatch):
+    values = {}
+
+    async def fake_int_setting(key, default, minimum=0):
+        value = values.get(key)
+        return value if value is not None and value >= minimum else default
+
+    monkeypatch.setattr(adaptive, "int_setting", fake_int_setting)
+    assert await adaptive.concurrency_bounds() == (adaptive.CONSUME_CONCURRENCY_MIN, adaptive.CONSUME_CONCURRENCY_MAX)
+    values.update(ingest_concurrency_min=8, ingest_concurrency_max=32)
+    assert await adaptive.concurrency_bounds() == (8, 32)
+    values.update(ingest_concurrency_min=40, ingest_concurrency_max=10_000)
+    assert await adaptive.concurrency_bounds() == (40, adaptive.CONCURRENCY_CAP)
+    values.update(ingest_concurrency_min=20, ingest_concurrency_max=10)  # min above max: both the max
+    assert await adaptive.concurrency_bounds() == (10, 10)
