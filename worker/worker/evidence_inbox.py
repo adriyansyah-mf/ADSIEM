@@ -15,11 +15,13 @@ carries references:
   consumer acks. A failure is counted in a fresh transaction with capped
   backoff; the 20th dead-letters the row and keeps its payload. Redis being
   down or full is not the event's fault: it is deferred without counting.
-- evidence_retention_once drops completed payloads after 7 days (releasing the
-  group budget in the same transaction) and completed receipts after 30.
+- evidence_retention_once drops completed payloads after PAYLOAD_RETENTION
+  (EVIDENCE_PAYLOAD_RETENTION_HOURS, 24 by default; releasing the group budget
+  in the same transaction) and completed receipts after 30 days.
   Pending and dead-letter rows never age out.
 - evidence_pressure_once releases completed payloads early, oldest first, when
-  a group's usage passes PRESSURE_HIGH of its budget. A completed payload is
+  a group's usage passes PRESSURE_HIGH of its budget (only when a budget is
+  set; EVIDENCE_GROUP_BUDGET_BYTES=0, the default, means no cap). A completed payload is
   already in Elasticsearch and nothing reads it again; holding it for a week
   made the budget a cap on a week of ingest, so one busy host filled it, every
   agent in the group got 429, and agents dropped events once their own
@@ -39,8 +41,8 @@ from sqlalchemy import delete, func, null, select, update
 from sqlalchemy.exc import DBAPIError
 
 from worker.settings_cache import int_setting
-from worker.config import (DISPATCH_MAX_BACKLOG, EVIDENCE_GROUP_BUDGET_BYTES, REDIS_CONSUMER_GROUP,
-                           REDIS_STREAM_KEY, REDIS_STREAM_MAXLEN)
+from worker.config import (DISPATCH_MAX_BACKLOG, EVIDENCE_GROUP_BUDGET_BYTES, EVIDENCE_PAYLOAD_RETENTION_HOURS,
+                           REDIS_CONSUMER_GROUP, REDIS_STREAM_KEY, REDIS_STREAM_MAXLEN)
 from worker.database import AsyncSessionLocal
 from worker.models import EvidenceGroupUsage, EvidenceInbox
 from worker.redis_client import get_redis
@@ -55,7 +57,9 @@ PROCESS_TIMEOUT_SECONDS = 60  # one processing attempt
 RETRY_CAP_SECONDS = 60
 TRANSIENT_RETRY_SECONDS = 30  # Redis down or full: try again, not counted as a failure
 MAX_FAILURES = 20
-PAYLOAD_RETENTION = timedelta(days=7)
+# Completed payloads are in Elasticsearch already and nothing reads them again;
+# keeping them longer only grows Postgres (there is no cap by default).
+PAYLOAD_RETENTION = timedelta(hours=EVIDENCE_PAYLOAD_RETENTION_HOURS)
 RECEIPT_RETENTION = timedelta(days=30)
 RETENTION_BATCH = 1000
 RETENTION_INTERVAL = 3600
@@ -282,7 +286,7 @@ async def _release_payloads(db, due) -> None:
 
 
 async def evidence_retention_once(now: datetime | None = None) -> int:
-    """Release completed payloads after 7 days (and their group budget), delete
+    """Release completed payloads after PAYLOAD_RETENTION (and their group budget), delete
     completed receipts after 30. Returns payloads released plus receipts deleted."""
     now = now or _now()
     async with AsyncSessionLocal() as db:
@@ -323,6 +327,8 @@ async def evidence_pressure_once(now: datetime | None = None, budget: int | None
     they alone fill the budget, the 429s are real back-pressure."""
     now = now or _now()
     budget = budget or EVIDENCE_GROUP_BUDGET_BYTES
+    if budget <= 0:
+        return 0  # no cap: nothing is ever turned away, so nothing to make room for
     async with AsyncSessionLocal() as db:
         groups = (await db.execute(
             select(EvidenceGroupUsage.group_id, EvidenceGroupUsage.payload_bytes)

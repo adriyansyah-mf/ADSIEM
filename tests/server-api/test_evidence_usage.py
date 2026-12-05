@@ -94,3 +94,21 @@ async def test_group_user_sees_only_their_group(make_client):
     async with await make_client('servers') as client:
         groups = (await client.get('/api/evidence/usage')).json()['groups']
     assert [g['group_id'] for g in groups] == ['servers']
+
+
+async def test_no_cap_is_never_full(make_client, monkeypatch):
+    monkeypatch.setattr(evidence.settings, 'EVIDENCE_GROUP_BUDGET_BYTES', 0)
+    async with await make_client(None) as client:
+        body = (await client.get('/api/evidence/usage')).json()
+    assert body['budget_bytes'] == 0
+    assert [(g['percent'], g['full']) for g in body['groups']] == [(0.0, False), (0.0, False)]
+
+
+def test_over_budget_only_with_a_cap(monkeypatch):
+    from app.core.config import Settings, settings
+    from app.services import evidence_inbox
+    assert Settings.model_fields['EVIDENCE_GROUP_BUDGET_BYTES'].default == 0
+    monkeypatch.setattr(settings, 'EVIDENCE_GROUP_BUDGET_BYTES', 0)
+    assert not evidence_inbox.over_budget(10 ** 15)
+    monkeypatch.setattr(settings, 'EVIDENCE_GROUP_BUDGET_BYTES', 100)
+    assert evidence_inbox.over_budget(101) and not evidence_inbox.over_budget(100)

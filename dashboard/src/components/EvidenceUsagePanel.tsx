@@ -30,8 +30,10 @@ export default function EvidenceUsagePanel() {
   return (
     <Panel title="Evidence storage per group">
       <p className="table-secondary evidence-usage__intro">
-        When a group reaches its budget, agents keep sending alerts but new evidence files are rejected (HTTP 429).
-        The budget is set by <code>EVIDENCE_GROUP_BUDGET_BYTES</code> on the server.
+        {usage.data?.budget_bytes === 0
+          ? <>Evidence is stored without a cap per group. Processed evidence is released from Postgres after a day.</>
+          : <>When a group reaches its budget, agents keep sending alerts but new evidence files are rejected (HTTP 429).
+            The budget is set by <code>EVIDENCE_GROUP_BUDGET_BYTES</code> on the server (0 = no cap).</>}
       </p>
       {usage.isPending ? <QueryState kind="loading" title="Loading evidence usage…" />
         : usage.isError ? <QueryState kind="error" title="Could not load evidence usage" onRetry={() => { void usage.refetch() }} />
@@ -48,10 +50,10 @@ export default function EvidenceUsagePanel() {
                     <span className="evidence-usage__track"><span className={`evidence-usage__fill ${group.percent >= 90 ? 'is-full' : group.percent >= 70 ? 'is-high' : ''}`}
                       style={{ width: `${group.percent}%` }} /></span>
                     <span className={group.full ? 'evidence-usage__full' : undefined}>
-                      {formatBytes(group.payload_bytes)} · {group.percent}%{group.full ? ' · full, new evidence rejected' : ''}</span>
+                      {formatBytes(group.payload_bytes)}{usage.data.budget_bytes === 0 ? '' : ` · ${group.percent}%`}{group.full ? ' · full, new evidence rejected' : ''}</span>
                   </div>
                 </td>
-                <td className="font-mono">{formatBytes(usage.data.budget_bytes)}</td>
+                <td className="font-mono">{usage.data.budget_bytes === 0 ? 'No cap' : formatBytes(usage.data.budget_bytes)}</td>
                 <td className="table-secondary">{group.top_hosts.length
                   ? group.top_hosts.map(host => `${host.hostname} (${formatBytes(host.payload_bytes)})`).join(', ') : '—'}</td>
               </tr>

@@ -177,7 +177,7 @@ services:
       # Durable agent evidence (docs/operations/agent-evidence-recovery.md):
       # enable here before any agent sets evidence.enabled.
       EVIDENCE_INGEST_ENABLED: ${EVIDENCE_INGEST_ENABLED:-false}
-      EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-1073741824}
+      EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-0}  # 0 = no cap, never 429
     volumes:
       - agent_packages:/app/packages:ro
       - ./mmdb:/app/mmdb:ro
@@ -224,7 +224,8 @@ services:
       REDIS_STREAM_KEY: ${REDIS_STREAM_KEY:-siem:logs}
       REDIS_CONSUMER_GROUP: ${REDIS_CONSUMER_GROUP:-siem-workers}
       EVIDENCE_DISPATCH_MAX_BACKLOG: ${EVIDENCE_DISPATCH_MAX_BACKLOG:-2000}
-      EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-1073741824}  # same as server-api: early release of completed payloads
+      EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-0}  # same as server-api; 0 = no cap
+      EVIDENCE_PAYLOAD_RETENTION_HOURS: ${EVIDENCE_PAYLOAD_RETENTION_HOURS:-24}
       DECODERS_DIR: /app/decoders
       RULES_DIR: /app/rules
       LOG_LEVEL: ${LOG_LEVEL:-info}

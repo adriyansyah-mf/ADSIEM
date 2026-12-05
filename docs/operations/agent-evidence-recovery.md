@@ -37,17 +37,20 @@ This runbook is for when it does.
    - Agents page, Evidence delivery: every canary `Healthy`; investigate
      `Backlogged`, `Blocked`, `Degraded`, `Stale`.
    - Server inbox per agent: `processing` drains, `failed` stays 0.
-   - Server budget: `SELECT group_id, payload_bytes FROM evidence_group_usage`
-     well under `EVIDENCE_GROUP_BUDGET_BYTES` (1 GiB per group). Completed
-     payloads are released after 7 days, or earlier, oldest first, once a
-     group passes 80% of the budget (`evidence_pressure_released` in the
-     worker log). The worker reads the same `EVIDENCE_GROUP_BUDGET_BYTES`, so
-     set it for both services. A group that stays full
-     (`evidence_group_budget_pressure`) holds that much *undelivered*
-     evidence: the workers are behind, or the budget is too small for the
-     backlog. Agents of that group get 429, and an agent whose own journal
-     fills drops events; `rule-siem-agent-evidence-blocked` alerts on both
-     (`backlogged`, `journal_full`).
+   - Server storage: `SELECT group_id, payload_bytes FROM evidence_group_usage`.
+     There is **no cap by default** (`EVIDENCE_GROUP_BUDGET_BYTES=0`): the
+     server never turns evidence away. Processed payloads are dropped from
+     Postgres after `EVIDENCE_PAYLOAD_RETENTION_HOURS` (24), so this holds
+     about a day of evidence plus whatever the workers have not processed
+     yet. Watch Postgres disk instead.
+     A cap is possible (set `EVIDENCE_GROUP_BUDGET_BYTES` for server-api and
+     the worker), but a full group answers 429, its agents fall behind and an
+     agent whose own journal fills drops events. Above 80% of a cap the
+     worker releases processed payloads early (`evidence_pressure_released`);
+     a group still full after that (`evidence_group_budget_pressure`) holds
+     that much undelivered evidence. `rule-siem-agent-evidence-blocked`
+     alerts on agents that fall behind or drop events (`backlogged`,
+     `journal_full`).
    - Local budget: health `queued_bytes` well under `evidence.max_bytes`.
    - Latency: alert time minus event `collected_at` comparable to legacy mode.
    - Detection parity: the same rules fire as on legacy agents.

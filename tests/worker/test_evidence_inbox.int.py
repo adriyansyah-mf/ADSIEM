@@ -309,7 +309,7 @@ async def test_busy_and_missing_references(env):
 
 async def test_retention_releases_payloads_then_receipts(env):
     t = now()
-    fresh = (await seed(env, status="completed", completed_at=t - timedelta(days=1)))[0]
+    fresh = (await seed(env, status="completed", completed_at=t - ei.PAYLOAD_RETENTION + timedelta(hours=1)))[0]
     aged = (await seed(env, status="completed", completed_at=t - timedelta(days=8)))[0]
     old = (await seed(env, status="completed", completed_at=t - timedelta(days=31)))[0]
     pending = (await seed(env, received_at=t - timedelta(days=40)))[0]
@@ -329,10 +329,18 @@ async def test_retention_releases_payloads_then_receipts(env):
         assert await db.scalar(text("SELECT count(*) FROM evidence_inbox WHERE payload = 'null'::jsonb")) == 0
 
     assert await ei.evidence_retention_once(t) == 0  # idempotent: nothing released twice
-    # 23 days on: the aged receipt is 31 days old (deleted), the fresh payload 24 days (released)
+    # 23 days on: the aged receipt is 31 days old (deleted), the fresh payload ~23 days (released)
     assert await ei.evidence_retention_once(t + timedelta(days=23)) == 2
     assert await get(env, aged.receipt_id) is None
     assert (await get(env, fresh.receipt_id)).payload is None
+
+
+async def test_no_budget_means_no_pressure_release(env, monkeypatch):
+    monkeypatch.setattr(ei, "EVIDENCE_GROUP_BUDGET_BYTES", 0)
+    t = now()
+    row = (await seed(env, status="completed", completed_at=t - timedelta(hours=2)))[0]
+    assert await ei.evidence_pressure_once(t) == 0
+    assert (await get(env, row.receipt_id)).payload is not None
 
 
 async def test_budget_pressure_releases_oldest_completed_payloads_early(env, monkeypatch):
