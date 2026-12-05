@@ -10,9 +10,9 @@ carries references:
   and the resend interval doubles per dispatch: resending every minute into a
   stream the workers could not keep up with filled Redis to maxmemory with
   copies of the same references.
-- process_reference locks the row, reads the authoritative payload, runs the
-  normal pipeline with a stable document id, and commits completion before the
-  consumer acks. A failure is counted in a fresh transaction with capped
+- process_references locks a host's rows together, reads the authoritative
+  payloads, runs the normal pipeline in order with stable document ids, writes
+  them with one _bulk request and commits completion before the consumer acks. A failure is counted in a fresh transaction with capped
   backoff; the 20th dead-letters the row and keeps its payload. Redis being
   down or full is not the event's fault: it is deferred without counting.
 - evidence_retention_once drops completed payloads after PAYLOAD_RETENTION
@@ -174,67 +174,142 @@ async def dispatch_once(now: datetime | None = None) -> int:
     return len(rows)
 
 
-async def _lock_row(db, receipt_id: uuid.UUID) -> tuple[EvidenceInbox | None, str | None]:
-    for _ in range(BUSY_RETRIES):
-        row = (await db.execute(
-            select(EvidenceInbox).where(EvidenceInbox.receipt_id == receipt_id)
+async def _lock_rows(db, receipt_ids: list[uuid.UUID]) -> tuple[dict, dict]:
+    """Lock the rows of receipt_ids (skip_locked). Returns ({receipt_id: row},
+    {receipt_id: outcome}) where outcome is missing or busy. While nothing could be
+    locked yet, waits for busy rows like a single reference always did."""
+    rows: dict[uuid.UUID, EvidenceInbox] = {}
+    wanted = list(receipt_ids)
+    for attempt in range(BUSY_RETRIES):
+        found = (await db.execute(
+            select(EvidenceInbox).where(EvidenceInbox.receipt_id.in_(wanted))
             .with_for_update(skip_locked=True).execution_options(populate_existing=True)
-        )).scalar_one_or_none()
-        if row is not None:
-            return row, None
-        exists = await db.scalar(select(func.count()).where(EvidenceInbox.receipt_id == receipt_id))
-        if not exists:
-            return None, "missing"
+        )).scalars().all()
+        rows.update((row.receipt_id, row) for row in found)
+        wanted = [rid for rid in wanted if rid not in rows]
+        if not wanted:
+            break
+        existing = set((await db.execute(
+            select(EvidenceInbox.receipt_id).where(EvidenceInbox.receipt_id.in_(wanted))
+        )).scalars().all())
+        others = {rid: "missing" for rid in wanted if rid not in existing}
+        wanted = [rid for rid in wanted if rid in existing]
+        if not wanted:
+            return rows, others
+        if rows or attempt == BUSY_RETRIES - 1:
+            # holding other rows: do not sleep on their locks; the dispatcher resends
+            return rows, {**others, **{rid: "busy" for rid in wanted}}
         await asyncio.sleep(BUSY_WAIT_SECONDS)
-    return None, "busy"
+    return rows, {}
 
 
 async def process_reference(receipt_id: uuid.UUID, state: dict, now: datetime | None = None) -> str:
     """Process one inbox reference. Returns completed, duplicate, busy, deferred,
     dead_letter or missing; every outcome is safe to ack."""
+    return (await process_references([receipt_id], state, now))[receipt_id]
+
+
+async def process_references(receipt_ids: list[uuid.UUID], state: dict,
+                             now: datetime | None = None) -> dict[uuid.UUID, str]:
+    """Process inbox references of one host, in order, in one transaction: lock
+    the rows together, detect each line in turn, write the documents with one
+    _bulk request and commit every completion at once. Per event this used to
+    be a transaction and a single-document PUT, each with its own fsync, which
+    capped one host at a few dozen events a second.
+
+    Returns {receipt_id: outcome} (see process_reference). A line that fails,
+    in detection or in Elasticsearch, is counted on its own row after the
+    commit; the others complete."""
     from worker import consumer  # consumer routes references here
 
     now = now or _now()
+    ordered = list(dict.fromkeys(receipt_ids))
+    if not ordered:
+        return {}
+    outcomes: dict[uuid.UUID, str] = {}
+    failures: dict[uuid.UUID, BaseException] = {}
     async with AsyncSessionLocal() as db:
-        row, outcome = await _lock_row(db, receipt_id)
-        if row is None:
-            return outcome
-        if row.status == "completed":
-            return "duplicate"
-        if row.status == "dead_letter":
-            return "dead_letter"
-        if row.payload is None:
-            return "missing"
-        if row.next_attempt_at > now:
-            return "deferred"
+        rows, outcomes = await _lock_rows(db, ordered)
+        done: list[EvidenceInbox] = []
+        indexed: list[tuple[EvidenceInbox, uuid.UUID, dict]] = []
+        for receipt_id in ordered:
+            row = rows.get(receipt_id)
+            if row is None:
+                continue
+            if row.status == "completed":
+                outcomes[receipt_id] = "duplicate"
+                continue
+            if row.status == "dead_letter":
+                outcomes[receipt_id] = "dead_letter"
+                continue
+            if row.payload is None:
+                outcomes[receipt_id] = "missing"
+                continue
+            if row.next_attempt_at > now:
+                outcomes[receipt_id] = "deferred"
+                continue
+            envelope = json.loads(row.payload)
+            data = {
+                "agent_id": str(row.agent_id),
+                "log_type": envelope.get("log_type", ""),
+                "raw_message": envelope.get("raw_message", ""),
+                "location": envelope.get("location", ""),
+                "hostname": row.hostname,  # snapshot at acceptance, like the legacy stream entry
+                "group_id": row.group_id,
+                "received_at": row.collected_at.isoformat(),  # original collection time
+            }
+            try:
+                result = await asyncio.wait_for(
+                    consumer.process_message(data, state["dec_engine"], state["sig_engine"],
+                                             event_id=evidence_event_id(row.agent_id, row.event_id),
+                                             defer_index=True),
+                    PROCESS_TIMEOUT_SECONDS,
+                )
+            except asyncio.CancelledError:
+                await db.rollback()  # shutdown: not a failed attempt; the rows stay due
+                raise
+            except Exception as exc:
+                failures[receipt_id] = exc
+                continue
+            if result is None:  # empty line: nothing to index
+                done.append(row)
+            else:
+                indexed.append((row, *result))
 
-        envelope = json.loads(row.payload)
-        data = {
-            "agent_id": str(row.agent_id),
-            "log_type": envelope.get("log_type", ""),
-            "raw_message": envelope.get("raw_message", ""),
-            "location": envelope.get("location", ""),
-            "hostname": row.hostname,  # snapshot at acceptance, like the legacy stream entry
-            "group_id": row.group_id,
-            "received_at": row.collected_at.isoformat(),  # original collection time
-        }
+        if indexed:
+            try:
+                rejected = await consumer.bulk_index_items([(str(eid), doc) for _r, eid, doc in indexed])
+                request_error = None
+            except Exception as exc:  # noqa: BLE001 — Elasticsearch down: every line retries
+                rejected, request_error = {}, exc
+            for position, (row, event_id, _doc) in enumerate(indexed):
+                error = request_error or rejected.get(position)
+                if error is None:
+                    done.append(row)
+                    continue
+                await consumer._mark_detected(event_id)  # the retry only indexes it
+                cause = error if isinstance(error, BaseException) else consumer._bulk_item_error(error)
+                failed = consumer.IndexFailed(event_id)
+                failed.__cause__ = cause
+                failures[row.receipt_id] = failed
+
+        completed_at = _now()
+        for row in done:
+            row.status = "completed"
+            row.completed_at = completed_at
+            row.last_error = None
+            outcomes[row.receipt_id] = "completed"
         try:
-            await asyncio.wait_for(
-                consumer.process_message(data, state["dec_engine"], state["sig_engine"],
-                                         event_id=evidence_event_id(row.agent_id, row.event_id)),
-                PROCESS_TIMEOUT_SECONDS,
-            )
-        except asyncio.CancelledError:
-            await db.rollback()  # shutdown: not a failed attempt; the row stays due
+            await db.commit()
+        except BaseException:
+            # detection already ran for these: a redelivery must only index them
+            for row, event_id, _doc in indexed:
+                if row in done:
+                    await consumer._mark_detected(event_id)
             raise
-        except Exception as exc:
-            await db.rollback()
-            return await _record_failure(receipt_id, exc)
-        row.status = "completed"
-        row.completed_at = _now()
-        row.last_error = None
-        await db.commit()
-    return "completed"
+    for receipt_id, exc in failures.items():  # after the commit released the row locks
+        outcomes[receipt_id] = await _record_failure(receipt_id, exc)
+    return {rid: outcomes[rid] for rid in receipt_ids}
 
 
 async def _record_failure(receipt_id: uuid.UUID, exc: BaseException) -> str:
