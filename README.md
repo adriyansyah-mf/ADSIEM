@@ -10,7 +10,7 @@ React dashboard, without Splunk/QRadar-scale infrastructure or licensing.
 
 | | |
 |---|---|
-| Endpoint agent | Go, Linux (eBPF) + Windows (ETW), current release **agent-v1.36.0**, group-managed config, signed self-update, USB storage control |
+| Endpoint agent | Go, Linux (eBPF) + Windows (ETW), current release **agent-v1.38.0**, group-managed config, signed self-update, USB storage control |
 | Detection content | **259** Sigma rules in 250 files (13 for OT/ICS, 10 for Active Directory attacks), **141** decoders, 7 built-in + 14 community YARA sets, SigmaHQ importer, retro-hunt over stored logs |
 | OT / ICS | Modbus/TCP and DNP3 decoded from Suricata; MITRE ATT&CK for ICS rules for PLC programming, stop/restart, listen-only, scans, internet exposure |
 | Behaviour analytics | Host baselines (rare parent → child, rare new executables, beaconing), UEBA for users, IPs, hosts and processes, entity risk scoring, lateral movement graph |
@@ -140,7 +140,7 @@ flowchart LR
 through pull requests gated by CI: about 1,350 Python test functions (206 files) and 1,100 Go
 test functions (272 files), including evidence-durability and agent self-update acceptance
 tests. Agents are released from `agent-vX.Y.Z` tags as signed `.deb`, `.rpm`, `.msi` and
-`.zip` packages; the current release is **agent-v1.36.0**. The server keeps accepting older
+`.zip` packages; the current release is **agent-v1.38.0**. The server keeps accepting older
 agents, so a fleet can be updated in stages.
 
 **Reporting a vulnerability.** Please do not open a public issue for a security problem.
@@ -659,8 +659,8 @@ host is the dashboard's deploy command; the options below cover doing it by hand
 package from this server, installs it, enrolls the agent and starts it:
 
 ```bash
-curl -fsSLo /tmp/siem-agent_1.36.0_amd64.deb 'https://siem.example.com/api/agents/packages/siem-agent_1.36.0_amd64.deb' \
-  && sudo SIEM_SERVER_URL='https://siem.example.com' SIEM_ENROLLMENT_KEY='<key>' dpkg -i /tmp/siem-agent_1.36.0_amd64.deb
+curl -fsSLo /tmp/siem-agent_1.38.0_amd64.deb 'https://siem.example.com/api/agents/packages/siem-agent_1.38.0_amd64.deb' \
+  && sudo SIEM_SERVER_URL='https://siem.example.com' SIEM_ENROLLMENT_KEY='<key>' dpkg -i /tmp/siem-agent_1.38.0_amd64.deb
 ```
 
 The RPM command is the same with `rpm -Uvh`. On Windows, an elevated PowerShell
@@ -690,7 +690,7 @@ This stops anyone holding a key from taking over a live agent by reporting its h
 The platform builds the packages on every stack start: the `package-builder` service
 runs the same scripts as the release, at the version in `agent/VERSION`. The dashboard
 serves them, and so does each tagged GitHub release
-(`.github/workflows/agent-release.yml`, triggered by a tag like `agent-v1.36.0`).
+(`.github/workflows/agent-release.yml`, triggered by a tag like `agent-v1.38.0`).
 
 ```bash
 sudo dpkg -i siem-agent_<version>_amd64.deb          # or: sudo rpm -Uvh siem-agent-<version>-1.x86_64.rpm
