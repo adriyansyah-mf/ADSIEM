@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,11 @@ type batchHandler func(events []Envelope) (int, []batchResult)
 // newBatchFixture is newSenderFixture with n events and a server that answers
 // the batch endpoint through h; any request elsewhere fails the test.
 func newBatchFixture(t *testing.T, n int, h batchHandler) (*Sender, *Journal, []string, *atomic.Int32) {
+	t.Helper()
+	return newBatchFixtureWith(t, journalOptions(t), n, h)
+}
+
+func newBatchFixtureWith(t *testing.T, o Options, n int, h batchHandler) (*Sender, *Journal, []string, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +44,7 @@ func newBatchFixture(t *testing.T, n int, h batchHandler) (*Sender, *Journal, []
 		}
 	}))
 	t.Cleanup(s.Close)
-	j := openJournal(t, journalOptions(t))
+	j := openJournal(t, o)
 	ids := make([]string, n)
 	for i := range ids {
 		e := journalEvent(t, j.options)
@@ -243,5 +249,32 @@ func TestBatchSenderNarrowsWhenTheControlReserveCannotHoldABatch(t *testing.T) {
 	idle(t, j)
 	if calls.Load() < 2 {
 		t.Fatalf("delivered in %d request(s): the batch was never narrowed", calls.Load())
+	}
+}
+
+// With the default journal sizes a backlog goes out in batches as large as
+// the server advertises, up to 500 events: never more than it accepts.
+func TestBatchSenderFillsTheAdvertisedBatch(t *testing.T) {
+	o := journalOptions(t)
+	o.MaxBytes, o.SegmentBytes, o.ReservedBytes = 64<<20, 16<<20, 16<<20 // agent defaults (max 1 GiB)
+	for _, tc := range []struct{ advertised, want int }{{500, 500}, {300, 300}, {1000, 500}} {
+		var sizes []int
+		sender, j, _, _ := newBatchFixtureWith(t, o, 1200, func(events []Envelope) (int, []batchResult) {
+			sizes = append(sizes, len(events))
+			return acceptAll(events)
+		})
+		sender.BatchMax = func() int { return tc.advertised }
+		for i := 0; i < 20; i++ {
+			if err := sender.Step(context.Background(), time.Now().UTC()); errors.Is(err, ErrIdle) {
+				break
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		idle(t, j)
+		if sizes[0] != tc.want {
+			t.Fatalf("advertised %d: first batch %d events, want %d (all: %v)", tc.advertised, sizes[0], tc.want, sizes)
+		}
+		o.Dir = filepath.Join(t.TempDir(), "journal")
 	}
 }
