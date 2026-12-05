@@ -39,8 +39,15 @@ This runbook is for when it does.
    - Server inbox per agent: `processing` drains, `failed` stays 0.
    - Server budget: `SELECT group_id, payload_bytes FROM evidence_group_usage`
      well under `EVIDENCE_GROUP_BUDGET_BYTES` (1 GiB per group). Completed
-     payloads are released after 7 days, so the budget must cover a week of
-     evidence; raise it or the 429s will block agents.
+     payloads are released after 7 days, or earlier, oldest first, once a
+     group passes 80% of the budget (`evidence_pressure_released` in the
+     worker log). The worker reads the same `EVIDENCE_GROUP_BUDGET_BYTES`, so
+     set it for both services. A group that stays full
+     (`evidence_group_budget_pressure`) holds that much *undelivered*
+     evidence: the workers are behind, or the budget is too small for the
+     backlog. Agents of that group get 429, and an agent whose own journal
+     fills drops events; `rule-siem-agent-evidence-blocked` alerts on both
+     (`backlogged`, `journal_full`).
    - Local budget: health `queued_bytes` well under `evidence.max_bytes`.
    - Latency: alert time minus event `collected_at` comparable to legacy mode.
    - Detection parity: the same rules fire as on legacy agents.

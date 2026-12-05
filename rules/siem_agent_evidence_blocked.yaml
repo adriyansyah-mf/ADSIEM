@@ -1,10 +1,14 @@
 title: SIEM Agent Evidence Delivery Blocked
 id: rule-siem-agent-evidence-blocked
 description: >-
-  A durable-evidence agent still heartbeats but ships no events: its evidence
-  journal cannot be used (journal_unavailable, storage_failure: every
-  collector waits on it) or its sender has been blocked for 5 minutes or more.
-  The host is unmonitored until it is fixed. Check the agent log for
+  A durable-evidence agent still heartbeats but its events do not arrive in
+  time: its evidence journal cannot be used (journal_unavailable,
+  storage_failure: every collector waits on it), its sender has been blocked
+  for 5 minutes or more, its journal is full and it is dropping events
+  (journal_full, see known_loss), or its oldest queued event is more than an
+  hour old (backlogged; sender_reason status_429 usually means the server's
+  evidence budget for the group is full, see GET /api/evidence/usage).
+  Detection on the host is late or blind until it is fixed. Check the agent log for
   "durable evidence journal unavailable" and the journal directory owner
   (docs/operations/agent-evidence-recovery.md). Tampering with the journal
   directory produces the same picture (T1562.001).

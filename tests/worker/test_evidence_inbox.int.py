@@ -335,6 +335,41 @@ async def test_retention_releases_payloads_then_receipts(env):
     assert (await get(env, fresh.receipt_id)).payload is None
 
 
+async def test_budget_pressure_releases_oldest_completed_payloads_early(env, monkeypatch):
+    """A week of completed payloads filled a 4 GiB group budget in production:
+    every agent of the group got 429 and one dropped 3.7M events. Completed
+    payloads are already indexed, so they are released early, oldest first,
+    once usage passes PRESSURE_HIGH; pending and dead-letter ones never are."""
+    monkeypatch.setattr(ei, "_pressure_floor", {})
+    t = now()
+    oldest = (await seed(env, status="completed", completed_at=t - timedelta(days=2)))[0]
+    older = (await seed(env, status="completed", completed_at=t - timedelta(days=1)))[0]
+    newest = (await seed(env, status="completed", completed_at=t - timedelta(minutes=1)))[0]  # too fresh
+    pending = (await seed(env, received_at=t - timedelta(days=3)))[0]
+    dead = (await seed(env, status="dead_letter", received_at=t - timedelta(days=3)))[0]
+    async with env.sessions() as db:
+        used = (await db.get(EvidenceGroupUsage, "g1")).payload_bytes
+
+    # under PRESSURE_HIGH: nothing happens
+    assert await ei.evidence_pressure_once(t, budget=used * 2) == 0
+    assert (await get(env, oldest.receipt_id)).payload is not None
+
+    # full: every completed payload older than PRESSURE_MIN_AGE goes, oldest first
+    assert await ei.evidence_pressure_once(t, budget=used) == 2
+    assert (await get(env, oldest.receipt_id)).payload is None
+    assert (await get(env, older.receipt_id)).payload is None
+    assert (await get(env, newest.receipt_id)).payload is not None
+    assert (await get(env, pending.receipt_id)).payload is not None
+    assert (await get(env, dead.receipt_id)).payload is not None
+    async with env.sessions() as db:
+        after = (await db.get(EvidenceGroupUsage, "g1")).payload_bytes
+    assert after == used - oldest.payload_bytes - older.payload_bytes
+    assert (await get(env, oldest.receipt_id)).status == "completed"  # the receipt stays
+
+    # what is left is fresh, pending or dead-letter: nothing more to release
+    assert await ei.evidence_pressure_once(t, budget=1) == 0
+
+
 @pytest.mark.skipif(not os.environ.get("TEST_REDIS_URL"), reason="needs TEST_REDIS_URL")
 async def test_dispatch_to_a_real_stream(env, monkeypatch):
     import redis.asyncio as aioredis
