@@ -50,7 +50,13 @@ _NUMBER_RANGES.update({
     "retention_netflow_days": (0, _DAYS_MAX), "netflow_exfil_mb": (0, 10_000_000),
     "netflow_scan_ports": (0, 65535), "netflow_sweep_hosts": (0, 1_000_000),
     "netflow_silent_minutes": (0, 7 * 24 * 60), "netflow_beacon_events": (0, 360),
+    # ingest throughput (worker consumer.py, adaptive.py, es_index_tuning.py)
+    "ingest_batch_size": (10, 5000), "ingest_concurrency_min": (1, 256), "ingest_concurrency_max": (1, 256),
+    "es_logs_replicas": (0, 5), "es_logs_refresh_seconds": (0, 300),
 })
+# these may also be empty: the worker then keeps its env default or leaves the index as it is
+_OPTIONAL_NUMBER_KEYS = ("ingest_batch_size", "ingest_concurrency_min", "ingest_concurrency_max",
+                         "es_logs_replicas", "es_logs_refresh_seconds")
 _BOOLEAN_KEYS = ("case_auto_assign", "netflow_detection_enabled", "netflow_ioc_alerts")
 _NETWORK_LIST_KEYS = ("netflow_internal_networks", "netflow_beacon_ignore")
 _ASN_LIST_KEYS = ("netflow_beacon_ignore",)   # also take AS numbers ("AS40934")
@@ -101,7 +107,9 @@ async def update_setting(
     if key in _NUMBER_RANGES:
         low, high = _NUMBER_RANGES[key]
         body.value = (body.value or "").strip()
-        if not body.value.isdigit() or not low <= int(body.value) <= high:
+        if body.value == "" and key in _OPTIONAL_NUMBER_KEYS:
+            pass
+        elif not body.value.isdigit() or not low <= int(body.value) <= high:
             raise HTTPException(status_code=422, detail=f"{key} must be a whole number from {low} to {high}")
     setting.value = body.value
     setting.updated_by = current_user.id

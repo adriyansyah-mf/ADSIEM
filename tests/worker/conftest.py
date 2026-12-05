@@ -16,7 +16,7 @@ def pytest_configure(config):
 
 @pytest.fixture(autouse=True)
 def _no_live_int_settings(monkeypatch):
-    """consumer and evidence_inbox read whole-number settings from Postgres through the
+    """consumer, evidence_inbox and adaptive read whole-number settings from Postgres through the
     worker's global engine. A pooled connection opened on one test's event loop then
     breaks the next integration test ("attached to a different loop"). Unit tests use
     the defaults, so stub the reads for any module that is already loaded."""
@@ -25,6 +25,6 @@ def _no_live_int_settings(monkeypatch):
     async def default(key, default, minimum=0):
         return default
 
-    for name in ("worker.consumer", "worker.evidence_inbox"):
+    for name in ("worker.consumer", "worker.evidence_inbox", "worker.adaptive"):
         if name in sys.modules:
             monkeypatch.setattr(sys.modules[name], "int_setting", default)

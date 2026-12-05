@@ -39,6 +39,10 @@ sigma_matches   = Counter("siem_sigma_matches_total", "Sigma rule matches", ["ru
 dlq_dropped     = Counter("siem_dlq_dropped_total", "Log lines dropped after DLQ_MAX_ATTEMPTS failures")
 
 DLQ_KEY = f"{REDIS_STREAM_KEY}:failed"
+# Settings > Data & retention: ingest_batch_size (empty = CONSUME_BATCH). Capped so a
+# typo cannot make one read pull a huge slice of the stream into memory.
+BATCH_MAX = 5000
+CONSUME_BLOCK_MS = 5000  # under redis_client.MAX_BLOCK_SECONDS
 DLQ_ATTEMPTS_FIELD = "_dlq_attempts"
 # A line whose detection ran but whose Elasticsearch write failed carries its
 # event_id into the DLQ, so the retry indexes the same document the alerts
@@ -422,9 +426,10 @@ async def consume_loop(state: dict) -> None:
             # enough entries that there are groups to fill it
             concurrency = state.get("concurrency", CONSUME_CONCURRENCY)
             limit = asyncio.Semaphore(concurrency)
+            batch = min(await int_setting("ingest_batch_size", CONSUME_BATCH, minimum=1), BATCH_MAX)
             messages = await redis.xreadgroup(
                 REDIS_CONSUMER_GROUP, CONSUMER_NAME,
-                {REDIS_STREAM_KEY: ">"}, count=max(CONSUME_BATCH, concurrency * 12), block=5000
+                {REDIS_STREAM_KEY: ">"}, count=max(batch, concurrency * 12), block=CONSUME_BLOCK_MS
             )
             if not messages:
                 continue

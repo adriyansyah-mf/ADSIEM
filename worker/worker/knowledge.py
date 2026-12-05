@@ -17,6 +17,7 @@ import asyncio
 import io
 import json
 import re
+import time
 import zipfile
 from datetime import datetime, timezone
 
@@ -271,14 +272,17 @@ async def knowledge_loop() -> None:
 async def _wait_for_work() -> None:
     """Until server-api saves an article (it pushes to INDEX_QUEUE) or LOOP_INTERVAL
     passes; the periodic pass also recovers anything a lost push missed."""
-    from worker.redis_client import get_redis
+    from worker.redis_client import MAX_BLOCK_SECONDS, get_redis
+    deadline = time.monotonic() + LOOP_INTERVAL
     try:
         redis = await get_redis()
-        if await redis.blpop(INDEX_QUEUE, timeout=LOOP_INTERVAL):
-            await redis.delete(INDEX_QUEUE)  # one pass indexes every pending entry
-            return
+        # in slices: one blocking read must end well inside the client's socket timeout
+        while (left := deadline - time.monotonic()) > 0:
+            if await redis.blpop(INDEX_QUEUE, timeout=max(1, min(MAX_BLOCK_SECONDS, int(left)))):
+                await redis.delete(INDEX_QUEUE)  # one pass indexes every pending entry
+                return
     except Exception:  # noqa: BLE001 — no Redis: fall back to polling
-        await asyncio.sleep(LOOP_INTERVAL)
+        await asyncio.sleep(max(0.0, deadline - time.monotonic()))
 
 
 # ─── Triage hook ─────────────────────────────────────────────────

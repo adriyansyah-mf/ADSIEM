@@ -17,11 +17,13 @@ from worker.config import (
     LAG_HIGH, LAG_LOW, REDIS_CONSUMER_GROUP, REDIS_STREAM_KEY,
 )
 from worker.redis_client import get_redis
+from worker.settings_cache import int_setting
 
 log = structlog.get_logger()
 
 concurrency_gauge = Gauge("siem_consume_concurrency", "Source groups processed at once")
 
+CONCURRENCY_CAP = 256  # Settings > Data & retention: ingest_concurrency_min / _max
 CPU_BUSY = 0.85   # of the container's CPU limit
 MEM_HIGH = 0.80   # stop climbing
 MEM_CRITICAL = 0.90  # back off
@@ -103,6 +105,14 @@ async def stream_lag(redis) -> int:
     return 0
 
 
+async def concurrency_bounds() -> tuple[int, int]:
+    """(lo, hi) from Settings (empty = the CONSUME_CONCURRENCY_MIN/MAX env defaults).
+    A minimum above the maximum is read as both being the maximum."""
+    lo = min(await int_setting("ingest_concurrency_min", CONSUME_CONCURRENCY_MIN, minimum=1), CONCURRENCY_CAP)
+    hi = min(await int_setting("ingest_concurrency_max", CONSUME_CONCURRENCY_MAX, minimum=1), CONCURRENCY_CAP)
+    return min(lo, hi), hi
+
+
 async def adaptive_loop(state: dict) -> None:
     state.setdefault("concurrency", CONSUME_CONCURRENCY)
     concurrency_gauge.set(state["concurrency"])
@@ -116,8 +126,10 @@ async def adaptive_loop(state: dict) -> None:
             log.warning("adaptive_lag_failed", error=str(exc))
             continue
         cpu_frac, mem_frac = cpu.fraction(), memory_fraction()
+        lo, hi = await concurrency_bounds()
         current = state["concurrency"]
-        new = next_concurrency(current, lag, cpu_frac, mem_frac)
+        # a changed setting applies at once: clamp first, then adapt inside the bounds
+        new = next_concurrency(min(max(current, lo), hi), lag, cpu_frac, mem_frac, lo=lo, hi=hi)
         if new != current:
             state["concurrency"] = new
             concurrency_gauge.set(new)

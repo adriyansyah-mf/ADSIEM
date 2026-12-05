@@ -59,3 +59,25 @@ async def test_infrastructure_numbers_have_a_floor(key, value):
     with pytest.raises(HTTPException):
         await update_setting(key, SettingUpdate(value=value), BackgroundTasks(), _DB(row), SimpleNamespace(id=None))
     assert row.value == "20"
+
+
+@pytest.mark.parametrize("key,value,stored", [
+    ("ingest_batch_size", "500", "500"), ("ingest_batch_size", " ", ""), ("ingest_concurrency_max", "32", "32"),
+    ("ingest_concurrency_min", "", ""), ("es_logs_replicas", "0", "0"), ("es_logs_refresh_seconds", "30", "30"),
+    ("es_logs_refresh_seconds", "", ""),
+])
+async def test_ingest_tuning_accepts_range_or_empty(key, value, stored):
+    """Empty means "worker default / leave the index as it is"."""
+    row = _row(key, "7")
+    await update_setting(key, SettingUpdate(value=value), BackgroundTasks(), _DB(row), SimpleNamespace(id=None))
+    assert row.value == stored
+
+
+@pytest.mark.parametrize("key,value", [("ingest_batch_size", "5"), ("ingest_batch_size", "5001"),
+                                       ("ingest_concurrency_max", "0"), ("es_logs_replicas", "6"),
+                                       ("es_logs_refresh_seconds", "1m")])
+async def test_ingest_tuning_refuses_out_of_range(key, value):
+    row = _row(key, "7")
+    with pytest.raises(HTTPException):
+        await update_setting(key, SettingUpdate(value=value), BackgroundTasks(), _DB(row), SimpleNamespace(id=None))
+    assert row.value == "7"
