@@ -149,7 +149,9 @@ async def test_batch_rows_match_single_event_acceptance(enabled):
     assert again.json()["status"] == "duplicate" and again.json()["receipt_id"] == results[1]["receipt_id"]
     rows = {row.event_id.hex: row for row in await inbox_rows(enabled)}
     a, b = rows[single["event_id"].replace("-", "")], rows[batched["event_id"].replace("-", "")]
-    assert a.payload_bytes == b.payload_bytes and a.status == b.status == "pending"
+    assert a.status == "pending", (a.status, a.payload_bytes, b.status, b.payload_bytes)
+    assert b.status == "pending", (a.status, a.payload_bytes, b.status, b.payload_bytes)
+    assert a.payload_bytes == b.payload_bytes, (a.payload_bytes, b.payload_bytes)
     assert b.received_at is not None and b.next_dispatch_at is not None
     async with enabled.sessions() as db:
         usage = await db.get(models.EvidenceGroupUsage, a.group_id)
