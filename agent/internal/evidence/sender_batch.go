@@ -17,8 +17,11 @@ const BatchPath = "/api/ingest/v2/logs"
 
 const (
 	// One request carries at most this many events and journal bytes; the
-	// server refuses bodies over 4 MiB, and one event is at most 1 MiB.
-	sendBatchEvents       = 200
+	// server takes up to 500 events and refuses bodies over 4 MiB, and one
+	// event is at most 1 MiB. The sender waits for each answer, so a busy
+	// host's throughput is this batch over one round trip (request, server
+	// commit, two checkpoint publications): fill what the server accepts.
+	sendBatchEvents       = 500
 	sendBatchBytes        = 2 << 20
 	maxBatchResponseBytes = 256 << 10
 )
