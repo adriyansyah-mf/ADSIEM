@@ -31,7 +31,8 @@ async def evidence_usage(
     _=Depends(get_current_user),
 ):
     """Evidence storage per group against the budget that turns new evidence
-    away with 429 evidence_group_capacity once it is full (evidence_inbox)."""
+    away with 429 evidence_group_capacity once it is full (evidence_inbox).
+    budget_bytes 0 means no cap: nothing is ever turned away."""
     usage_q = select(EvidenceGroupUsage.group_id, EvidenceGroupUsage.payload_bytes)
     hosts_q = (select(EvidenceInbox.group_id, EvidenceInbox.hostname, func.sum(EvidenceInbox.payload_bytes).label("bytes"))
                .group_by(EvidenceInbox.group_id, EvidenceInbox.hostname))
@@ -45,8 +46,10 @@ async def evidence_usage(
     groups = []
     for group_id, used in (await db.execute(usage_q.order_by(EvidenceGroupUsage.payload_bytes.desc()))).all():
         hosts = sorted(top.get(group_id, []), key=lambda h: h["payload_bytes"], reverse=True)[:TOP_HOSTS]
-        groups.append({"group_id": group_id, "payload_bytes": int(used), "percent": round(min(used / budget, 1.0) * 100, 1),
-                       "full": used >= budget, "top_hosts": hosts})
+        capped = budget > 0  # 0 = no cap (the default)
+        groups.append({"group_id": group_id, "payload_bytes": int(used),
+                       "percent": round(min(used / budget, 1.0) * 100, 1) if capped else 0.0,
+                       "full": capped and used >= budget, "top_hosts": hosts})
     return {"budget_bytes": budget, "groups": groups}
 
 

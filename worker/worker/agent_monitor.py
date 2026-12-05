@@ -36,6 +36,10 @@ EVIDENCE_BLOCKED_FLAG = "siem:agent:evidence_blocked:{}"
 # the log-silence alert (240 min) never fired.
 EVIDENCE_DEAD_REASONS = ("journal_unavailable", "storage_failure")
 EVIDENCE_BLOCKED_GRACE = 300
+# A durable agent can heartbeat and ship, yet fall days behind (server 429s, a
+# slow link) or drop events once its journal is full: report both.
+EVIDENCE_BACKLOG_ALERT = 3600  # oldest queued event older than this
+EVIDENCE_FULL_REASONS = ("capacity",)
 # An agent that goes offline or stops reporting health is never swept again:
 # its flag expires, so a later episode is reported once more.
 EVIDENCE_FLAG_TTL = 86400
@@ -151,28 +155,47 @@ async def _check_quiet_agents(db) -> None:
                 event, agent_id=agent_id, group_id=group_id, hostname=hostname, **fields))
 
 
+def _go_time(value) -> datetime | None:
+    """An agent timestamp, or None. Go sends nanoseconds; keep microseconds."""
+    raw = re.sub(r"(\.\d{6})\d+", r"\1", str(value or "")).replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _known_loss(health: dict) -> int:
+    loss = health.get("known_loss")
+    if not isinstance(loss, dict):
+        return 0
+    return sum(int(v) for v in loss.values() if isinstance(v, (int, float)))
+
+
 def _evidence_blocked(health, now: datetime) -> dict | None:
-    """Why a durable agent ships nothing, or None."""
+    """Why a durable agent ships nothing, is dropping events, or is far behind; or None."""
     if not isinstance(health, dict) or health.get("mode", "durable") != "durable":
         return None
+    queued = health.get("queued_events", 0)
     reason = health.get("reason") or ""
     if reason in EVIDENCE_DEAD_REASONS:
-        return {"reason": reason, "queued_events": health.get("queued_events", 0)}
+        return {"reason": reason, "queued_events": queued}
+    if reason in EVIDENCE_FULL_REASONS:
+        # the journal is full: collectors pause and non-replayable events are dropped
+        return {"reason": "journal_full", "queued_events": queued, "known_loss": _known_loss(health)}
     sender = health.get("sender")
-    if not isinstance(sender, dict):
-        return None
-    if sender.get("state") == "blocked":
-        # Go sends nanoseconds; keep microseconds whatever fromisoformat accepts
-        raw = re.sub(r"(\.\d{6})\d+", r"\1", str(sender.get("since", ""))).replace("Z", "+00:00")
-        try:
-            since = datetime.fromisoformat(raw)
-        except (TypeError, ValueError):
-            return None
-        if since.tzinfo is None:
-            since = since.replace(tzinfo=timezone.utc)
-        if (now - since).total_seconds() >= EVIDENCE_BLOCKED_GRACE:
+    if isinstance(sender, dict) and sender.get("state") == "blocked":
+        since = _go_time(sender.get("since"))
+        if since is not None and (now - since).total_seconds() >= EVIDENCE_BLOCKED_GRACE:
             return {"reason": f"sender_{sender.get('reason') or 'blocked'}",
-                    "blocked_since": since.isoformat(), "queued_events": health.get("queued_events", 0)}
+                    "blocked_since": since.isoformat(), "queued_events": queued}
+    oldest = _go_time(health["oldest_queued_at"]) if health.get("oldest_queued_at") else None
+    if oldest is not None and (now - oldest).total_seconds() >= EVIDENCE_BACKLOG_ALERT:
+        why = {"reason": "backlogged", "oldest_queued_at": oldest.isoformat(),
+               "lag_minutes": int((now - oldest).total_seconds() // 60), "queued_events": queued}
+        if isinstance(sender, dict) and sender.get("reason"):
+            why["sender_reason"] = sender["reason"]
+        return why
     return None
 
 

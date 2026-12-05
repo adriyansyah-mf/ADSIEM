@@ -24,6 +24,13 @@ MAX_BATCH_EVENTS = 500
 MAX_BATCH_REQUEST_BYTES = 4 << 20
 
 
+
+def over_budget(payload_bytes: int) -> bool:
+    """True when a group's stored payloads would pass EVIDENCE_GROUP_BUDGET_BYTES;
+    never when it is 0 (no cap, the default)."""
+    budget = settings.EVIDENCE_GROUP_BUDGET_BYTES
+    return budget > 0 and payload_bytes > budget
+
 async def check_evidence_durability(db: AsyncSession) -> bool:
     """Fresh WAL and schema checks, isolated so a missing schema cannot break heartbeat."""
     try:
@@ -107,7 +114,7 @@ async def accept_evidence(db: AsyncSession, agent: Agent, body: EvidenceEnvelope
         # string escaping (not merely the smaller inner envelope or wire payload).
         payload = body.canonical_json()
         payload_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-        if usage.payload_bytes + payload_bytes > settings.EVIDENCE_GROUP_BUDGET_BYTES:
+        if over_budget(usage.payload_bytes + payload_bytes):
             # The agent lock ensures the preceding lookup cannot miss a concurrent
             # duplicate, including when that receipt belongs to the agent's old group.
             raise HTTPException(status_code=429, detail="evidence_group_capacity", headers={"Retry-After": "60"})
@@ -202,7 +209,7 @@ async def accept_evidence_batch(db: AsyncSession, agent: Agent, items: list) -> 
                 continue
             payload = envelope.canonical_json()
             payload_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-            if budget_full or usage.payload_bytes + payload_bytes > settings.EVIDENCE_GROUP_BUDGET_BYTES:
+            if budget_full or over_budget(usage.payload_bytes + payload_bytes):
                 budget_full = True
                 results.append({"event_id": event_id, "status": "retry", "code": 429, "detail": "evidence_group_capacity"})
                 continue

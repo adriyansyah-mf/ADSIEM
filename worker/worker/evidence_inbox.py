@@ -15,9 +15,17 @@ carries references:
   consumer acks. A failure is counted in a fresh transaction with capped
   backoff; the 20th dead-letters the row and keeps its payload. Redis being
   down or full is not the event's fault: it is deferred without counting.
-- evidence_retention_once drops completed payloads after 7 days (releasing the
-  group budget in the same transaction) and completed receipts after 30.
+- evidence_retention_once drops completed payloads after PAYLOAD_RETENTION
+  (EVIDENCE_PAYLOAD_RETENTION_HOURS, 24 by default; releasing the group budget
+  in the same transaction) and completed receipts after 30 days.
   Pending and dead-letter rows never age out.
+- evidence_pressure_once releases completed payloads early, oldest first, when
+  a group's usage passes PRESSURE_HIGH of its budget (only when a budget is
+  set; EVIDENCE_GROUP_BUDGET_BYTES=0, the default, means no cap). A completed payload is
+  already in Elasticsearch and nothing reads it again; holding it for a week
+  made the budget a cap on a week of ingest, so one busy host filled it, every
+  agent in the group got 429, and agents dropped events once their own
+  journals filled.
 
 Detection is at least once: a crash after indexing repeats rule evaluation,
 but the Elasticsearch document id stays the same.
@@ -33,8 +41,8 @@ from sqlalchemy import delete, func, null, select, update
 from sqlalchemy.exc import DBAPIError
 
 from worker.settings_cache import int_setting
-from worker.config import (DISPATCH_MAX_BACKLOG, REDIS_CONSUMER_GROUP, REDIS_STREAM_KEY,
-                           REDIS_STREAM_MAXLEN)
+from worker.config import (DISPATCH_MAX_BACKLOG, EVIDENCE_GROUP_BUDGET_BYTES, EVIDENCE_PAYLOAD_RETENTION_HOURS,
+                           REDIS_CONSUMER_GROUP, REDIS_STREAM_KEY, REDIS_STREAM_MAXLEN)
 from worker.database import AsyncSessionLocal
 from worker.models import EvidenceGroupUsage, EvidenceInbox
 from worker.redis_client import get_redis
@@ -49,9 +57,19 @@ PROCESS_TIMEOUT_SECONDS = 60  # one processing attempt
 RETRY_CAP_SECONDS = 60
 TRANSIENT_RETRY_SECONDS = 30  # Redis down or full: try again, not counted as a failure
 MAX_FAILURES = 20
-PAYLOAD_RETENTION = timedelta(days=7)
+# Completed payloads are in Elasticsearch already and nothing reads them again;
+# keeping them longer only grows Postgres (there is no cap by default).
+PAYLOAD_RETENTION = timedelta(hours=EVIDENCE_PAYLOAD_RETENTION_HOURS)
 RECEIPT_RETENTION = timedelta(days=30)
 RETENTION_BATCH = 1000
+RETENTION_INTERVAL = 3600
+# Early release under budget pressure (evidence_pressure_once): start above HIGH,
+# stop below LOW. Only payloads completed at least PRESSURE_MIN_AGE ago.
+PRESSURE_HIGH = 0.80
+PRESSURE_LOW = 0.60
+PRESSURE_MIN_AGE = timedelta(minutes=5)
+PRESSURE_INTERVAL = 60
+PRESSURE_MAX_BATCHES = 200  # per group per round: 200k payloads, then the loop comes back
 # A reference can arrive while the dispatcher that sent it still holds the row
 # lock (it commits right after the pipeline); wait that out before calling it busy.
 BUSY_RETRIES = 20
@@ -249,8 +267,26 @@ async def _record_failure(receipt_id: uuid.UUID, exc: BaseException) -> str:
     return outcome
 
 
+async def _release_payloads(db, due) -> None:
+    """Null the payloads of due rows (receipt_id, group_id, payload_bytes) and
+    take their bytes off each group's usage, in the caller's transaction."""
+    released: dict[str, int] = {}
+    for row in due:
+        released[row.group_id] = released.get(row.group_id, 0) + row.payload_bytes
+    if not due:
+        return
+    await db.execute(update(EvidenceInbox)
+                     .where(EvidenceInbox.receipt_id.in_([r.receipt_id for r in due]))
+                     .values(payload=null()))
+    for group_id, payload_bytes in sorted(released.items()):  # stable lock order
+        await db.execute(update(EvidenceGroupUsage)
+                         .where(EvidenceGroupUsage.group_id == group_id)
+                         .values(payload_bytes=func.greatest(
+                             EvidenceGroupUsage.payload_bytes - payload_bytes, 0)))
+
+
 async def evidence_retention_once(now: datetime | None = None) -> int:
-    """Release completed payloads after 7 days (and their group budget), delete
+    """Release completed payloads after PAYLOAD_RETENTION (and their group budget), delete
     completed receipts after 30. Returns payloads released plus receipts deleted."""
     now = now or _now()
     async with AsyncSessionLocal() as db:
@@ -262,18 +298,7 @@ async def evidence_retention_once(now: datetime | None = None) -> int:
             .limit(RETENTION_BATCH)
             .with_for_update(skip_locked=True)
         )).all()
-        released: dict[str, int] = {}
-        for row in due:
-            released[row.group_id] = released.get(row.group_id, 0) + row.payload_bytes
-        if due:
-            await db.execute(update(EvidenceInbox)
-                             .where(EvidenceInbox.receipt_id.in_([r.receipt_id for r in due]))
-                             .values(payload=null()))
-            for group_id, payload_bytes in sorted(released.items()):  # stable lock order
-                await db.execute(update(EvidenceGroupUsage)
-                                 .where(EvidenceGroupUsage.group_id == group_id)
-                                 .values(payload_bytes=func.greatest(
-                                     EvidenceGroupUsage.payload_bytes - payload_bytes, 0)))
+        await _release_payloads(db, due)
         await db.flush()
         expired = select(EvidenceInbox.receipt_id).where(
             EvidenceInbox.status == "completed",
@@ -287,6 +312,70 @@ async def evidence_retention_once(now: datetime | None = None) -> int:
     if due or deleted:
         log.info("evidence_retention", payloads_released=len(due), receipts_deleted=deleted)
     return len(due) + deleted
+
+
+# Oldest completed_at already released early, per group, in this process: the
+# next batch starts there instead of walking every earlier (already released)
+# row of the completed_at index again.
+_pressure_floor: dict[str, datetime] = {}
+
+
+async def evidence_pressure_once(now: datetime | None = None, budget: int | None = None) -> int:
+    """Release completed payloads early, oldest first, for each group above
+    PRESSURE_HIGH of the budget, until it is under PRESSURE_LOW. Returns the
+    payloads released. Pending and dead-letter payloads are never touched: if
+    they alone fill the budget, the 429s are real back-pressure."""
+    now = now or _now()
+    budget = budget or EVIDENCE_GROUP_BUDGET_BYTES
+    if budget <= 0:
+        return 0  # no cap: nothing is ever turned away, so nothing to make room for
+    async with AsyncSessionLocal() as db:
+        groups = (await db.execute(
+            select(EvidenceGroupUsage.group_id, EvidenceGroupUsage.payload_bytes)
+            .where(EvidenceGroupUsage.payload_bytes > int(budget * PRESSURE_HIGH))
+        )).all()
+    total = 0
+    for group_id, used in groups:
+        target = int(budget * PRESSURE_LOW)
+        released_here = 0
+        for _ in range(PRESSURE_MAX_BATCHES):
+            if used <= target:
+                break
+            async with AsyncSessionLocal() as db:
+                query = (select(EvidenceInbox.receipt_id, EvidenceInbox.group_id,
+                                EvidenceInbox.payload_bytes, EvidenceInbox.completed_at)
+                         .where(EvidenceInbox.status == "completed",
+                                EvidenceInbox.group_id == group_id,
+                                EvidenceInbox.completed_at < now - PRESSURE_MIN_AGE,
+                                EvidenceInbox.payload.isnot(None))
+                         .order_by(EvidenceInbox.completed_at)
+                         .limit(RETENTION_BATCH)
+                         .with_for_update(skip_locked=True))
+                floor = _pressure_floor.get(group_id)
+                if floor is not None:
+                    query = query.where(EvidenceInbox.completed_at >= floor)
+                due = (await db.execute(query)).all()
+                if not due:
+                    await db.rollback()
+                    if floor is None:
+                        break
+                    _pressure_floor.pop(group_id, None)  # rows behind the floor (skip_locked): rescan once
+                    continue
+                await _release_payloads(db, due)
+                await db.commit()
+            _pressure_floor[group_id] = max(r.completed_at for r in due)
+            freed = sum(r.payload_bytes for r in due)
+            used -= freed
+            released_here += len(due)
+        total += released_here
+        if released_here:
+            log.info("evidence_pressure_released", group_id=group_id, payloads=released_here,
+                     usage_bytes=max(used, 0), budget_bytes=budget)
+        if used > budget * PRESSURE_HIGH:
+            # what is left is pending or dead-letter evidence (or the round's cap)
+            log.warning("evidence_group_budget_pressure", group_id=group_id, usage_bytes=used,
+                        budget_bytes=budget)
+    return total
 
 
 def _inbox_missing(exc: Exception) -> bool:
@@ -311,14 +400,20 @@ async def evidence_dispatch_loop() -> None:
 
 
 async def evidence_retention_loop() -> None:
+    """Age-based retention hourly; budget pressure every PRESSURE_INTERVAL."""
+    next_retention = 0.0
+    loop = asyncio.get_running_loop()
     while True:
         try:
-            # drain a backlog in batches, then wait for the next hour
-            while await evidence_retention_once() >= RETENTION_BATCH:
-                pass
+            await evidence_pressure_once()
+            if loop.time() >= next_retention:
+                # drain a backlog in batches, then wait for the next hour
+                while await evidence_retention_once() >= RETENTION_BATCH:
+                    pass
+                next_retention = loop.time() + RETENTION_INTERVAL
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             if not _inbox_missing(exc):
                 log.error("evidence_retention_error", error=str(exc))
-        await asyncio.sleep(3600)
+        await asyncio.sleep(PRESSURE_INTERVAL)

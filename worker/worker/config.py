@@ -65,4 +65,10 @@ REDIS_STREAM_MAXLEN: int = int(os.environ.get("REDIS_STREAM_MAXLEN", "2000000"))
 # latency is roughly backlog / worker throughput, so keep this small (2000 is
 # about 1-2 minutes at 20-40 entries/s; 20000 meant ~14 minutes).
 DISPATCH_MAX_BACKLOG: int = int(os.environ.get("EVIDENCE_DISPATCH_MAX_BACKLOG", "2000"))
+# The same per-group inbox budget server-api enforces (429 evidence_group_capacity);
+# 0 (default) = no cap. With a cap, evidence_inbox releases completed payloads
+# early as usage nears it.
+EVIDENCE_GROUP_BUDGET_BYTES: int = int(os.environ.get("EVIDENCE_GROUP_BUDGET_BYTES", "0"))
+# Completed evidence payloads are dropped from Postgres after this many hours.
+EVIDENCE_PAYLOAD_RETENTION_HOURS: int = max(1, int(os.environ.get("EVIDENCE_PAYLOAD_RETENTION_HOURS", "24")))
 ARCHIVE_DIR: str = os.environ.get("ARCHIVE_DIR", "/archive")

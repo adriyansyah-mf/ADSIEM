@@ -20,7 +20,10 @@ class Settings(BaseSettings):
     # only packages they verify are offered; agents verify with their own keys
     # either way (services/agent_update.py).
     AGENT_UPDATE_PUBLIC_KEYS: str = ""
-    EVIDENCE_GROUP_BUDGET_BYTES: int = Field(default=1 << 30, gt=0)
+    # Per-group cap on stored evidence payloads; 0 (default) = no cap, never 429.
+    # A cap turned agents away with 429 evidence_group_capacity, they fell behind
+    # and dropped events once their own journals filled.
+    EVIDENCE_GROUP_BUDGET_BYTES: int = Field(default=0, ge=0)
     # agents' heartbeat interval (agent config server.heartbeat_interval); evidence
     # health older than two of them is shown as stale
     AGENT_HEARTBEAT_INTERVAL_SECONDS: int = Field(default=30, gt=0)
