@@ -1,7 +1,6 @@
 # tests/worker/test_entity_risk.int.py
 """Entity risk DB writes (worker/worker/entity_risk.py) against a disposable
-PostgreSQL schema: rows per host and user, one [Risk] alert per day, and risk
-alerts never feeding themselves."""
+PostgreSQL schema: rows per host and user; the score raises no alert of its own."""
 import asyncio
 import os
 from uuid import uuid4
@@ -35,19 +34,15 @@ async def risk(monkeypatch):
     async with engine.begin() as c:
         await c.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[EntityRisk.__table__]))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    raised = []
+    created = []
 
-    async def fake_raise(entity_type, value, state, group_id, agent_id, hostname, now):
-        raised.append((entity_type, value, state["risk_score"], er.active_tactics(state, now)))
-
-    async def setting(key, default=""):
-        return default
+    async def fake_create_alert(**kwargs):
+        created.append(kwargs)
 
     monkeypatch.setattr(er, "AsyncSessionLocal", sessions)
-    monkeypatch.setattr(er, "_raise", fake_raise)
-    monkeypatch.setattr(er.settings_cache, "get_setting", setting)
+    monkeypatch.setattr("worker.alert_manager.create_alert", fake_create_alert)
     try:
-        yield sessions, raised
+        yield sessions, created
     finally:
         await engine.dispose()
         async with admin.begin() as c:
@@ -60,26 +55,18 @@ async def alert(level, tags, host="web-01", user=None, rid="rule-x", title="t"):
                            techniques=[], group_id="blue", hostname=host, user=user)
 
 
-async def test_alerts_accumulate_per_host_and_user_and_raise_once(risk):
-    sessions, raised = risk
+async def test_alerts_accumulate_per_host_and_user_without_a_risk_alert(risk):
+    sessions, created = risk
     assert await alert("high", ["attack.execution"], user="alice", rid="rule-ioa-webserver-shell",
-                       title="IOA: web server shell") == []
-    assert await alert("medium", ["attack.discovery"], rid="rule-behavior-rare-parent-child") == []
-    # high + execution (40), medium + discovery (25): 65, then C2 pushes the host over 70 with 3 tactics
+                       title="IOA: web server shell") == ["web-01", "alice"]
+    assert await alert("medium", ["attack.discovery"], rid="rule-behavior-rare-parent-child") == ["web-01"]
+    # high + execution (40), medium + discovery (25), high + C2 (40): capped at 100, 3 tactics
     assert await alert("high", ["attack.command_and_control"], rid="rule-behavior-beaconing") == ["web-01"]
     async with sessions() as db:
         rows = {(r.entity_type, r.entity_value): r for r in (await db.execute(select(EntityRisk))).scalars()}
     host = rows[("host", "web-01")]
-    assert host.alert_count == 3 and host.risk_score == 100 and host.risk_alert_at is not None
+    assert host.alert_count == 3 and host.risk_score == 100 and host.risk_alert_at is None
     assert host.sources == {"ioa": 1, "behavior": 2} and host.recent[0]["title"] == "t"
+    assert sorted(host.tactics) == ["command_and_control", "discovery", "execution"]
     assert rows[("user", "alice")].risk_score == 40
-    assert raised == [("host", "web-01", 100, ["command_and_control", "discovery", "execution"])]
-    # more alerts the same day: no second risk alert
-    assert await alert("critical", ["attack.impact"]) == []
-
-
-async def test_risk_alerts_do_not_feed_themselves(risk):
-    sessions, _ = risk
-    assert await alert("critical", ["attack.execution"], rid=er.RULE_ID) == []
-    async with sessions() as db:
-        assert (await db.execute(select(EntityRisk))).scalars().all() == []
+    assert created == []  # a high score is a ranking, not another alert

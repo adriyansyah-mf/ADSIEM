@@ -37,17 +37,6 @@ def test_decay_halves_a_day_later_and_old_tactics_expire():
     assert er.decayed(80, DAY) == 40 and er.decayed(80, 0) == 80
 
 
-def test_risk_alert_needs_threshold_two_tactics_and_a_day_between():
-    one_tactic, _ = er.apply({"risk_score": 90, "updated": T0}, points=30, tactics=["execution"], entry=entry(), now=T0)
-    assert not er.wants_risk_alert(one_tactic, None, 70, T0)
-    two, _ = er.apply(one_tactic, points=5, tactics=["persistence"], entry=entry(), now=T0)
-    assert er.wants_risk_alert(two, None, 70, T0)
-    assert not er.wants_risk_alert(two, T0 - 3600, 70, T0)          # raised an hour ago
-    assert er.wants_risk_alert(two, T0 - DAY, 70, T0)
-    low, _ = er.apply({}, points=15, tactics=["execution", "persistence"], entry=entry(), now=T0)
-    assert low["risk_score"] == 35 and not er.wants_risk_alert(low, None, 70, T0)
-
-
 def test_source_tactics_and_entities():
     assert er.source_of({"id": "ueba-host"}) == "ueba"
     assert er.source_of({"id": "rule-ioa-webserver-shell"}) == "ioa"
