@@ -31,8 +31,7 @@ from worker.syslog_parse import SourceTable, normalize_ip
 
 log = structlog.get_logger()
 
-# Shared with server-api/app/api/routes/netflow.py
-EXPORTERS_KEY = "siem:netflow:exporters"
+EXPORTERS_KEY = detect.EXPORTERS_KEY  # defined in detect: importing this module from there would register metrics twice
 UNKNOWN_KEY = "siem:netflow:unknown"
 STATS_TTL = 7 * 86400
 UNKNOWN_MAX = 500

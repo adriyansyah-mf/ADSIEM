@@ -41,6 +41,9 @@ from worker.settings_cache import get_setting
 
 log = structlog.get_logger()
 
+# Shared with collector (which imports this module; it must not be imported back from here,
+# or its Prometheus metrics register twice) and server-api/app/api/routes/netflow.py
+EXPORTERS_KEY = "siem:netflow:exporters"
 INTERVAL = 300
 EXFIL_WINDOW, SCAN_WINDOW = "now-60m", "now-15m"
 DEFAULTS = {"netflow_exfil_mb": 1024, "netflow_scan_ports": 100, "netflow_sweep_hosts": 50,
@@ -401,7 +404,6 @@ def silent_exporters(entries: dict, alerted: dict, now, minutes: int, registered
 async def check_silent(redis, registered, now=None) -> int:
     import json
     from datetime import datetime, timezone
-    from worker.netflow.collector import EXPORTERS_KEY
     now = now or datetime.now(timezone.utc)
     entries = {}
     for ip, raw in (await redis.hgetall(EXPORTERS_KEY) or {}).items():
