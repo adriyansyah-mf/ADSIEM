@@ -86,15 +86,31 @@ async def env(monkeypatch):
                 sync, tables=[EvidenceInbox.__table__, EvidenceGroupUsage.__table__]))
         redis = FakeRedis()
         calls: list[dict] = []
-        behaviour = {"fail": 0, "sleep": 0.0, "error": None}
+        behaviour = {"fail": 0, "sleep": 0.0, "error": None, "fail_events": set(), "es_reject": set(),
+                     "es_down": False}
+        bulks: list[list] = []
+        detected: list = []
 
-        async def fake_process(data, dec, sig, predecoded=None, event_id=None):
+        async def fake_process(data, dec, sig, predecoded=None, event_id=None, *, defer_index=False):
             calls.append({**data, "event_id": event_id})
             if behaviour["sleep"]:
                 await asyncio.sleep(behaviour["sleep"])
             if behaviour["fail"]:
                 behaviour["fail"] -= 1
                 raise behaviour["error"] or RuntimeError("elasticsearch unavailable")
+            if event_id in behaviour["fail_events"]:
+                raise RuntimeError("decoder crashed")
+            return event_id, {"raw_message": data["raw_message"]}
+
+        async def fake_bulk(docs):
+            bulks.append(docs)
+            if behaviour["es_down"]:
+                raise ConnectionError("elasticsearch unavailable")
+            return {i: {"status": 400, "error": "mapper_parsing_exception"}
+                    for i, (doc_id, _doc) in enumerate(docs) if doc_id in behaviour["es_reject"]}
+
+        async def fake_mark(event_id):
+            detected.append(event_id)
 
         async def fake_get_redis():
             return redis
@@ -102,9 +118,12 @@ async def env(monkeypatch):
         monkeypatch.setattr(ei, "AsyncSessionLocal", sessions)
         monkeypatch.setattr(ei, "get_redis", fake_get_redis)
         monkeypatch.setattr(consumer, "process_message", fake_process)
+        monkeypatch.setattr(consumer, "bulk_index_items", fake_bulk)
+        monkeypatch.setattr(consumer, "_mark_detected", fake_mark)
         monkeypatch.setattr(ei, "BUSY_RETRIES", 2)
         monkeypatch.setattr(ei, "BUSY_WAIT_SECONDS", 0.01)
         yield SimpleNamespace(sessions=sessions, redis=redis, calls=calls, behaviour=behaviour,
+                              bulks=bulks, detected=detected,
                               state={"dec_engine": None, "sig_engine": None})
     finally:
         await engine.dispose()
@@ -304,6 +323,60 @@ async def test_busy_and_missing_references(env):
         assert await ei.process_reference(row.receipt_id, env.state) == "busy"
         await holder.rollback()
     assert await ei.process_reference(row.receipt_id, env.state) == "completed"
+    assert len(env.calls) == 1
+
+
+def eid(row) -> UUID:
+    return ei.evidence_event_id(AGENT, row.event_id)
+
+
+async def test_references_of_a_host_complete_in_one_transaction_and_one_bulk(env):
+    rows = await seed(env, n=5)
+    ids = [r.receipt_id for r in rows]
+    outcomes = await ei.process_references(ids, env.state)
+    assert outcomes == {rid: "completed" for rid in ids}
+    assert [c["event_id"] for c in env.calls] == [eid(r) for r in rows]  # host order kept
+    assert len(env.bulks) == 1 and [doc_id for doc_id, _ in env.bulks[0]] == [str(eid(r)) for r in rows]
+    assert all([(await get(env, rid)).status == "completed" for rid in ids])
+
+
+async def test_one_failing_line_does_not_hold_back_the_others(env):
+    rows = await seed(env, n=4)
+    env.behaviour["fail_events"] = {eid(rows[1])}
+    env.behaviour["es_reject"] = {str(eid(rows[2]))}
+    outcomes = await ei.process_references([r.receipt_id for r in rows], env.state)
+    assert [outcomes[r.receipt_id] for r in rows] == ["completed", "deferred", "deferred", "completed"]
+    detection_failed, index_failed = await get(env, rows[1].receipt_id), await get(env, rows[2].receipt_id)
+    assert detection_failed.status == "pending" and detection_failed.failure_count == 1
+    assert index_failed.failure_count == 1 and "IndexFailed" in index_failed.last_error
+    assert env.detected == [eid(rows[2])]  # its retry indexes without detecting again
+
+
+async def test_elasticsearch_down_defers_the_whole_chunk(env):
+    rows = await seed(env, n=3)
+    env.behaviour["es_down"] = True
+    outcomes = await ei.process_references([r.receipt_id for r in rows], env.state)
+    assert set(outcomes.values()) == {"deferred"}
+    assert sorted(env.detected) == sorted(eid(r) for r in rows)
+    assert all([(await get(env, r.receipt_id)).status == "pending" for r in rows])
+
+
+async def test_busy_row_in_a_chunk_does_not_stall_it(env, monkeypatch):
+    monkeypatch.setattr(ei, "BUSY_WAIT_SECONDS", 30)  # would hang if the chunk waited
+    rows = await seed(env, n=3)
+    async with env.sessions() as holder:
+        await holder.execute(select(EvidenceInbox).where(
+            EvidenceInbox.receipt_id == rows[1].receipt_id).with_for_update())
+        outcomes = await asyncio.wait_for(
+            ei.process_references([r.receipt_id for r in rows] + [uuid4()], env.state), 5)
+        await holder.rollback()
+    assert [outcomes[r.receipt_id] for r in rows] == ["completed", "busy", "completed"]
+    assert list(outcomes.values())[-1] == "missing"
+
+
+async def test_repeated_reference_in_a_chunk_is_processed_once(env):
+    [row] = await seed(env)
+    assert await ei.process_references([row.receipt_id, row.receipt_id], env.state) == {row.receipt_id: "completed"}
     assert len(env.calls) == 1
 
 

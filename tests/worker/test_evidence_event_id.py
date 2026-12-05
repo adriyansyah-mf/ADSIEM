@@ -35,8 +35,8 @@ class FakeRedis:
             return self.batches.pop()
         raise asyncio.CancelledError  # ends consume_loop
 
-    async def xack(self, _key, _group, msg_id):
-        self.acked.append(msg_id)
+    async def xack(self, _key, _group, *msg_ids):
+        self.acked.extend(msg_ids)
 
     async def xadd(self, key, data, **kwargs):
         self.failed.append((key, data))
@@ -53,11 +53,11 @@ def test_consumer_routes_references_and_never_dead_letters_them(monkeypatch):
     redis = FakeRedis(entries)
     references, legacy = [], []
 
-    async def fake_reference(receipt_id, state):
-        references.append(receipt_id)
-        if receipt_id == boom:
+    async def fake_references(receipt_ids, state):
+        references.extend(receipt_ids)
+        if boom in receipt_ids:
             raise RuntimeError("database down")
-        return "completed"
+        return {rid: "completed" for rid in receipt_ids}
 
     async def fake_process(data, dec, sig, predecoded=None, event_id=None, **kwargs):
         legacy.append(data["raw_message"])
@@ -69,7 +69,7 @@ def test_consumer_routes_references_and_never_dead_letters_them(monkeypatch):
         def decode_named(self, log_type, raw):
             return {}, None
 
-    monkeypatch.setattr(evidence_inbox, "process_reference", fake_reference)
+    monkeypatch.setattr(evidence_inbox, "process_references", fake_references)
     monkeypatch.setattr(consumer, "process_message", fake_process)
     monkeypatch.setattr(consumer, "get_redis", fake_get_redis)
     asyncio.run(consumer.consume_loop({"dec_engine": Engine(), "sig_engine": None}))
@@ -78,3 +78,26 @@ def test_consumer_routes_references_and_never_dead_letters_them(monkeypatch):
     assert legacy == ["legacy line"]                       # legacy keeps its path
     assert sorted(redis.acked) == ["1-0", "2-0", "3-0", "4-0"]  # the DB owns recovery
     assert redis.failed == []                              # never copied into the DLQ
+
+
+def test_references_of_one_host_go_in_ordered_chunks(monkeypatch):
+    receipts = [uuid4() for _ in range(5)]
+    entries = [(f"{i}-0", {"kind": "evidence_v2", "receipt_id": str(r), "group_id": "g", "hostname": "mail"})
+               for i, r in enumerate(receipts)]
+    redis = FakeRedis(entries)
+    chunks = []
+
+    async def fake_references(receipt_ids, state):
+        chunks.append(list(receipt_ids))
+        return {rid: "completed" for rid in receipt_ids}
+
+    async def fake_get_redis():
+        return redis
+
+    monkeypatch.setattr(consumer, "EVIDENCE_CHUNK", 2)
+    monkeypatch.setattr(evidence_inbox, "process_references", fake_references)
+    monkeypatch.setattr(consumer, "get_redis", fake_get_redis)
+    asyncio.run(consumer.consume_loop({"dec_engine": None, "sig_engine": None}))
+
+    assert chunks == [receipts[0:2], receipts[2:4], receipts[4:5]]
+    assert redis.acked == [f"{i}-0" for i in range(5)]

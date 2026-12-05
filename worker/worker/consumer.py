@@ -44,6 +44,8 @@ DLQ_ATTEMPTS_FIELD = "_dlq_attempts"
 # event_id into the DLQ, so the retry indexes the same document the alerts
 # point at; DETECTED_KEY marks that detection already ran for that event_id.
 EVENT_ID_FIELD = "_event_id"
+# durable references of one host per transaction and _bulk write (evidence_inbox.process_references)
+EVIDENCE_CHUNK = 200
 DETECTED_KEY = "siem:detected:{}"
 DETECTED_TTL = 7 * 86400
 
@@ -390,19 +392,29 @@ async def dead_letter(redis, data: dict, exc: BaseException | None = None) -> bo
 
 
 async def _process_references(redis, group: list, state: dict, limit: asyncio.Semaphore) -> None:
-    """Durable inbox references for one host, in order. Every outcome is acked and
-    nothing goes to the DLQ: the inbox row, not this stream entry, is the evidence,
-    and evidence_inbox's dispatcher resends anything not completed."""
+    """Durable inbox references for one host, in order, EVIDENCE_CHUNK at a time
+    (one transaction and one _bulk write each). Every outcome is acked and
+    nothing goes to the DLQ: the inbox row, not this stream entry, is the
+    evidence, and evidence_inbox's dispatcher resends anything not completed."""
     async with limit:
-        for msg_id, data in group:
+        for start in range(0, len(group), EVIDENCE_CHUNK):
+            chunk = group[start:start + EVIDENCE_CHUNK]
+            receipts = {}
+            for msg_id, data in chunk:
+                try:
+                    receipts[msg_id] = uuid.UUID(data["receipt_id"])
+                except (KeyError, ValueError, TypeError):
+                    log.error("evidence_reference_invalid", msg_id=msg_id, receipt_id=data.get("receipt_id"))
             try:
-                outcome = await evidence_inbox.process_reference(uuid.UUID(data["receipt_id"]), state)
-                if outcome not in ("completed", "duplicate"):
-                    log.info("evidence_reference_not_completed", receipt_id=data["receipt_id"], outcome=outcome)
+                outcomes = await evidence_inbox.process_references(list(receipts.values()), state)
+                for msg_id, receipt_id in receipts.items():
+                    if outcomes[receipt_id] not in ("completed", "duplicate"):
+                        log.info("evidence_reference_not_completed", receipt_id=str(receipt_id),
+                                 outcome=outcomes[receipt_id])
             except Exception as exc:
-                log.error("evidence_reference_failed", msg_id=msg_id, receipt_id=data.get("receipt_id"),
-                          error=str(exc))
-            await redis.xack(REDIS_STREAM_KEY, REDIS_CONSUMER_GROUP, msg_id)
+                log.error("evidence_reference_failed", references=len(receipts),
+                          receipt_id=str(next(iter(receipts.values()), "")), error=str(exc))
+            await redis.xack(REDIS_STREAM_KEY, REDIS_CONSUMER_GROUP, *[msg_id for msg_id, _ in chunk])
 
 
 def group_references(entries: list) -> list[list]:
