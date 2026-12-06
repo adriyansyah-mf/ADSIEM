@@ -158,3 +158,27 @@ def test_object_lock_days_sets_retention(stub):
     st = S3Store(c, bucket="b", lock_days=30)
     st.put_bytes(KEY, b"x", if_absent=False)
     st.put_bytes(KEY, b"x", if_absent=True)
+
+
+def test_put_file_upload_carries_the_lock(tmp_path):
+    from unittest.mock import MagicMock
+    c = MagicMock()
+    st = S3Store(c, bucket="b", spool_dir=tmp_path, lock_days=30)
+    src = st.spool(KEY)
+    src.write_bytes(b"x")
+    st.put_file(KEY, src, if_absent=False)
+    extra = c.upload_file.call_args.kwargs["ExtraArgs"]
+    assert extra["ObjectLockMode"] == "COMPLIANCE"
+    assert extra["ObjectLockRetainUntilDate"] == _Near(datetime.now(timezone.utc) + timedelta(days=30))
+    assert not src.exists()
+
+
+def test_put_file_upload_has_no_lock_args_at_zero_days(tmp_path):
+    from unittest.mock import MagicMock
+    c = MagicMock()
+    st = S3Store(c, bucket="b", spool_dir=tmp_path)
+    src = st.spool(KEY)
+    src.write_bytes(b"x")
+    st.put_file(KEY, src, if_absent=False)
+    extra = c.upload_file.call_args.kwargs["ExtraArgs"] or {}
+    assert "ObjectLockMode" not in extra and "ObjectLockRetainUntilDate" not in extra

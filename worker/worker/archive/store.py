@@ -5,7 +5,13 @@ whatever the OS, so the same key works on a directory and in a bucket. Methods
 are sync, like the rest of the archive layer; callers run them through
 asyncio.to_thread. `if_absent=True` is create-if-absent: it raises Exists
 instead of replacing, and that is what keeps two writers from both claiming
-one chain position."""
+one chain position.
+
+S3Store with object lock needs a versioned bucket. There a delete without a version id
+succeeds and only writes a delete marker: it hides the current version, which is what
+lets chain.discard drop a rejected head. Versions stay until a noncurrent-version
+lifecycle rule on the bucket removes them. PermissionError means a real AccessDenied
+(for example an IAM denial)."""
 from __future__ import annotations
 
 import os
@@ -216,6 +222,9 @@ class S3Store:
         self._put(key, data, if_absent)
 
     def delete(self, key: str) -> None:
+        """Under object lock (versioned bucket) this hides the current version behind a
+        delete marker; older versions stay until a noncurrent-version lifecycle rule
+        removes them. PermissionError is raised for a real AccessDenied (e.g. IAM)."""
         try:
             self.client.delete_object(Bucket=self.bucket, Key=self._k(key))
         except Exception as e:
