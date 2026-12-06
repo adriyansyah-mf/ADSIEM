@@ -178,6 +178,17 @@ services:
       # enable here before any agent sets evidence.enabled.
       EVIDENCE_INGEST_ENABLED: ${EVIDENCE_INGEST_ENABLED:-false}
       EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-0}  # 0 = no cap, never 429
+      # Log archive backend: "local" (the /archive mount) or "s3" (docs/operations/backup-restore.md)
+      ARCHIVE_BACKEND: ${ARCHIVE_BACKEND:-local}
+      ARCHIVE_S3_ENDPOINT: ${ARCHIVE_S3_ENDPOINT:-}
+      ARCHIVE_S3_BUCKET: ${ARCHIVE_S3_BUCKET:-}
+      ARCHIVE_S3_PREFIX: ${ARCHIVE_S3_PREFIX:-}
+      ARCHIVE_S3_REGION: ${ARCHIVE_S3_REGION:-us-east-1}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:-}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
+      ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
+      ARCHIVE_SPOOL_DIR: ${ARCHIVE_SPOOL_DIR:-}
     volumes:
       - agent_packages:/app/packages:ro
       - ./mmdb:/app/mmdb:ro
@@ -240,6 +251,17 @@ services:
       MAX_WEBHOOK_ATTEMPTS: ${MAX_WEBHOOK_ATTEMPTS:-5}
       ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
       GEOIP_DIR: /app/mmdb
+      # Log archive backend: "local" (the /archive mount) or "s3" (docs/operations/backup-restore.md)
+      ARCHIVE_BACKEND: ${ARCHIVE_BACKEND:-local}
+      ARCHIVE_S3_ENDPOINT: ${ARCHIVE_S3_ENDPOINT:-}
+      ARCHIVE_S3_BUCKET: ${ARCHIVE_S3_BUCKET:-}
+      ARCHIVE_S3_PREFIX: ${ARCHIVE_S3_PREFIX:-}
+      ARCHIVE_S3_REGION: ${ARCHIVE_S3_REGION:-us-east-1}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:-}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
+      ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
+      ARCHIVE_SPOOL_DIR: ${ARCHIVE_SPOOL_DIR:-}
     volumes:
       - ./decoders:/app/decoders:ro
       - ./rules:/app/rules:ro

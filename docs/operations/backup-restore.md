@@ -202,6 +202,50 @@ Under **Settings**, "Data & retention":
 | `retention_restored_days` | `7` | restored logs are deleted again after this many days (0 = until deleted by hand) |
 | `ARCHIVE_DIR` (worker) | `/archive` | where the worker reads and writes the archive. The compose mount is `${BACKUP_DIR:-./backups}/archive:/archive` |
 
+### Store the archive in S3
+
+By default the archive is files on local disk (`ARCHIVE_BACKEND=local`). A
+single node should stay on `local`. A multi-node install uses `s3`, so every
+node reads and writes the same archive in an S3-compatible store (the bundled
+MinIO or your own). Set these in `.env`; compose passes them to both the
+worker and server-api:
+
+| Variable | Meaning |
+|---|---|
+| `ARCHIVE_BACKEND` | `local` (default) or `s3` |
+| `ARCHIVE_S3_ENDPOINT` | for example `https://<minio-host>:9000`; empty for AWS |
+| `ARCHIVE_S3_BUCKET`, `ARCHIVE_S3_PREFIX` | bucket (`<bucket>`) and an optional key prefix |
+| `ARCHIVE_S3_REGION` | default `us-east-1` |
+| `ARCHIVE_S3_ACCESS_KEY`, `ARCHIVE_S3_SECRET_KEY` | the keys for that bucket |
+| `ARCHIVE_S3_CA_BUNDLE` | path to a CA file, if the endpoint uses a private CA |
+| `ARCHIVE_S3_OBJECT_LOCK_DAYS` | `0` = off; see below |
+| `ARCHIVE_SPOOL_DIR` | scratch directory for building a day's file; empty = the system temp dir |
+
+**Switching backends does not move files.** The old archive stays where it
+was, and the new backend starts a new chain. Verify and restore each chain
+against the backend that holds it.
+
+**Object lock.** With `ARCHIVE_S3_OBJECT_LOCK_DAYS=N` every object is written
+in COMPLIANCE mode, locked until now + N days, so nobody (not even the bucket
+owner) can alter or delete it before then. The bucket must be created with
+object lock enabled; that cannot be added later and implies versioning. Under
+object lock, deleting (pruning by `retention_archive_days`) only hides the
+current version behind a delete marker. The old versions stay until a
+noncurrent-version lifecycle rule on the bucket removes them, so add one that
+expires noncurrent versions after your lock period.
+
+**Permissions.** The keys need `s3:ListBucket`, `s3:GetObject`,
+`s3:PutObject` and `s3:DeleteObject` on the bucket and prefix, plus
+`s3:PutObjectRetention` when object lock is on. Without `s3:ListBucket`, a
+missing key returns 403 instead of 404 and the archive fails.
+
+**Spool space.** On `s3`, each day's file is built in `ARCHIVE_SPOOL_DIR`
+before upload. That disk needs room for one day's compressed logs.
+
+**One writer per chain.** On `s3`, a Postgres advisory lock per chain
+(`archive:logs`, `archive:alerts`) allows only one writer at a time across all
+nodes. A second node waits, and reports `lock_timeout` if it waits too long.
+
 ### When the archive fails
 
 | Health event | Meaning | What happens to data |
