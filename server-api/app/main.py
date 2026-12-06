@@ -115,6 +115,8 @@ _DEFAULT_SETTINGS = [
     ("ip_feed_tor_enabled", "true",                    False, "Add the Tor Project's exit node list to the IP Blocklist for every group every 6 hours (agents drop or report Tor traffic as the group's ip_ioc policy says; only downloads, nothing is sent). false removes the entries (true/false)"),
     ("vuln_intel_enabled", "true",                    False, "Download CISA KEV, FIRST EPSS and Microsoft's monthly security update data once a day to prioritise vulnerabilities (only downloads, nothing is sent) (true/false)"),
     ("vuln_msrc_months",   "6",                       False, "How many monthly Microsoft security releases to keep for Windows patch checks (1-24); older fixes are covered by newer cumulative updates"),
+    ("vuln_nvd_enabled",   "true",                    False, "Mirror NVD's CVE database (CVEs and the software versions they affect) once a day to find vulnerabilities in installed software on every host (only downloads, nothing is sent) (true/false)"),
+    ("nvd_api_key",        "",                        True,  "NVD API key (free, nvd.nist.gov/developers/request-an-api-key): the NVD sync then runs about 10x faster (0.6 s instead of 6 s between requests)"),
     ("vuln_scan_enabled",  "true",                    False, "Match hosts' installed packages (OSV.dev, sends package names and versions, no host names) and Windows builds (Microsoft data) to known vulnerabilities (true/false)"),
     ("vuln_scan_hours",    "24",                      False, VULN_SCAN_HOURS_DESC),
     ("malware_feed_retention_days", "180",             False, "Feed hashes not seen again for this many days stop being checked (0 = keep forever)"),
@@ -452,6 +454,13 @@ async def _migrate_hygiene_network() -> None:
     async with engine.begin() as conn:
         await conn.execute(text("ALTER TABLE hygiene_snapshots ADD COLUMN IF NOT EXISTS network JSONB"))
 
+async def _migrate_host_vuln_confidence() -> None:
+    # NVD matches (worker/cpe_match.py) carry high | low; create_all never adds
+    # a column to an existing table. Server-api must deploy before the worker.
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE host_vulnerabilities ADD COLUMN IF NOT EXISTS confidence VARCHAR(10)"))
+
 async def _migrate_agent_web_block_health() -> None:
     from sqlalchemy import text
     async with engine.begin() as conn:
@@ -697,6 +706,7 @@ async def lifespan(app: FastAPI):
         await _migrate_agent_sensor_health()
         await _migrate_agent_config_status()
         await _migrate_hygiene_network()
+        await _migrate_host_vuln_confidence()
         await _migrate_agent_update_columns()
         await _migrate_malware_hashes_tlsh()
         await _migrate_web_block_indexes()

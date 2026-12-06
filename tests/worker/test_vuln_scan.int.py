@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from worker import vuln_intel, vuln_scan
 from app.models.models import HygieneSnapshot  # a full report row (the worker reads a few columns)
-from worker.models import CveIntel, HostVulnerability, MsrcFix
+from worker.models import CveIntel, HostVulnerability, MsrcFix, NvdCpeMatch, NvdCve
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ async def sessions(monkeypatch):
     engine = create_async_engine(url, connect_args={"server_settings": {"search_path": f"{schema},public"}},
                                  execution_options={"schema_translate_map": {None: schema}})
     tables = {api.HygieneSnapshot.__table__, api.CveIntel.__table__, api.MsrcFix.__table__,
-              api.HostVulnerability.__table__}
+              api.HostVulnerability.__table__, api.NvdCve.__table__, api.NvdCpeMatch.__table__}
     while True:
         deps = {fk.column.table for t in tables for fk in t.foreign_keys}
         if deps <= tables:
@@ -243,6 +243,98 @@ async def test_a_stale_snapshot_is_not_scanned(sessions):
                                kernel="10.0.26100.1", collected_at=datetime.now(timezone.utc) - timedelta(days=10)))
         await db.commit()
     assert (await vuln_scan.scan_once(FakeRedis()))["hosts"] == 0
+
+
+class _NoOsv:
+    """An httpx.AsyncClient stand-in for hosts whose OSV answers are empty."""
+    def __init__(self):
+        self.osv = FakeOSV({})
+
+    async def __aenter__(self):
+        return self.osv
+
+    async def __aexit__(self, *a):
+        return False
+
+
+async def _nvd(sessions, cves, matches):
+    """cves: (id, cvss, severity, title); matches: (cve, vendor, product, version, update, end_excl)."""
+    async with sessions() as db:
+        db.add_all([NvdCve(cve_id=i, cvss=c, severity=sev, title=t) for i, c, sev, t in cves])
+        await db.flush()
+        db.add_all([NvdCpeMatch(cve_id=c, vendor=v, product=p, version=ver, update=u,
+                                version_end_excl=end) for c, v, p, ver, u, end in matches])
+        await db.commit()
+
+
+async def test_windows_programs_are_checked_against_nvd(sessions, monkeypatch):
+    monkeypatch.setattr(vuln_scan.httpx, "AsyncClient", lambda **kw: _NoOsv())
+    await _nvd(sessions, [("CVE-2024-7001", 8.8, "high", "Chrome heap overflow")],
+               [("CVE-2024-7001", "google", "chrome", "*", "*", "131.0")])
+    agent = await _agent(sessions, "win-nvd")
+    await _snapshot(sessions, agent, "win-nvd", os_name="Windows 11 Pro", os_version="24H2",
+                    kernel="10.0.26100.9711",
+                    packages=[{"name": "Google Chrome", "version": "130.0.6723.70", "source": "windows"},
+                              {"name": "7-Zip 23.01", "version": "23.01", "source": "windows"}])
+    await vuln_scan.scan_once(FakeRedis())
+    found = await _open(sessions, agent)
+    assert list(found) == [("CVE-2024-7001", "Google Chrome")]
+    row = found[("CVE-2024-7001", "Google Chrome")]
+    assert (row.source, row.confidence, row.fixed_version, row.resolved_at) == ("nvd", "high", "131.0", None)
+    assert row.installed_version == "130.0.6723.70" and row.cvss == 8.8 and row.severity == "high"
+
+
+async def test_linux_nvd_is_override_only(sessions, monkeypatch):
+    monkeypatch.setattr(vuln_scan.httpx, "AsyncClient", lambda **kw: _NoOsv())
+    await _nvd(sessions,
+               [("CVE-2022-0001", 9.8, "critical", "openssl thing"), ("CVE-2024-8001", 7.5, "high", "Zimbra bug")],
+               [("CVE-2022-0001", "openssl", "openssl", "*", "*", "1.1.1l"),
+                ("CVE-2024-8001", "zimbra", "collaboration", "8.8.15", "p45", None)])
+    agent = await _agent(sessions, "mail")
+    await _snapshot(sessions, agent, "mail", os_name="Rocky Linux", os_version="8.9", kernel="4.18.0",
+                    packages=[{"name": "openssl", "version": "1.1.1k", "source": "rpm"},
+                              {"name": "zimbra-patch", "version": "8.8.15.1701429424.p45-1.r8", "source": "rpm"},
+                              {"name": "zimbra-core", "version": "8.8.15_GA_4570-1.r8", "source": "rpm"},
+                              {"name": "zimbra-store", "version": "8.8.15.1701429424.p45-1.r8", "source": "rpm"}])
+    await vuln_scan.scan_once(FakeRedis())
+    found = await _open(sessions, agent)
+    assert list(found) == [("CVE-2024-8001", "zimbra-patch")]  # zimbra-core stays out while zimbra-patch is there
+    assert found[("CVE-2024-8001", "zimbra-patch")].confidence == "high"
+    assert found[("CVE-2024-8001", "zimbra-patch")].source == "nvd"
+
+
+async def test_zimbra_core_is_used_when_the_patch_package_is_absent(sessions, monkeypatch):
+    monkeypatch.setattr(vuln_scan.httpx, "AsyncClient", lambda **kw: _NoOsv())
+    await _nvd(sessions, [("CVE-2024-8002", 6.1, "medium", "Zimbra xss")],
+               [("CVE-2024-8002", "zimbra", "collaboration", "8.8.15", "*", None)])
+    agent = await _agent(sessions, "mail2")
+    await _snapshot(sessions, agent, "mail2", os_name="Rocky Linux", os_version="8.9", kernel="4.18.0",
+                    packages=[{"name": "zimbra-core", "version": "8.8.15_GA_4570-1.r8", "source": "rpm"}])
+    await vuln_scan.scan_once(FakeRedis())
+    assert list(await _open(sessions, agent)) == [("CVE-2024-8002", "zimbra-core")]
+
+
+async def test_a_low_confidence_match_never_raises_a_kev_alert(sessions, monkeypatch):
+    monkeypatch.setattr(vuln_scan.httpx, "AsyncClient", lambda **kw: _NoOsv())
+    alerts = []
+
+    async def create_alert(*a, **kw):
+        alerts.append(a)
+    from worker import alert_manager
+    monkeypatch.setattr(alert_manager, "create_alert", create_alert)
+    await _nvd(sessions, [("CVE-2024-9001", 9.8, "critical", "Supertool RCE")],
+               [("CVE-2024-9001", "acmecorp", "supertool", "*", "*", "3.0")])
+    async with sessions() as db:
+        db.add(CveIntel(cve_id="CVE-2024-9001", kev=True, kev_name="Supertool RCE"))
+        await db.commit()
+    agent = await _agent(sessions, "win-low")
+    await _snapshot(sessions, agent, "win-low", os_name="Windows 11 Pro", os_version="24H2",
+                    kernel="10.0.26100.9711",
+                    packages=[{"name": "Supertool Pro", "version": "2.0", "source": "windows"}])
+    out = await vuln_scan.scan_once(FakeRedis())
+    row = (await _open(sessions, agent))[("CVE-2024-9001", "Supertool Pro")]
+    assert row.confidence == "low" and row.resolved_at is None
+    assert out["kev_alerts"] == 0 and alerts == []
 
 
 class PooledRedis(FakeRedis):

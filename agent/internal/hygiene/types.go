@@ -48,6 +48,9 @@ type InstalledPackage struct {
 	// SourceName is the source package the binary was built from (libssl3 ->
 	// openssl): distro advisories, and so OSV, are keyed by it.
 	SourceName string `json:"source_name,omitempty"`
+	// Vendor is who published the package: dpkg Maintainer, apk maintainer,
+	// rpm VENDOR, Windows Publisher. Empty when the package does not say.
+	Vendor string `json:"vendor,omitempty"`
 }
 
 type Report struct {

@@ -94,3 +94,28 @@ CREATE INDEX IF NOT EXISTS idx_enrollment_tokens_active ON enrollment_tokens(is_
 
 -- Column added later
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS is_isolated BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- NVD mirror (worker/nvd_sync.py): CVEs and their vulnerable CPE matches
+CREATE TABLE IF NOT EXISTS nvd_cves (
+    cve_id        VARCHAR(32) PRIMARY KEY,
+    cvss          DOUBLE PRECISION,
+    severity      VARCHAR(20),
+    title         VARCHAR(300),
+    published     TIMESTAMPTZ,
+    last_modified TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS nvd_cpe_matches (
+    id                 BIGSERIAL PRIMARY KEY,
+    cve_id             VARCHAR(32) NOT NULL REFERENCES nvd_cves(cve_id) ON DELETE CASCADE,
+    vendor             VARCHAR(255) NOT NULL,
+    product            VARCHAR(255) NOT NULL,
+    version            VARCHAR(100) NOT NULL DEFAULT '*',
+    "update"           VARCHAR(100) NOT NULL DEFAULT '*',
+    version_start_incl VARCHAR(100),
+    version_start_excl VARCHAR(100),
+    version_end_incl   VARCHAR(100),
+    version_end_excl   VARCHAR(100)
+);
+CREATE INDEX IF NOT EXISTS ix_nvd_cpe_matches_product ON nvd_cpe_matches(product);
+CREATE INDEX IF NOT EXISTS ix_nvd_cpe_matches_cve_id ON nvd_cpe_matches(cve_id);
+ALTER TABLE host_vulnerabilities ADD COLUMN IF NOT EXISTS confidence VARCHAR(10);

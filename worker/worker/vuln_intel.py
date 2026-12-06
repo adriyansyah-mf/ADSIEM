@@ -262,6 +262,8 @@ async def sync_msrc(redis, months: int) -> dict:
 async def sync_once(redis) -> dict:
     now = datetime.now(timezone.utc)
     out: dict[str, object] = {"last_attempt": now.isoformat()}
+    # marked before the feeds run: a sync still in progress is not "due" again
+    await redis.hset(STATE_KEY, mapping={"last_attempt": out["last_attempt"]})
     errors = []
     for name, job in (
         ("kev", lambda: _sync_kev()),
@@ -274,9 +276,21 @@ async def sync_once(redis) -> dict:
             reason = f"{type(exc).__name__}: {exc}".strip(": ")[:200]  # a timeout has no message
             log.warning("vuln_intel_feed_failed", feed=name, error=reason)
             errors.append(f"{name}: {reason}")
-    out["status"] = "error" if len(errors) == 3 else "partial" if errors else "ok"
+    if (await get_setting("vuln_nvd_enabled", "true")).lower() != "false":
+        try:
+            from worker.nvd_sync import sync_nvd
+
+            async def heartbeat():  # keep the lock through a sync longer than its 3600 s
+                await redis.expire(LOCK_KEY, 3600)
+            out["nvd"] = json.dumps(await sync_nvd(redis, heartbeat=heartbeat))
+        except Exception as exc:  # noqa: BLE001 — NVD is slow and rate limited; the other feeds stand alone
+            reason = f"{type(exc).__name__}: {exc}".strip(": ")[:200]
+            log.warning("vuln_intel_feed_failed", feed="nvd", error=reason)
+            errors.append(f"nvd: {reason}")
+    feeds = 3 + (1 if "nvd" in out or any(e.startswith("nvd:") for e in errors) else 0)
+    out["status"] = "error" if len(errors) == feeds else "partial" if errors else "ok"
     out["error"] = "; ".join(errors)
-    if not errors or len(errors) < 3:
+    if len(errors) < feeds:
         out["last_success"] = now.isoformat()
     await redis.hset(STATE_KEY, mapping={k: str(v) for k, v in out.items()})
     log.info("vuln_intel_synced", **{k: v for k, v in out.items() if k != "error"})

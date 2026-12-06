@@ -144,3 +144,25 @@ func TestCollectOnThisHost(t *testing.T) {
 		t.Fatalf("score %d", r.Score)
 	}
 }
+
+func TestParseRpmQueryKeepsVendor(t *testing.T) {
+	pkgs := parseRpmQuery("zimbra-core\t8.8.15-1.r8\tzimbra-core-8.8.15-1.r8.src.rpm\tZimbra Collaboration Suite\n" +
+		"bash\t5.1.8-9.el9\tbash-5.1.8-9.el9.src.rpm\tRocky Enterprise Software Foundation\n" +
+		"nov\t1-1\tnov-1-1.src.rpm\t(none)\n")
+	if len(pkgs) != 3 || pkgs[0].Vendor != "Rocky Enterprise Software Foundation" ||
+		pkgs[2].Vendor != "Zimbra Collaboration Suite" || pkgs[1].Vendor != "" || pkgs[2].SourceName != "zimbra-core" {
+		t.Fatalf("%+v", pkgs)
+	}
+}
+
+func TestParseDpkgAndApkKeepVendor(t *testing.T) {
+	pkgs := parseDpkgStatus(strings.NewReader("Package: foo\nStatus: install ok installed\nMaintainer: Acme Corp <dev@acme.example>\nVersion: 1.0\n\n" +
+		"Package: bar\nStatus: install ok installed\nVersion: 2.0\n"))
+	if len(pkgs) != 2 || pkgs[0].Vendor != "Acme Corp <dev@acme.example>" || pkgs[1].Vendor != "" {
+		t.Fatalf("dpkg %+v", pkgs)
+	}
+	pkgs = parseApkInstalled(strings.NewReader("P:foo\nV:1.0\nm:Acme Corp <dev@acme.example>\n\nP:bar\nV:2.0\n"))
+	if len(pkgs) != 2 || pkgs[0].Vendor != "Acme Corp <dev@acme.example>" || pkgs[1].Vendor != "" {
+		t.Fatalf("apk %+v", pkgs)
+	}
+}

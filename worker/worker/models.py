@@ -336,6 +336,30 @@ class MsrcFix(Base):
     title     = Column(Text)
     release   = Column(String(20), nullable=False)  # the CVRF document: 2026-Oct
 
+class NvdCve(Base):
+    """A CVE mirrored from NVD (worker/nvd_sync.py)."""
+    __tablename__ = "nvd_cves"
+    cve_id        = Column(String(32), primary_key=True)
+    cvss          = Column(Float)
+    severity      = Column(String(20))
+    title         = Column(String(300))
+    published     = Column(DateTime(timezone=True))
+    last_modified = Column(DateTime(timezone=True))
+
+class NvdCpeMatch(Base):
+    """A vulnerable CPE match of an NVD CVE: vendor/product with a version, or a version range."""
+    __tablename__ = "nvd_cpe_matches"
+    id                 = Column(BigInteger, primary_key=True, autoincrement=True)
+    cve_id             = Column(String(32), ForeignKey("nvd_cves.cve_id", ondelete="CASCADE"), nullable=False, index=True)
+    vendor             = Column(String(255), nullable=False)
+    product            = Column(String(255), nullable=False, index=True)
+    version            = Column(String(100), nullable=False, default="*")
+    update             = Column(String(100), nullable=False, default="*")
+    version_start_incl = Column(String(100))
+    version_start_excl = Column(String(100))
+    version_end_incl   = Column(String(100))
+    version_end_excl   = Column(String(100))
+
 class HostVulnerability(Base):
     """One CVE on one host (worker/vuln_scan.py): open while the last scan
     still finds it, resolved_at once it does not."""
@@ -346,7 +370,8 @@ class HostVulnerability(Base):
     group_id          = Column(String(100), nullable=False, default="default", index=True)
     hostname          = Column(String(255))
     cve_id            = Column(String(64), nullable=False, index=True)
-    source            = Column(String(10), nullable=False)    # osv | msrc
+    source            = Column(String(10), nullable=False)    # osv | msrc | nvd
+    confidence        = Column(String(10))                    # nvd rows only: high | low
     package           = Column(String(255), nullable=False, default="")
     installed_version = Column(String(255))
     fixed_version     = Column(String(255))
