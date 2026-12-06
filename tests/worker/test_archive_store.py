@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
 from worker.archive.store import Exists, LocalStore, as_store
@@ -82,3 +85,36 @@ def test_as_store_wraps_path(tmp_path):
     assert isinstance(as_store(str(tmp_path)), LocalStore)
     store = LocalStore(tmp_path)
     assert as_store(store) is store and store.name == "local"
+
+
+def test_put_bytes_if_absent_failed_write_leaves_key_absent(tmp_path, monkeypatch):
+    s = LocalStore(tmp_path)
+    real = Path.write_bytes
+
+    def boom(self, data):
+        real(self, data[:1])  # a truncated write, then the failure
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", boom)
+    with pytest.raises(OSError):
+        s.put_bytes(KEY, b"abc", if_absent=True)
+    monkeypatch.undo()
+    assert not s.exists(KEY)
+    assert not list(tmp_path.rglob("*.partial"))
+    s.put_bytes(KEY, b"abc", if_absent=True)
+    assert s.read_bytes(KEY) == b"abc"
+
+
+def test_put_file_link_failure_keeps_spool(tmp_path, monkeypatch):
+    s = LocalStore(tmp_path)
+    src = s.spool(KEY)
+    src.write_bytes(b"big")
+
+    def deny(*a, **k):
+        raise PermissionError("no links")
+
+    monkeypatch.setattr(os, "link", deny)
+    with pytest.raises(PermissionError):
+        s.put_file(KEY, src, if_absent=True)
+    assert src.read_bytes() == b"big"
+    assert not s.exists(KEY)

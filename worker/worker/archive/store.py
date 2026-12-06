@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import uuid
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
@@ -78,9 +79,9 @@ class LocalStore:
         try:
             os.link(src, dst)  # fails if dst exists, atomically
         except FileExistsError:
+            Path(src).unlink(missing_ok=True)  # a refused put still consumes src
             raise Exists(key) from None
-        finally:
-            Path(src).unlink(missing_ok=True)
+        Path(src).unlink(missing_ok=True)  # any other error leaves src for a retry
 
     def put_bytes(self, key: str, data: bytes, *, if_absent: bool) -> None:
         if not if_absent:
@@ -88,14 +89,13 @@ class LocalStore:
             src.write_bytes(data)
             self.put_file(key, src, if_absent=False)
             return
-        dst = self._path(key)
-        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.spool(f"{key}.{uuid.uuid4().hex}")  # unique, so writers never share a temp
         try:
-            fd = os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            raise Exists(key) from None
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
+            tmp.write_bytes(data)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        self.put_file(key, tmp, if_absent=True)  # readers never see a partial object
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
