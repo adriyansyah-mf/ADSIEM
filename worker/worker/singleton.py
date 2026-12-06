@@ -133,6 +133,20 @@ def default_lease() -> LeaseConnection:
     return _default
 
 
+async def _try_acquire_once(lease: LeaseConnection, name: str) -> int | None:
+    """try_acquire that a cancel cannot orphan: if the query was already granted when
+    the cancel landed, the lock is released instead of staying on the shared session."""
+    fut = asyncio.ensure_future(lease.try_acquire(name))
+    try:
+        return await asyncio.shield(fut)
+    except BaseException:
+        def done(f: asyncio.Future) -> None:
+            if not f.cancelled() and f.exception() is None and f.result() is not None:
+                asyncio.ensure_future(lease.release(name, f.result()))
+        fut.add_done_callback(done)
+        raise
+
+
 @asynccontextmanager
 async def hold(name: str, *, timeout: float | None, lease: LeaseConnection | None = None,
                poll: float = 1.0) -> AsyncIterator[None]:
@@ -140,12 +154,16 @@ async def hold(name: str, *, timeout: float | None, lease: LeaseConnection | Non
     TimeoutError when `timeout` passes first (nothing was held then); `timeout=None`
     waits forever. The lock is released on exit, however the block ends. Advisory
     locks are re-entrant within a session and a process shares one, so callers in
-    one process must serialise among themselves before calling this."""
+    one process must serialise among themselves before calling this.
+
+    Losing the lease inside the block (the session ending) is not detected here. The
+    archive relies on its create-if-absent .sum and claim puts, plus the 900 s claim
+    rule, so a second writer gets ChainConflict instead of forking the chain."""
     lease = lease or default_lease()
     loop = asyncio.get_running_loop()
     deadline = None if timeout is None else loop.time() + timeout
     while True:
-        gen = await lease.try_acquire(name)
+        gen = await _try_acquire_once(lease, name)
         if gen is not None:
             break
         wait = poll

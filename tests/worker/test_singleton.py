@@ -20,6 +20,7 @@ class FakeServer:
         self.current: "FakeConn | None" = None
         self.hang: asyncio.Event | None = None  # set: connect waits until it fires
         self.connect_kwargs: list[dict] = []
+        self.try_gate: asyncio.Event | None = None  # set: pg_try_advisory_lock answers once it fires
 
     async def connect(self, dsn, **kwargs):
         self.connect_kwargs.append(kwargs)
@@ -54,6 +55,8 @@ class FakeConn:
             raise ConnectionError("closed")
         self.server.queries.append((query, args))
         if "pg_try_advisory_lock" in query:
+            if self.server.try_gate is not None:
+                await self.server.try_gate.wait()
             g = self.server.grant
             return g.pop(0) if isinstance(g, list) else g
         if "SELECT 1" in query:
@@ -261,3 +264,24 @@ async def test_lease_connect_sets_keepalives():
     await _lease(server).try_acquire("t-ka")
     assert server.connect_kwargs == [{"server_settings": {
         "tcp_keepalives_idle": "15", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3"}}]
+
+
+async def test_hold_cancelled_mid_acquire_does_not_leak_the_lock():
+    server = FakeServer()
+    server.try_gate = asyncio.Event()
+    lease = _lease(server)
+
+    async def run():
+        async with hold("t-hold-leak", timeout=None, lease=lease):
+            pytest.fail("entered after cancel")
+
+    task = asyncio.create_task(run())
+    for _ in range(5):
+        await asyncio.sleep(0)  # the lock query is now pending
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    server.try_gate.set()  # Postgres had granted it all along
+    for _ in range(10):
+        await asyncio.sleep(0.01)
+    assert len(_unlocks(server, "t-hold-leak")) == 1
