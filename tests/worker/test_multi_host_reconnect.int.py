@@ -1,4 +1,5 @@
 """CI only: reconnect behaviour against real Postgres and Redis."""
+import asyncio
 import os
 
 import pytest
@@ -16,7 +17,6 @@ needs_redis = pytest.mark.skipif(not REDIS_URL, reason="TEST_REDIS_URL not set")
 
 
 @needs_db
-@pytest.mark.asyncio
 async def test_pg_reconnects_after_backend_is_terminated():
     u = make_url(DB_URL)
     hosts = f"127.0.0.1:1,{u.host}:{u.port or 5432}"
@@ -28,16 +28,26 @@ async def test_pg_reconnects_after_backend_is_terminated():
             pid = (await conn.execute(text("SELECT pg_backend_pid()"))).scalar()
         # The connection is back in the pool; kill its backend from outside.
         async with killer.connect() as other:
-            await other.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})
+            killed = (await other.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid})).scalar()
+            assert killed is True
+            # The signal is asynchronous: wait until the old backend is really gone.
+            for _ in range(50):
+                alive = (await other.execute(
+                    text("SELECT count(*) FROM pg_stat_activity WHERE pid = :pid"), {"pid": pid})).scalar()
+                if alive == 0:
+                    break
+                await asyncio.sleep(0.1)
+            assert alive == 0, "old backend still alive after 5s"
         async with eng.connect() as conn:
             assert (await conn.execute(text("SELECT 1"))).scalar() == 1
+            new_pid = (await conn.execute(text("SELECT pg_backend_pid()"))).scalar()
+        assert new_pid != pid
     finally:
         await eng.dispose()
         await killer.dispose()
 
 
 @needs_redis
-@pytest.mark.asyncio
 async def test_redis_plain_url_pings_and_reconnects_after_disconnect():
     client = make_client(REDIS_URL, "", "mymaster", decode_responses=True)
     try:
