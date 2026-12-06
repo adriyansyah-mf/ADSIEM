@@ -181,6 +181,8 @@ services:
     volumes:
       - agent_packages:/app/packages:ro
       - ./mmdb:/app/mmdb:ro
+      # the worker's log archive, read-only: the Log Archive page lists, verifies and downloads it
+      - ${BACKUP_DIR:-./backups}/archive:/archive:ro
     depends_on:
       package-builder:
         condition: service_completed_successfully

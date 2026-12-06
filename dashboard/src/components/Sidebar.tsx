@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Shield, FileText, Activity, Bell,
   BookOpen, Code, Users, Webhook, LogOut, Sun, Moon,
   ShieldAlert, GitMerge, ClipboardList, ArrowRightLeft, BookMarked,
-  FolderOpen, HeartPulse, Brain, Search, Terminal, Package, FileCode, Settings, Ban, ShieldX, ShieldCheck
+  FolderOpen, HeartPulse, Brain, Search, Terminal, Package, FileCode, Settings, Ban, ShieldX, ShieldCheck, Archive
 } from 'lucide-react'
 import { useState } from 'react'
 
@@ -32,6 +32,7 @@ const nav = [
   { to: '/handover',      label: 'Handover',     icon: ArrowRightLeft,  minRole: 'analyst'    },
   { to: '/webhooks',      label: 'Webhooks',     icon: Webhook,         minRole: 'admin'      },
   { to: '/audit-logs',    label: 'Audit Log',    icon: ClipboardList,   minRole: 'admin'      },
+  { to: '/log-archive',   label: 'Log Archive',  icon: Archive,         minRole: 'admin'      },
   { to: '/settings',      label: 'Settings',     icon: Settings,        minRole: 'admin'      },
   { to: '/users',         label: 'Users',        icon: Users,           minRole: 'superadmin' },
 ]

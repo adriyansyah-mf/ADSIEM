@@ -33,6 +33,7 @@ const NetworkHostPage = lazy(() => import('@/pages/network/NetworkHostPage'))
 const CasesPage = lazy(() => import('@/pages/CasesPage'))
 const CaseDetailPage = lazy(() => import('@/pages/CaseDetailPage'))
 const SettingsPage = lazy(() => import('@/pages/SettingsPage'))
+const LogArchivePage = lazy(() => import('@/pages/LogArchivePage'))
 const HygienePage = lazy(() => import('@/pages/HygienePage'))
 const VulnerabilitiesPage = lazy(() => import('@/pages/VulnerabilitiesPage'))
 const UEBAPage = lazy(() => import('@/pages/UEBAPage'))
@@ -131,6 +132,7 @@ export default function App() {
             <Route path="/soar" element={<ProtectedRoute minRole="analyst"><SoarPage /></ProtectedRoute>} />
             <Route path="/soar/:id" element={<ProtectedRoute minRole="analyst"><SoarEditorPage /></ProtectedRoute>} />
             <Route path="/audit-logs" element={<ProtectedRoute minRole="admin"><AuditLogsPage /></ProtectedRoute>} />
+            <Route path="/log-archive" element={<ProtectedRoute minRole="admin"><LogArchivePage /></ProtectedRoute>} />
             <Route path="/platform-health" element={<ProtectedRoute minRole="admin"><PlatformHealthPage /></ProtectedRoute>} />
           </Route>
         </Route>
