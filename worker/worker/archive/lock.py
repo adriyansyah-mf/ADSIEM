@@ -5,7 +5,8 @@ directory, so an in-process lock is not enough: two writers would read the same
 chain head and both write the next seq. `archive_lock(store, chain)` takes a
 per-chain asyncio.Lock (so tasks of one process queue up without threads), then,
 for a LocalStore, an exclusive lock on `<root>/.lock-<chain>`: flock on POSIX, msvcrt.locking on
-Windows. The file lock is tried without blocking and polled from a thread, so
+Windows; any other store takes the Postgres lease `archive:<chain>` (worker.singleton.hold)
+so hosts sharing a bucket have one writer. The file lock is tried without blocking and polled from a thread, so
 the event loop never blocks and a timed-out or cancelled waiter leaves no lock
 behind. flock needs a filesystem that honours it: local disks do, NFS may not.
 
@@ -16,10 +17,11 @@ import asyncio
 import os
 import threading
 import weakref
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
+from worker import singleton
 from worker.archive.store import LocalStore, Store, as_store
 
 CHAIN_ORDER = ("alerts", "logs")
@@ -125,7 +127,10 @@ async def archive_lock(store: Store | Path, chain: str, *, timeout: float | None
         try:
             if isinstance(store, LocalStore):
                 held["fd"] = await _acquire_file(store.root / f".lock-{chain}")
-            # else: the in-process lock only. A shared (Postgres) lease for remote stores goes here.
+            else:  # one writer per chain across hosts: a Postgres lease
+                stack = AsyncExitStack()
+                await stack.enter_async_context(singleton.hold(f"archive:{chain}", timeout=None))
+                held["stack"] = stack
         except BaseException:
             local.release()
             raise
@@ -139,6 +144,11 @@ async def archive_lock(store: Store | Path, chain: str, *, timeout: float | None
         if "fd" in held:  # acquired just as the timeout hit
             _release_file(held["fd"])
             local.release()
+        elif "stack" in held:
+            try:
+                await held["stack"].aclose()
+            finally:
+                local.release()
         raise LockTimeout(f"archive lock {chain} not acquired in {timeout}s") from None
     try:
         yield
@@ -146,5 +156,7 @@ async def archive_lock(store: Store | Path, chain: str, *, timeout: float | None
         try:
             if "fd" in held:
                 _release_file(held["fd"])
+            if "stack" in held:
+                await held["stack"].aclose()
         finally:
             local.release()

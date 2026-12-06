@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from worker import singleton
-from worker.singleton import LeaseConnection, lease_key, run_singleton
+from worker.singleton import LeaseConnection, hold, lease_key, run_singleton
 
 
 class FakeServer:
@@ -19,8 +19,10 @@ class FakeServer:
         self.queries: list[tuple[str, tuple]] = []
         self.current: "FakeConn | None" = None
         self.hang: asyncio.Event | None = None  # set: connect waits until it fires
+        self.connect_kwargs: list[dict] = []
 
-    async def connect(self, dsn):
+    async def connect(self, dsn, **kwargs):
+        self.connect_kwargs.append(kwargs)
         if self.hang is not None:
             await self.hang.wait()
         if self.connect_failures:
@@ -229,3 +231,33 @@ async def test_connect_has_timeout(monkeypatch):
     server = FakeServer()
     server.hang = asyncio.Event()              # database host blackholed
     assert await asyncio.wait_for(_lease(server).try_acquire("t-hang"), 1) is None
+
+
+async def test_hold_waits_until_free():
+    server = FakeServer(grant=[False, False, True])
+    async with hold("t-hold-wait", timeout=1, lease=_lease(server), poll=0.01):
+        assert sum("pg_try_advisory_lock" in q for q, _ in server.queries) == 3
+
+
+async def test_hold_timeout_raises():
+    server = FakeServer(grant=False)
+    with pytest.raises(TimeoutError):
+        async with hold("t-hold-to", timeout=0.05, lease=_lease(server), poll=0.01):
+            pytest.fail("entered without the lock")
+    assert not _unlocks(server, "t-hold-to")
+
+
+async def test_hold_releases_on_exit():
+    server = FakeServer()
+    with pytest.raises(RuntimeError):
+        async with hold("t-hold-rel", timeout=1, lease=_lease(server)):
+            assert not _unlocks(server, "t-hold-rel")
+            raise RuntimeError("boom")
+    assert len(_unlocks(server, "t-hold-rel")) == 1
+
+
+async def test_lease_connect_sets_keepalives():
+    server = FakeServer()
+    await _lease(server).try_acquire("t-ka")
+    assert server.connect_kwargs == [{"server_settings": {
+        "tcp_keepalives_idle": "15", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3"}}]

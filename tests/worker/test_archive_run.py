@@ -72,6 +72,19 @@ class FakeES(BaseES):
                 if "restored_at" not in s}
 
 
+@pytest.fixture(autouse=True)
+def _no_cluster_lease(monkeypatch):
+    """A non-local store takes a Postgres lease; no database here, so grant it at once."""
+    from contextlib import asynccontextmanager
+    from worker import singleton
+
+    @asynccontextmanager
+    async def hold(name, *, timeout, lease=None, poll=1.0):
+        yield
+
+    monkeypatch.setattr(singleton, "hold", hold)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     settings = {"archive_enabled": "true", "retention_logs_days": "1", "retention_archive_days": "365",
@@ -574,7 +587,7 @@ def test_from_config_picks_the_backend(monkeypatch, tmp_path):
         st.from_config()
 
 
-def test_lock_on_a_non_local_store_is_in_process_only(tmp_path):
+def test_lock_on_a_non_local_store_queues_in_process(tmp_path):
     async def run():
         async with arch_lock.archive_lock(_FakeStore(), "logs"):
             assert arch_lock.locked(_FakeStore(), "logs")
