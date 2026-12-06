@@ -123,7 +123,9 @@ those. The user wants **all installed software** checked.
     is not a known distro vendor.
     - Distro vendors: Rocky, Red Hat, AlmaLinux, CentOS, Fedora/EPEL, Oracle,
       SUSE/openSUSE, Amazon.
-    - Matching is case-insensitive and by substring.
+    - Matching is case-insensitive and by substring. Substrings err towards
+      "distro": a third-party vendor such as "Oracle America" (VirtualBox,
+      MySQL) or one containing "amazon" is treated as distro and left out.
     - dpkg and apk stay override-only: their "vendor" is the package
       maintainer, often a person, which says nothing about origin.
 

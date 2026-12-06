@@ -258,10 +258,11 @@ class NvdIndex:
         missing = {k for k in keys if k in self._keys and k not in self._rows}
         if not missing:
             return
-        for k in missing:
-            self._rows[k] = []
-        for r in await self._fetch(db, missing):
-            self._rows.setdefault((r.vendor, r.product), []).append(r)
+        rows = await self._fetch(db, missing)  # raises to the host's handler; nothing is cached then
+        fetched: dict = {k: [] for k in missing}
+        for r in rows:
+            fetched.setdefault((r.vendor, r.product), []).append(r)
+        self._rows.update(fetched)
 
 
 async def load_nvd_index(db) -> NvdIndex:
@@ -462,7 +463,8 @@ async def scan_once(redis) -> dict:
                 seen.add(snap.agent_id)
                 try:
                     async with AsyncSessionLocal() as db:
-                        base = await windows_findings(db, snap) if windows_build(snap.os_name, snap.kernel)                             else await linux_findings(client, redis, snap)
+                        base = await windows_findings(db, snap) if windows_build(snap.os_name, snap.kernel) \
+                            else await linux_findings(client, redis, snap)
                         found = merge_findings(base, await nvd_findings(db, snap, nvd_index))
                         new = await apply(db, snap, found, now)
                         alerts += await alert_kev(db, snap, alertable(found, new))

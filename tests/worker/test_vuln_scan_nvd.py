@@ -177,3 +177,26 @@ async def test_scan_releases_the_derived_index(monkeypatch):
     monkeypatch.setattr(vuln_scan, "load_nvd_index", load)
     await vuln_scan.scan_once(Redis())
     assert cpe_match._derived_cache["index"] is None
+
+
+async def test_a_failed_row_fetch_is_not_cached_and_is_retried():
+    """A fetch that raises must not leave its keys cached as "no rows": later
+    hosts would then resolve their open findings."""
+    full = _index(CHROME)
+    calls = []
+
+    async def fetch(db, keys):
+        calls.append(set(keys))
+        if len(calls) == 1:
+            raise ConnectionError("db dropped")
+        return [r for k in keys for r in full.get(k, [])]
+    index = vuln_scan.NvdIndex(full.keys(), fetch=fetch)
+    try:
+        await index.load_rows(None, {("google", "chrome")})
+    except ConnectionError:
+        pass
+    else:
+        raise AssertionError("the fetch error must propagate to the per-host handler")
+    assert index.get(("google", "chrome")) is None
+    await index.load_rows(None, {("google", "chrome")})
+    assert len(calls) == 2 and index.get(("google", "chrome")) == [CHROME]
