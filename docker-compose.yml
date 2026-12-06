@@ -77,6 +77,8 @@ services:
       ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
       # snapshot repository (worker/worker/es_snapshots.py registers it + an SLM policy)
       path.repo: /usr/share/elasticsearch/snapshots
+      # S3 snapshots (ES_SNAPSHOT_REPO=s3): the access keys live in the Elasticsearch keystore
+      # (s3.client.default.access_key / .secret_key), never in this file.
     volumes:
       - es_data:/usr/share/elasticsearch/data
       - ${BACKUP_DIR:-./backups}/elasticsearch:/usr/share/elasticsearch/snapshots

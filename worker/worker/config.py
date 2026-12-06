@@ -41,6 +41,11 @@ ELASTICSEARCH_HOSTS: str = os.environ.get("ELASTICSEARCH_HOSTS", "")
 DATABASE_HOSTS: str = os.environ.get("DATABASE_HOSTS", "")
 REDIS_SENTINELS: str = os.environ.get("REDIS_SENTINELS", "")
 REDIS_SENTINEL_MASTER: str = os.environ.get("REDIS_SENTINEL_MASTER", "mymaster")
+# Elasticsearch snapshot repository: "fs" (path.repo) or "s3". The S3 access keys
+# are never configured here; Elasticsearch reads them from its keystore.
+ES_SNAPSHOT_REPO: str = os.environ.get("ES_SNAPSHOT_REPO", "fs")
+ES_SNAPSHOT_BUCKET: str = os.environ.get("ES_SNAPSHOT_BUCKET", "")
+ES_SNAPSHOT_BASE_PATH: str = os.environ.get("ES_SNAPSHOT_BASE_PATH", "adsiem")
 
 # Dead-letter queue for log lines that failed processing (consumer.py).
 # Retries wait for Elasticsearch to be reachable, so an outage doesn't burn

@@ -95,3 +95,49 @@ async def test_last_status_converts_epoch_millis():
     async with _client(handler) as c:
         st = await es_snapshots.last_status(c)
     assert st["last_success"].startswith("2026-11-12T") and st["last_failure"].startswith("2026-11-11T")
+
+
+def _recording_client(bodies):
+    def handler(request):
+        bodies.append((request.method, request.url.path, json.loads(request.content or b"{}")))
+        return httpx.Response(200, json={"acknowledged": True})
+    return _client(handler)
+
+
+def _s3(monkeypatch):
+    from worker import config
+    monkeypatch.setattr(config, "ES_SNAPSHOT_REPO", "s3", raising=False)
+    monkeypatch.setattr(config, "ES_SNAPSHOT_BUCKET", "adsiem-snapshots", raising=False)
+    monkeypatch.setattr(config, "ES_SNAPSHOT_BASE_PATH", "adsiem", raising=False)
+
+
+async def test_s3_repository_body_has_no_keys(monkeypatch):
+    _s3(monkeypatch)
+    calls = []
+    async with _recording_client(calls) as c:
+        assert await es_snapshots.ensure(c)
+    method, path, body = calls[0]
+    assert (method, path) == ("PUT", f"/_snapshot/{es_snapshots.REPOSITORY}")
+    assert body == {"type": "s3", "settings": {"bucket": "adsiem-snapshots", "base_path": "adsiem", "compress": True}}
+    assert "access_key" not in json.dumps(calls) and "secret_key" not in json.dumps(calls)
+    assert calls[1][2]["repository"] == es_snapshots.REPOSITORY
+
+
+async def test_s3_repository_registration_is_idempotent(monkeypatch):
+    _s3(monkeypatch)
+    calls = []
+    async with _recording_client(calls) as c:
+        assert await es_snapshots.ensure(c)
+        assert await es_snapshots.ensure(c)
+    repos = [b for m, p, b in calls if p.startswith("/_snapshot/")]
+    assert len(repos) == 2 and repos[0] == repos[1]
+
+
+async def test_fs_default_is_unchanged():
+    from worker import config
+    assert config.ES_SNAPSHOT_REPO == "fs"
+    assert config.ES_SNAPSHOT_BASE_PATH == "adsiem"
+    calls = []
+    async with _recording_client(calls) as c:
+        assert await es_snapshots.ensure(c)
+    assert calls[0][2] == {"type": "fs", "settings": {"location": es_snapshots.REPOSITORY_PATH, "compress": True}}

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 import structlog
 
+from worker import config
 from worker.settings_cache import int_setting
 
 log = structlog.get_logger()
@@ -35,13 +36,21 @@ def policy_body(retain_days: int = RETAIN_DAYS) -> dict:
     }
 
 
+def repository_body() -> dict:
+    """fs by default; s3 when ES_SNAPSHOT_REPO=s3. No S3 keys here: Elasticsearch
+    reads s3.client.default.access_key/secret_key from its keystore."""
+    if config.ES_SNAPSHOT_REPO.lower() == "s3":
+        return {"type": "s3", "settings": {"bucket": config.ES_SNAPSHOT_BUCKET,
+                                           "base_path": config.ES_SNAPSHOT_BASE_PATH, "compress": True}}
+    return {"type": "fs", "settings": {"location": REPOSITORY_PATH, "compress": True}}
+
+
 async def ensure(client) -> bool:
     """Create or update the repository and the SLM policy. Returns False (and
     logs why) when snapshots aren't configured, e.g. path.repo isn't set."""
     if os.environ.get("ES_SNAPSHOTS", "on").lower() in ("off", "0", "false"):
         return False
-    resp = await client.put(f"/_snapshot/{REPOSITORY}",
-                            json={"type": "fs", "settings": {"location": REPOSITORY_PATH, "compress": True}})
+    resp = await client.put(f"/_snapshot/{REPOSITORY}", json=repository_body())
     if resp.status_code not in (200, 201):
         log.warning("es_snapshot_repository_unavailable", status=resp.status_code, body=resp.text[:300],
                     hint="set path.repo on elasticsearch and mount BACKUP_DIR (docs/operations/backup-restore.md)")
