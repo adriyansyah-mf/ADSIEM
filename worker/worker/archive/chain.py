@@ -34,12 +34,15 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import AsyncIterator, BinaryIO, Callable, Iterator
 
+import structlog
+
 from worker.archive.store import Exists, LocalStore, Store, as_store
 
 CHAINS = ("logs", "alerts")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _FIELDS = ("file", "day", "seq", "records", "first", "last", "sha256", "previous", "previous_sha256")
 _CHUNK = 1 << 20
+log = structlog.get_logger()
 CLAIM_STALE_SECONDS = 900  # off a LocalStore, a claim without its .sum is a dead writer's only once this old
 
 
@@ -242,6 +245,11 @@ def _claim_seq(store: Store, claim: str, nonce: str, sum_key: str) -> None:
     store.put_bytes(claim, body, if_absent=False)  # its writer died before its .sum landed
 
 
+def _release_own_claim(store: Store, claim: str, nonce: str) -> None:
+    if _read_claim(store, claim)[0] == nonce:
+        store.delete(claim)
+
+
 async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterator[list[dict]],
                 time_key: Callable[[dict], str | None]) -> Sum:
     """Write the next part of `day` and link it to the current chain head."""
@@ -304,8 +312,7 @@ async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterat
             if p is not None:
                 p.unlink(missing_ok=True)
         try:
-            if _read_claim(store, claim)[0] == nonce:
-                store.delete(claim)
+            await asyncio.to_thread(_release_own_claim, store, claim, nonce)
         except Exception:
             pass
         raise
@@ -314,7 +321,8 @@ async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterat
 
 
 def discard(store: Store | Path, s: Sum) -> None:
-    """Remove the chain head `s`, a write its caller rejected, and release its seq."""
+    """Remove the chain head `s`, a write its caller rejected, and release its seq.
+    Blocking on a remote store: async callers run it through asyncio.to_thread."""
     store = as_store(store)
     store.delete(s.key)  # .sum first: without it the file does not exist
     store.delete(s.gz_key)
@@ -387,13 +395,27 @@ def prune(store: Store | Path, chain: str, before: date) -> int:
     for s in all_sums:
         if s.day >= before:
             break
-        store.delete(s.key)  # .sum first: without it the file does not exist
-        store.delete(s.gz_key)
+        try:
+            store.delete(s.key)  # .sum first: without it the file does not exist
+        except PermissionError:
+            log.warning("archive_prune_locked", chain=chain, key=s.key)
+            break
+        try:
+            store.delete(s.gz_key)
+        except PermissionError:
+            log.warning("archive_prune_locked", chain=chain, key=s.gz_key)
+            removed += 1  # the .sum is gone, so the file no longer exists: the anchor moves on
+            pruned.append(s)
+            break
         pruned.append(s)
         removed += 2
     if pruned:
         rest = all_sums[len(pruned):]
         stop = rest[0].seq if rest else pruned[-1].seq + 1
         for n in range(pruned[0].seq, stop):
-            store.delete(_claim_key(chain, n))
+            try:
+                store.delete(_claim_key(chain, n))
+            except PermissionError:
+                log.warning("archive_prune_locked", chain=chain, key=_claim_key(chain, n))
+                break
     return removed

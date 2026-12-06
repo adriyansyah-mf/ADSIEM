@@ -3,6 +3,7 @@ import hashlib
 from datetime import date
 
 import pytest
+import structlog.testing
 
 from worker.archive import chain
 from worker.archive.store import LocalStore
@@ -361,3 +362,27 @@ async def test_discard_removes_head_and_its_claim(tmp_path):
     assert st.exists(_claim(1))
     again = await chain.write(st, "logs", D3, _rows(1), _tk)
     assert again.seq == 2 and _claim_body(st, 2)[1] == "2026/Nov/logs-13.sum"
+
+
+class _LockedStore(LocalStore):
+    """A LocalStore whose deletes of the listed keys fail like an object-locked bucket."""
+    def __init__(self, root, locked):
+        super().__init__(root)
+        self.locked = set(locked)
+
+    def delete(self, key):
+        if key in self.locked:
+            raise PermissionError(key)
+        super().delete(key)
+
+
+def test_prune_stops_at_a_locked_file_and_logs(tmp_path):
+    w(tmp_path, date(2026, 11, 1), [{"t": "a"}])
+    w(tmp_path, date(2026, 11, 2), [{"t": "b"}])
+    w(tmp_path, date(2026, 11, 3), [{"t": "c"}])
+    st = _LockedStore(tmp_path, {"2026/Nov/logs-02.sum"})
+    with structlog.testing.capture_logs() as logs:
+        assert chain.prune(st, "logs", date(2026, 12, 1)) == 2  # seq 1 only
+    assert [s.seq for s in chain.sums(st, "logs")] == [2, 3]
+    assert [e["event"] for e in logs] == ["archive_prune_locked"]
+    assert chain.verify(st, "logs", hashes=True, until=date(2026, 11, 3)).problems == []

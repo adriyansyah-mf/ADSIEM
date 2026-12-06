@@ -91,7 +91,7 @@ async def export_day(root: Path, client: httpx.AsyncClient, day: date) -> chain.
         s = await chain.write(root, CHAIN, day, pages, _time_key)
     actual = await asyncio.to_thread(_count_lines, root, s)
     if actual != expected:
-        chain.discard(root, s)  # the newest file: removing it keeps the chain intact
+        await asyncio.to_thread(chain.discard, root, s)  # the newest file: removing it keeps the chain intact
         raise ArchiveError(f"archive of {day} holds {actual} records but Elasticsearch counted {expected}")
     return s
 
@@ -117,7 +117,7 @@ async def export_late(root: Path, client: httpx.AsyncClient, day: date) -> chain
     async with aclosing(fresh()) as batches:
         s = await chain.write(root, CHAIN, day, batches, _time_key)
     if s.records == 0:
-        chain.discard(root, s)
+        await asyncio.to_thread(chain.discard, root, s)
         return None
     return s
 

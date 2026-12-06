@@ -9,8 +9,11 @@ one chain position."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import tempfile
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
@@ -105,6 +108,124 @@ class LocalStore:
     def free_bytes(self) -> int | None:
         return shutil.disk_usage(self.root).free
 
+_MISSING = {"NoSuchKey", "404", "NotFound"}
+_TAKEN = {"PreconditionFailed", "412", "ConditionalRequestConflict", "409"}
+
+
+def _code(e: Exception) -> str | None:
+    """The S3 error code of a botocore ClientError, None for any other exception."""
+    resp = getattr(e, "response", None)
+    return str(resp.get("Error", {}).get("Code")) if isinstance(resp, dict) else None
+
+
+class S3Store:
+    """The archive in an S3-compatible bucket (AWS, MinIO). `client` is a boto3 S3 client.
+    Create-if-absent is a conditional put (`If-None-Match: *`). With lock_days > 0 every
+    put carries a COMPLIANCE retention, so a delete before it ends fails with
+    PermissionError. Calls are sync; callers run them in threads."""
+    name = "s3"
+
+    def __init__(self, client, bucket: str, prefix: str = "", spool_dir: Path | None = None, lock_days: int = 0):
+        self.client = client
+        self.bucket = bucket
+        self.prefix = prefix.strip("/") + "/" if prefix.strip("/") else ""
+        self.spool_dir = Path(spool_dir) if spool_dir else None
+        self.lock_days = lock_days
+
+    def _k(self, key: str) -> str:
+        return self.prefix + key
+
+    def _lock(self) -> dict:
+        if self.lock_days <= 0:
+            return {}
+        return {"ObjectLockMode": "COMPLIANCE",
+                "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=self.lock_days)}
+
+    def usable(self) -> bool:
+        try:
+            self.client.head_bucket(Bucket=self.bucket)
+            return True
+        except Exception:
+            return False
+
+    def sum_keys(self, chain: str) -> list[str]:
+        pat = re.compile(rf"^[^/]+/[^/]+/{re.escape(chain)}-[^/]*\.sum$")
+        out = []
+        for page in self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=self.prefix):
+            for o in page.get("Contents", []):
+                k = o["Key"][len(self.prefix):]
+                if pat.match(k):
+                    out.append(k)
+        return out
+
+    def _get(self, key: str):
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=self._k(key))["Body"]
+        except Exception as e:
+            if _code(e) in _MISSING:
+                raise FileNotFoundError(key) from None
+            raise
+
+    def read_bytes(self, key: str) -> bytes:
+        with self._get(key) as body:
+            return body.read()
+
+    def open(self, key: str) -> BinaryIO:
+        return self._get(key)
+
+    def size(self, key: str) -> int | None:
+        try:
+            return self.client.head_object(Bucket=self.bucket, Key=self._k(key))["ContentLength"]
+        except Exception as e:
+            if _code(e) in _MISSING:
+                return None
+            raise
+
+    def exists(self, key: str) -> bool:
+        return self.size(key) is not None
+
+    def spool(self, key: str) -> Path:
+        d = self.spool_dir or Path(tempfile.gettempdir())
+        d.mkdir(parents=True, exist_ok=True)
+        return d / f"archive-{uuid.uuid4().hex}.partial"
+
+    def _put(self, key: str, body, if_absent: bool) -> None:
+        extra = {"IfNoneMatch": "*"} if if_absent else {}
+        try:
+            self.client.put_object(Bucket=self.bucket, Key=self._k(key), Body=body, **extra, **self._lock())
+        except Exception as e:
+            if if_absent and _code(e) in _TAKEN:
+                raise Exists(key) from None
+            raise
+
+    def put_file(self, key: str, src: Path, *, if_absent: bool) -> None:
+        if not if_absent:
+            extra = self._lock()
+            self.client.upload_file(str(src), self.bucket, self._k(key), ExtraArgs=extra or None)
+            Path(src).unlink(missing_ok=True)
+            return
+        try:
+            with open(src, "rb") as f:
+                self._put(key, f, True)
+        except Exists:
+            Path(src).unlink(missing_ok=True)  # a refused put still consumes src
+            raise
+        Path(src).unlink(missing_ok=True)  # any other error leaves src for a retry
+
+    def put_bytes(self, key: str, data: bytes, *, if_absent: bool) -> None:
+        self._put(key, data, if_absent)
+
+    def delete(self, key: str) -> None:
+        try:
+            self.client.delete_object(Bucket=self.bucket, Key=self._k(key))
+        except Exception as e:
+            if _code(e) == "AccessDenied":
+                raise PermissionError(f"{key} is locked") from None
+            raise
+
+    def free_bytes(self) -> int | None:
+        return None
+
 
 def as_store(x: Store | Path | str) -> Store:
     return LocalStore(Path(x)) if isinstance(x, (Path, str)) else x
@@ -116,5 +237,23 @@ def from_config() -> Store:
     if backend == "local":
         return LocalStore(Path(config.ARCHIVE_DIR))
     if backend == "s3":
-        raise NotImplementedError("s3 archive backend arrives in a later release")
+        return _s3_from_config()
     raise ValueError(f"unknown ARCHIVE_BACKEND {backend!r} (expected 'local' or 's3')")
+
+
+def _s3_from_config() -> S3Store:
+    if not config.ARCHIVE_S3_BUCKET:
+        raise ValueError("ARCHIVE_BACKEND=s3 needs ARCHIVE_S3_BUCKET")
+    import boto3  # only an s3 install needs it
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=config.ARCHIVE_S3_ENDPOINT or None,
+        region_name=config.ARCHIVE_S3_REGION,
+        aws_access_key_id=config.ARCHIVE_S3_ACCESS_KEY or None,
+        aws_secret_access_key=config.ARCHIVE_S3_SECRET_KEY or None,
+        verify=config.ARCHIVE_S3_CA_BUNDLE or None,
+    )
+    return S3Store(client, config.ARCHIVE_S3_BUCKET, config.ARCHIVE_S3_PREFIX,
+                   Path(config.ARCHIVE_SPOOL_DIR) if config.ARCHIVE_SPOOL_DIR else None,
+                   config.ARCHIVE_S3_OBJECT_LOCK_DAYS)

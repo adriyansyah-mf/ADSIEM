@@ -560,8 +560,15 @@ def test_from_config_picks_the_backend(monkeypatch, tmp_path):
     got = st.from_config()
     assert isinstance(got, st.LocalStore) and got.root == tmp_path
     monkeypatch.setattr(config, "ARCHIVE_BACKEND", "s3")
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError):  # no bucket named
         st.from_config()
+    monkeypatch.setattr(config, "ARCHIVE_S3_BUCKET", "b")
+    monkeypatch.setattr(config, "ARCHIVE_S3_PREFIX", "pre")
+    monkeypatch.setattr(config, "ARCHIVE_S3_ACCESS_KEY", "x")
+    monkeypatch.setattr(config, "ARCHIVE_S3_SECRET_KEY", "x")
+    monkeypatch.setattr(config, "ARCHIVE_S3_OBJECT_LOCK_DAYS", 5)
+    got = st.from_config()
+    assert isinstance(got, st.S3Store) and (got.bucket, got.prefix, got.lock_days) == ("b", "pre/", 5)
     monkeypatch.setattr(config, "ARCHIVE_BACKEND", "nope")
     with pytest.raises(ValueError):
         st.from_config()
