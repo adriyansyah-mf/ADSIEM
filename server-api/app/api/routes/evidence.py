@@ -67,8 +67,12 @@ async def get_agent_evidence(
 ):
     agent = await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
     scope = (EvidenceInbox.agent_id == agent.id, _in_scope(group_filter))
+    # Only open rows (idx_evidence_open): an agent keeps millions of completed
+    # receipts for 30 days, and counting them took minutes.
     counts = dict((await db.execute(
-        select(EvidenceInbox.status, func.count()).where(*scope).group_by(EvidenceInbox.status)
+        select(EvidenceInbox.status, func.count())
+        .where(*scope, EvidenceInbox.status.in_(("pending", "dead_letter")))
+        .group_by(EvidenceInbox.status)
     )).all())
     oldest_pending = await db.scalar(
         select(func.min(EvidenceInbox.received_at)).where(*scope, EvidenceInbox.status == "pending"))
@@ -82,7 +86,6 @@ async def get_agent_evidence(
         "health": agent.evidence_health,
         "inbox": {
             "pending": counts.get("pending", 0),
-            "completed": counts.get("completed", 0),
             "dead_letter": counts.get("dead_letter", 0),
             "oldest_pending_at": oldest_pending.isoformat() if oldest_pending else None,
             # metadata only: payloads stay in the inbox

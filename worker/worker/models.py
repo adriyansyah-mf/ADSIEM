@@ -534,6 +534,8 @@ class EvidenceInbox(Base):
         Index("idx_evidence_dispatch", "next_dispatch_at", postgresql_where=text("status = 'pending'")),
         Index("idx_evidence_attempt", "next_attempt_at", postgresql_where=text("status = 'pending'")),
         Index("idx_evidence_retention", "completed_at", postgresql_where=text("status = 'completed'")),
+        Index("idx_evidence_open", "agent_id", "status", "received_at",
+              postgresql_where=text("status <> 'completed'")),
     )
     receipt_id       = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     agent_id         = Column(UUID(as_uuid=True), nullable=False)

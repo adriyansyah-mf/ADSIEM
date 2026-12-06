@@ -749,7 +749,10 @@ async def lifespan(app: FastAPI):
     _investigation_scheduler = asyncio.create_task(investigator.scheduler_loop())
     from app.services import report_schedules
     _report_scheduler = asyncio.create_task(report_schedules.scheduler_loop())  # one replica claims each run
+    from app.services.evidence_schema import ensure_open_index
+    _evidence_index = asyncio.create_task(ensure_open_index())  # minutes on a large inbox: not on the startup path
     yield
+    _evidence_index.cancel()
     _listener_task.cancel()
     _investigation_scheduler.cancel()
     _report_scheduler.cancel()

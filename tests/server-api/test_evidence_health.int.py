@@ -112,7 +112,7 @@ async def test_heartbeat_stores_health_with_server_receipt_time(evidence_api):
     assert detail["health"]["known_loss"] == {"capacity": 2} and detail["health"]["indexed_events"] == 7
     assert detail["health"]["sources"]["file:/var/log/auth.log"]["state"] == "paused"
     assert datetime.fromisoformat(detail["reported_at"]) >= before
-    assert detail["inbox"] == {"pending": 0, "completed": 0, "dead_letter": 0, "oldest_pending_at": None,
+    assert detail["inbox"] == {"pending": 0, "dead_letter": 0, "oldest_pending_at": None,
                                "dead_letters": []}
 
 

@@ -151,7 +151,6 @@ export interface AgentEvidence extends AgentEvidenceSummary {
   health: EvidenceHealthSnapshot | null
   inbox: {
     pending: number
-    completed: number
     dead_letter: number
     oldest_pending_at: string | null
     dead_letters: EvidenceDeadLetter[]
