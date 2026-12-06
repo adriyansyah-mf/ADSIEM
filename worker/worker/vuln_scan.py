@@ -8,6 +8,10 @@ host_vulnerabilities current (vuln_priority.py ranks them):
 - Windows: the build and update revision (kernel 10.0.26100.9711) against
   Microsoft's fixed builds (msrc_fixes, vuln_intel.py): every CVE whose fix
   is a later UBR is open, with the KB that fixes it.
+- NVD (mirror in nvd_cves / nvd_cpe_matches, cpe_match.py): every Windows
+  program with a version, and on Linux only packages an override names
+  (Zimbra); distro packages stay with OSV because of backports. Rows carry a
+  confidence (high | low); low ones never raise a KEV alert.
 
 A CVE no longer found is resolved; a CVE on the CISA KEV list that is new on
 a host raises one alert for that host."""
@@ -209,6 +213,94 @@ async def windows_findings(db, snap) -> dict[tuple[str, str], dict]:
         "title": " · ".join(x for x in (f.impact, f.title) if x) or None} for f in rows}
 
 
+# ─── NVD ──────────────────────────────────────────────────────────
+
+async def load_nvd_index(db) -> dict:
+    """{(vendor, product): [CpeRow]} from the NVD mirror, loaded once per scan."""
+    from worker.cpe_match import CpeRow
+    from worker.models import NvdCpeMatch
+    q = select(NvdCpeMatch.vendor, NvdCpeMatch.product, NvdCpeMatch.version, NvdCpeMatch.update,
+               NvdCpeMatch.version_start_incl, NvdCpeMatch.version_start_excl,
+               NvdCpeMatch.version_end_incl, NvdCpeMatch.version_end_excl, NvdCpeMatch.cve_id)
+    index: dict = {}
+    for r in (await db.execute(q)):
+        index.setdefault((r[0], r[1]), []).append(CpeRow(*r))
+    return index
+
+
+def nvd_matches(snap, index: dict, rules=None) -> list[tuple[str, str, object]]:
+    """(software name, version, Match) for what the host reports. Windows: every
+    program with a version. Linux: only packages an override names; zimbra-core
+    is skipped while zimbra-patch is installed (it would repeat its CVEs)."""
+    from worker.cpe_match import apply_override, match_software, _default_rules
+    if rules is None:
+        rules = _default_rules()
+    windows = "windows" in (snap.os_name or "").lower()
+    pkgs = [p for p in snap.packages or [] if isinstance(p, dict)]
+    names = {str(p.get("name") or "") for p in pkgs}
+    out = []
+    for p in pkgs:
+        name, version = str(p.get("name") or "").strip(), str(p.get("version") or "").strip()
+        if not name or not version:
+            continue
+        if windows:
+            if p.get("source") != "windows":
+                continue
+        else:
+            ov = apply_override(rules, name, version)
+            if ov is None or ov.ignore:
+                continue
+            if name == "zimbra-core" and "zimbra-patch" in names:
+                continue
+        for m in match_software(name, version, index, rules):
+            out.append((name, version, m))
+    return out
+
+
+async def nvd_findings(db, snap, index: dict | None = None) -> dict[tuple[str, str], dict]:
+    """(cve, software name) -> row fields (source nvd, with confidence). `index`
+    is the product index, loaded once per scan by scan_once."""
+    from worker.models import NvdCve
+    if index is None:
+        index = await load_nvd_index(db)
+    if not index:
+        return {}
+    hits = nvd_matches(snap, index)
+    if not hits:
+        return {}
+    cves = {c.cve_id: c for c in (await db.execute(
+        select(NvdCve).where(NvdCve.cve_id.in_({m.cve_id for _, _, m in hits})))).scalars()}
+    found: dict[tuple[str, str], dict] = {}
+    for name, version, m in hits:
+        c = cves.get(m.cve_id)
+        row = {"source": "nvd", "installed_version": version, "fixed_version": m.fixed, "kb": None,
+               "severity": c.severity if c else None, "cvss": c.cvss if c else None,
+               "title": c.title if c else None, "confidence": m.confidence}
+        found[(m.cve_id, name)] = _higher(found.get((m.cve_id, name)), row)
+    return found
+
+
+def _higher(a: dict | None, b: dict) -> dict:
+    """The row with the higher CVSS (a wins ties); a missing score ranks lowest."""
+    if a is None:
+        return b
+    return b if (b.get("cvss") or -1) > (a.get("cvss") or -1) else a
+
+
+def merge_findings(*parts: dict) -> dict[tuple[str, str], dict]:
+    out: dict[tuple[str, str], dict] = {}
+    for part in parts:
+        for key, row in part.items():
+            out[key] = _higher(out.get(key), row)
+    return out
+
+
+def alertable(found: dict, new_cves: list[str]) -> list[str]:
+    """New CVEs worth a KEV alert: at least one row that is not a low-confidence NVD match."""
+    ok = {cve for (cve, _), r in found.items() if r.get("source") != "nvd" or r.get("confidence") == "high"}
+    return [c for c in new_cves if c in ok]
+
+
 # ─── store ────────────────────────────────────────────────────────
 
 async def apply(db, snap, found: dict[tuple[str, str], dict], now: datetime) -> list[str]:
@@ -218,6 +310,7 @@ async def apply(db, snap, found: dict[tuple[str, str], dict], now: datetime) -> 
         select(HostVulnerability).where(HostVulnerability.agent_id == snap.agent_id))).scalars()}
     new: list[str] = []
     for (cve, package), fields in found.items():
+        fields = {"confidence": None, **fields}  # only NVD rows carry one
         row = existing.get((cve, package))
         if row is None:
             db.add(HostVulnerability(agent_id=snap.agent_id, group_id=snap.group_id or "default",
@@ -274,6 +367,7 @@ async def scan_once(redis) -> dict:
     async with httpx.AsyncClient(timeout=60) as client:
         async with AsyncSessionLocal() as db:
             snaps = await latest_snapshots(db)
+            nvd_index = await load_nvd_index(db)
         seen: set[uuid.UUID] = set()
         for snap in snaps:
             if snap.agent_id in seen:
@@ -281,10 +375,11 @@ async def scan_once(redis) -> dict:
             seen.add(snap.agent_id)
             try:
                 async with AsyncSessionLocal() as db:
-                    found = await windows_findings(db, snap) if windows_build(snap.os_name, snap.kernel) \
+                    base = await windows_findings(db, snap) if windows_build(snap.os_name, snap.kernel) \
                         else await linux_findings(client, redis, snap)
+                    found = merge_findings(base, await nvd_findings(db, snap, nvd_index))
                     new = await apply(db, snap, found, now)
-                    alerts += await alert_kev(db, snap, new)
+                    alerts += await alert_kev(db, snap, alertable(found, new))
                 hosts += 1
                 vulns += len(found)
             except Exception as exc:  # noqa: BLE001 — one host (or OSV hiccup) must not stop the rest

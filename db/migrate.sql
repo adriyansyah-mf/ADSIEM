@@ -118,3 +118,4 @@ CREATE TABLE IF NOT EXISTS nvd_cpe_matches (
 );
 CREATE INDEX IF NOT EXISTS ix_nvd_cpe_matches_product ON nvd_cpe_matches(product);
 CREATE INDEX IF NOT EXISTS ix_nvd_cpe_matches_cve_id ON nvd_cpe_matches(cve_id);
+ALTER TABLE host_vulnerabilities ADD COLUMN IF NOT EXISTS confidence VARCHAR(10);

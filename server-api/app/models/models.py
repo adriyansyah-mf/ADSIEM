@@ -403,7 +403,8 @@ class HostVulnerability(Base):
     group_id          = Column(String(100), nullable=False, default="default", index=True)
     hostname          = Column(String(255))
     cve_id            = Column(String(64), nullable=False, index=True)
-    source            = Column(String(10), nullable=False)    # osv | msrc
+    source            = Column(String(10), nullable=False)    # osv | msrc | nvd
+    confidence        = Column(String(10))                    # nvd rows only: high | low
     package           = Column(String(255), nullable=False, default="")
     installed_version = Column(String(255))
     fixed_version     = Column(String(255))
