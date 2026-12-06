@@ -347,7 +347,21 @@ async def test_migration_creates_durable_schema_and_indexes_idempotently(inbox_e
             await db.execute(text("SELECT pg_advisory_unlock(727501001)"))
         assert await check_evidence_durability(db)
         indexes = (await db.execute(text("SELECT indexname FROM pg_indexes WHERE schemaname=current_schema() AND tablename='evidence_inbox'"))).scalars().all()
-        assert {"idx_evidence_dispatch", "idx_evidence_attempt", "idx_evidence_retention"} <= set(indexes)
+        assert {"idx_evidence_dispatch", "idx_evidence_attempt", "idx_evidence_retention", "idx_evidence_open"} <= set(indexes)
+    assert (await inbox_env.accept()).status == "accepted"
+
+
+async def test_open_index_is_added_to_an_existing_inbox(inbox_env, monkeypatch):
+    """An inbox from before idx_evidence_open gets it, built CONCURRENTLY outside a transaction."""
+    from app.services import evidence_schema
+    async with inbox_env.sessions() as db:
+        await db.execute(text("DROP INDEX idx_evidence_open"))
+        await db.commit()
+        monkeypatch.setattr(evidence_schema, "engine", db.bind)
+    await evidence_schema.ensure_open_index()
+    await evidence_schema.ensure_open_index()  # already there: nothing to do
+    async with inbox_env.sessions() as db:
+        assert await db.scalar(text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass('idx_evidence_open')"))
     assert (await inbox_env.accept()).status == "accepted"
 
 
