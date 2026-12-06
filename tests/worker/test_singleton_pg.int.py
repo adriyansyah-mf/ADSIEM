@@ -1,4 +1,4 @@
-# tests/worker/test_singleton.int.py
+# tests/worker/test_singleton_pg.int.py
 """worker.singleton against a real Postgres: two lease connections stand in for two
 worker processes. Needs TEST_DATABASE_URL."""
 import asyncio

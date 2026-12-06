@@ -79,7 +79,7 @@
 **Files:**
 - Create: `worker/worker/singleton.py`
 - Test: `tests/worker/test_singleton.py` (unit, fake connection)
-- Test: `tests/worker/test_singleton.int.py` (real Postgres, skipped without `TEST_DATABASE_URL`, same skip pattern as `tests/worker/test_agent_monitor.int.py`)
+- Test: `tests/worker/test_singleton_pg.int.py` (real Postgres, skipped without `TEST_DATABASE_URL`, same skip pattern as `tests/worker/test_agent_monitor.int.py`)
 
 **Interfaces:**
 - Produces:
@@ -106,10 +106,10 @@ Behaviour that the tests pin:
 - [ ] **Step 2: Run** `pytest tests/worker/test_singleton.py -v`. Expected: FAIL, `ModuleNotFoundError: worker.singleton`.
 - [ ] **Step 3: Implement** `worker/worker/singleton.py` per the interface above.
 - [ ] **Step 4: Run** `pytest tests/worker/test_singleton.py -v`. Expected: 7 passed.
-- [ ] **Step 5: Write the integration tests** in `tests/worker/test_singleton.int.py` (DSN from `TEST_DATABASE_URL`, scheme rewritten):
+- [ ] **Step 5: Write the integration tests** in `tests/worker/test_singleton_pg.int.py` (DSN from `TEST_DATABASE_URL`, scheme rewritten):
   - `test_one_holder_across_connections`: two `LeaseConnection`s (two sessions, as two processes); two `run_singleton("t-one", ...)` with `retry=0.05`; after 0.5 s exactly one factory has started.
   - `test_takeover_after_backend_killed`: holder A runs; `pg_terminate_backend` A's session pid from a third connection; within 1 s (with `ping=0.05`, `retry=0.05`) A's factory is cancelled and B's has started.
-- [ ] **Step 6: Run** `TEST_DATABASE_URL=... pytest tests/worker/test_singleton.int.py -v` against a local Postgres (`docker run --rm -e POSTGRES_PASSWORD=soc -e POSTGRES_USER=soc -e POSTGRES_DB=test -p 5432:5432 pgvector/pgvector:pg16`). Expected: 2 passed. Without the env var: 2 skipped.
+- [ ] **Step 6: Run** `TEST_DATABASE_URL=... pytest tests/worker/test_singleton_pg.int.py -v` against a local Postgres (`docker run --rm -e POSTGRES_PASSWORD=soc -e POSTGRES_USER=soc -e POSTGRES_DB=test -p 5432:5432 pgvector/pgvector:pg16`). Expected: 2 passed. Without the env var: 2 skipped.
 - [ ] **Step 7: Commit** `feat(worker): Postgres lease so a loop runs once across replicas`.
 
 ### Task 2: Classify and wrap the worker loops

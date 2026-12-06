@@ -44,11 +44,26 @@ class LeaseConnection:
         self._conn = None
         self._lock = asyncio.Lock()
         self.generation = 0
+        self._lost = asyncio.Event()  # set when the current generation's session ends
+
+    def lost_event(self, generation: int) -> asyncio.Event:
+        """An event set as soon as the session behind `generation` is gone."""
+        if generation != self.generation:
+            gone = asyncio.Event()
+            gone.set()
+            return gone
+        return self._lost
+
+    def _on_terminated(self, conn) -> None:
+        if conn is self._conn:
+            self._lost.set()
 
     async def _drop(self) -> None:
         """Forget the connection; every lease taken on it is gone."""
         conn, self._conn = self._conn, None
+        self._lost.set()
         self.generation += 1
+        self._lost = asyncio.Event()
         if conn is not None:
             try:
                 await conn.close()
@@ -59,7 +74,9 @@ class LeaseConnection:
         if self._conn is None or self._conn.is_closed():
             if self._conn is not None:
                 await self._drop()
-            self._conn = await self._connect(self._dsn or _dsn())
+            conn = await asyncio.wait_for(self._connect(self._dsn or _dsn()), PING_TIMEOUT)
+            conn.add_termination_listener(self._on_terminated)
+            self._conn = conn
         return self._conn
 
     async def try_acquire(self, name: str) -> int | None:
@@ -75,6 +92,8 @@ class LeaseConnection:
             return self.generation if got else None
 
     async def alive(self, generation: int) -> bool:
+        if generation != self.generation:
+            return False  # no need to queue behind a reconnect for a session already gone
         async with self._lock:
             if generation != self.generation or self._conn is None or self._conn.is_closed():
                 return False
@@ -125,10 +144,14 @@ async def run_singleton(name: str, factory: Callable[[], Awaitable[None]], *,
         log.info("singleton_acquired", loop=name)
         held_gauge.labels(loop=name).set(1)
         task = asyncio.ensure_future(factory())
+        # the session ending (or another loop dropping it) stops the loop at once,
+        # not at the next ping
+        lost = asyncio.ensure_future(lease.lost_event(gen).wait())
         try:
             while True:
-                done, _ = await asyncio.wait({task}, timeout=ping)
-                if done:
+                done, _ = await asyncio.wait({task, lost}, timeout=ping,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if task in done or lost in done:
                     break
                 if not await lease.alive(gen):
                     break
@@ -138,12 +161,11 @@ async def run_singleton(name: str, factory: Callable[[], Awaitable[None]], *,
                 task.result()  # re-raises the loop's exception
                 return
             task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            except Exception as exc:  # noqa: BLE001 — it is being stopped anyway
-                log.warning("singleton_loop_error_on_stop", loop=name, error=str(exc))
+            # asyncio.wait never raises the loop's own CancelledError, so a shutdown
+            # cancel arriving here still propagates instead of being swallowed
+            await asyncio.wait({task})
+            if not task.cancelled() and task.exception() is not None:
+                log.warning("singleton_loop_error_on_stop", loop=name, error=str(task.exception()))
             held_gauge.labels(loop=name).set(0)
             log.warning("singleton_lost", loop=name)
         except asyncio.CancelledError:
@@ -158,3 +180,5 @@ async def run_singleton(name: str, factory: Callable[[], Awaitable[None]], *,
             except BaseException:  # noqa: BLE001
                 pass
             raise
+        finally:
+            lost.cancel()

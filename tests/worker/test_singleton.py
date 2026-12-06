@@ -1,6 +1,6 @@
 """worker.singleton: a loop runs only while its process holds a Postgres advisory lock
 on the dedicated lease connection. A fake asyncpg stands in for Postgres here;
-test_singleton.int.py runs the same against a real one."""
+test_singleton_pg.int.py runs the same against a real one."""
 import asyncio
 
 import pytest
@@ -18,8 +18,11 @@ class FakeServer:
         self.connects = 0
         self.queries: list[tuple[str, tuple]] = []
         self.current: "FakeConn | None" = None
+        self.hang: asyncio.Event | None = None  # set: connect waits until it fires
 
     async def connect(self, dsn):
+        if self.hang is not None:
+            await self.hang.wait()
         if self.connect_failures:
             self.connect_failures -= 1
             raise OSError("connection refused")
@@ -33,6 +36,16 @@ class FakeConn:
         self.server = server
         self.closed = False
         self.fail_ping = False
+        self.listeners = []
+
+    def add_termination_listener(self, cb):
+        self.listeners.append(cb)
+
+    def terminate(self):
+        """The server ends the session (restart, pg_terminate_backend, cut link)."""
+        self.closed = True
+        for cb in self.listeners:
+            cb(self)
 
     async def fetchval(self, query, *args, timeout=None):
         if self.closed:
@@ -172,3 +185,47 @@ async def test_release_on_crash():
             raise
     assert seen_unlock_before_raise
     assert _held("t-crash") == 0
+
+
+async def test_termination_cancels_loop_before_next_ping():
+    server = FakeServer()
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def loop():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    task = asyncio.create_task(run_singleton("t-term", loop, lease=_lease(server), retry=10, ping=10))
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        server.current.terminate()
+        await asyncio.wait_for(cancelled.wait(), 0.5)  # not after the 10 s ping
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_stale_generation_not_alive_while_connect_blocks():
+    server = FakeServer()
+    lease = _lease(server)
+    gen = await lease.try_acquire("t-stale")
+    await lease.close()                        # another loop dropped the connection
+    server.hang = asyncio.Event()
+    pending = asyncio.create_task(lease.try_acquire("other"))  # holds the lock in connect
+    await asyncio.sleep(0)
+    try:
+        assert await asyncio.wait_for(lease.alive(gen), 0.2) is False
+    finally:
+        server.hang.set()
+        await pending
+
+
+async def test_connect_has_timeout(monkeypatch):
+    monkeypatch.setattr(singleton, "PING_TIMEOUT", 0.05)
+    server = FakeServer()
+    server.hang = asyncio.Event()              # database host blackholed
+    assert await asyncio.wait_for(_lease(server).try_acquire("t-hang"), 1) is None
