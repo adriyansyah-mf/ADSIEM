@@ -26,6 +26,7 @@ from prometheus_client import Counter, Gauge, start_http_server
 
 from worker import config
 from worker.netflow import aggregate, detect, enrich, store
+from worker.singleton import run_singleton
 from worker.netflow.decode import DecodeError, DecodeStats, TemplateCache, decode
 from worker.syslog_parse import SourceTable, normalize_ip
 
@@ -221,11 +222,18 @@ async def housekeeping_loop(collector: Collector, session_factory, redis) -> Non
             await collector.publish_stats(redis)
         except Exception as exc:  # noqa: BLE001
             log.warning("netflow_stats_failed", error=str(exc))
+        rounds += 1
+        await asyncio.sleep(RELOAD_INTERVAL)
+
+
+async def silent_loop(collector: Collector, redis) -> None:
+    """Alert on exporters that went quiet. Cluster-wide (one alert per exporter),
+    so main runs it under a lease like detection and retention."""
+    while True:
         try:
             await detect.check_silent(redis, lambda ip: collector.table.lookup(ip) is not None)
         except Exception as exc:  # noqa: BLE001
             log.warning("netflow_silent_check_failed", error=str(exc))
-        rounds += 1
         await asyncio.sleep(RELOAD_INTERVAL)
 
 
@@ -248,9 +256,14 @@ async def main() -> None:
     log.info("netflow_collector_listening", bind=config.NETFLOW_BIND,
              ports=sorted({config.NETFLOW_PORT, config.IPFIX_PORT}), geoip=collector.enricher.geo.available)
     try:
+        redis = await get_redis()
+        # flushing and table reloads serve this collector; detection, retention and the
+        # silent-exporter check act on the whole cluster's data, so one collector runs them
         await asyncio.gather(flush_loop(collector),
-                             housekeeping_loop(collector, AsyncSessionLocal, await get_redis()),
-                             detect.detect_loop(), retention_loop())
+                             housekeeping_loop(collector, AsyncSessionLocal, redis),
+                             run_singleton("netflow_detect", detect.detect_loop),
+                             run_singleton("netflow_retention", retention_loop),
+                             run_singleton("netflow_silent", lambda: silent_loop(collector, redis)))
     finally:
         for t in transports:
             t.close()
