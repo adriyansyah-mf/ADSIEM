@@ -39,3 +39,13 @@ def test_upload_dump_size_mismatch_raises_and_keeps_local(tmp_path):
 
 def test_main_missing_file_fails(tmp_path):
     assert backup_upload.main([str(tmp_path / "nope.dump")]) == 1
+
+
+@pytest.mark.parametrize("days,checksums", [(0, "when_required"), (30, "when_supported")])
+def test_store_client_config_follows_object_lock_days(monkeypatch, days, checksums):
+    from worker import config
+    monkeypatch.setattr(config, "ARCHIVE_S3_BUCKET", "b")
+    monkeypatch.setattr(config, "ARCHIVE_S3_OBJECT_LOCK_DAYS", days)
+    monkeypatch.setattr(config, "ARCHIVE_S3_ENDPOINT", "http://127.0.0.1:9000")
+    store = backup_upload._store()
+    assert store.client.meta.config.request_checksum_calculation == checksums

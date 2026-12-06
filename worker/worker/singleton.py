@@ -35,9 +35,19 @@ def lease_key(name: str) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
+def _target() -> tuple[str, dict]:
+    """(dsn, extra connect kwargs) for the same primary the SQLAlchemy engine uses:
+    with DATABASE_HOSTS set, the host/port lists and target_session_attrs=read-write."""
+    from worker.config import DATABASE_HOSTS, DATABASE_URL
+    from worker.db_engine import engine_args
+    url, extra = engine_args(DATABASE_URL, DATABASE_HOSTS)
+    if not isinstance(url, str):
+        url = url.render_as_string(hide_password=False)
+    return url.replace("postgresql+asyncpg://", "postgresql://", 1), extra.get("connect_args", {})
+
+
 def _dsn() -> str:
-    from worker.config import DATABASE_URL
-    return DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return _target()[0]
 
 
 class LeaseConnection:
@@ -77,8 +87,9 @@ class LeaseConnection:
         if self._conn is None or self._conn.is_closed():
             if self._conn is not None:
                 await self._drop()
+            dsn, extra = (self._dsn, {}) if self._dsn else _target()
             conn = await asyncio.wait_for(
-                self._connect(self._dsn or _dsn(), server_settings=KEEPALIVES), PING_TIMEOUT)
+                self._connect(dsn, server_settings=KEEPALIVES, **extra), PING_TIMEOUT)
             conn.add_termination_listener(self._on_terminated)
             self._conn = conn
         return self._conn

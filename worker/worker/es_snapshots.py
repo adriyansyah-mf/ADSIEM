@@ -2,10 +2,11 @@
 """Elasticsearch snapshots via its own snapshot lifecycle management (SLM).
 
 Elasticsearch takes, schedules and expires the snapshots itself. The worker
-only makes sure the filesystem repository and the policy exist (at startup and
-on every maintenance run, so a recreated cluster heals itself). The repository
-directory is path.repo in docker-compose.yml, a bind mount next to the Postgres
-dumps (BACKUP_DIR). Restore: docs/operations/backup-restore.md."""
+only makes sure the repository and the policy exist (at startup and
+on every maintenance run, so a recreated cluster heals itself). The repository is
+a filesystem one by default: its directory is path.repo in docker-compose.yml, a
+bind mount next to the Postgres dumps (BACKUP_DIR). With ES_SNAPSHOT_REPO=s3 it is
+an S3 repository instead (keys in the Elasticsearch keystore). Restore: docs/operations/backup-restore.md."""
 from __future__ import annotations
 
 import os
@@ -52,8 +53,12 @@ async def ensure(client) -> bool:
         return False
     resp = await client.put(f"/_snapshot/{REPOSITORY}", json=repository_body())
     if resp.status_code not in (200, 201):
-        log.warning("es_snapshot_repository_unavailable", status=resp.status_code, body=resp.text[:300],
-                    hint="set path.repo on elasticsearch and mount BACKUP_DIR (docs/operations/backup-restore.md)")
+        if config.ES_SNAPSHOT_REPO.lower() == "s3":
+            hint = ("check the S3 bucket settings and that s3.client.default.access_key/secret_key "
+                    "are in the elasticsearch keystore (docs/operations/backup-restore.md)")
+        else:
+            hint = "set path.repo on elasticsearch and mount BACKUP_DIR (docs/operations/backup-restore.md)"
+        log.warning("es_snapshot_repository_unavailable", status=resp.status_code, body=resp.text[:300], hint=hint)
         return False
     resp = await client.put(f"/_slm/policy/{POLICY}", json=policy_body(await int_setting("es_snapshot_retain_days", RETAIN_DAYS, minimum=1)))
     if resp.status_code not in (200, 201):

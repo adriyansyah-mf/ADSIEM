@@ -29,7 +29,7 @@ def _store() -> S3Store:
 
     client = boto3.client(
         "s3",
-        config=s3_client_config(0),
+        config=s3_client_config(config.ARCHIVE_S3_OBJECT_LOCK_DAYS),
         endpoint_url=config.ARCHIVE_S3_ENDPOINT or None,
         region_name=config.ARCHIVE_S3_REGION,
         aws_access_key_id=config.ARCHIVE_S3_ACCESS_KEY or None,

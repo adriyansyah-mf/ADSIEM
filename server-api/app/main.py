@@ -675,6 +675,16 @@ async def _ws_redis_listener():
         await pubsub.aclose()  # always runs: the connection must go back to the shared pool
 
 
+async def _stop_task(task) -> None:
+    """Cancel `task` and wait until its cleanup (finally blocks) has run."""
+    import asyncio
+    task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
 _STARTUP_LOCK_KEY = 727501001  # arbitrary fixed key for the session-level advisory lock below
 
 async def lifespan(app: FastAPI):
@@ -757,10 +767,10 @@ async def lifespan(app: FastAPI):
     _evidence_index = asyncio.create_task(ensure_open_index())  # minutes on a large inbox: not on the startup path
     yield
     _evidence_index.cancel()
-    _listener_task.cancel()
     _investigation_scheduler.cancel()
     _report_scheduler.cancel()
     await investigator.shutdown()  # hand running investigations to another replica
+    await _stop_task(_listener_task)  # its finally closes the pubsub: before the client goes
     from app.core.redis_client import close_redis
     await close_redis()
 

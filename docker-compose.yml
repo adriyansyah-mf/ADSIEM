@@ -86,7 +86,9 @@ services:
         while true; do
           for req in /backups/postgres/.upload-pending/*.req; do
             [ -e "$$req" ] || continue
-            python -m worker.backup_upload "$$(cat "$$req")" && mv "$$req" "$$req.done"
+            dump="$$(cat "$$req")"
+            if [ ! -e "$$dump" ]; then mv "$$req" "$$req.skipped"; continue; fi
+            python -m worker.backup_upload "$$dump" && mv "$$req" "$$req.done"
           done
           sleep 60
         done
@@ -98,6 +100,7 @@ services:
       ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
       ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
       BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-backups/postgres}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups:ro
       - ${BACKUP_DIR:-./backups}/postgres/.upload-pending:/backups/postgres/.upload-pending
