@@ -206,8 +206,8 @@ Under **Settings**, "Data & retention":
 
 By default the archive is files on local disk (`ARCHIVE_BACKEND=local`). A
 single node should stay on `local`. A multi-node install uses `s3`, so every
-node reads and writes the same archive in an S3-compatible store (the bundled
-MinIO or your own). Set these in `.env`; compose passes them to both the
+node reads and writes the same archive in an S3-compatible store (such as MinIO,
+or your own S3 service). Set these in `.env`; compose passes them to both the
 worker and server-api:
 
 | Variable | Meaning |
