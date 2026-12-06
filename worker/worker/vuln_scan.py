@@ -44,6 +44,15 @@ SNAPSHOT_MAX_AGE = timedelta(days=3)
 OSV_CHUNK = 500
 OSV_CONCURRENCY = 8
 KEV_ALERT_TITLE = "Known Exploited Vulnerability On Host (CISA KEV)"
+# api.osv.dev resolves to rotating frontends and one may be unreachable from
+# a given network: retry a failed connect (each try resolves again) quickly,
+# rather than fail the host's scan on one dead address after a minute.
+OSV_CONNECT_RETRIES = 4
+OSV_TIMEOUT = httpx.Timeout(60, connect=10)
+
+
+def osv_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=OSV_TIMEOUT, transport=httpx.AsyncHTTPTransport(retries=OSV_CONNECT_RETRIES))
 
 
 # ─── which OSV ecosystem a host is ────────────────────────────────
@@ -146,19 +155,22 @@ async def _osv_details(client: httpx.AsyncClient, redis, wanted: set[tuple[str, 
     sem = asyncio.Semaphore(OSV_CONCURRENCY)
 
     async def one(key: tuple[str, str, str]) -> None:
+        # The whole lookup, cache included, under the semaphore: a host has
+        # thousands of records, and one Redis call each at once exhausts the
+        # connection pool ("Too many connections") and fails the host's scan.
         vid, eco, pkg = key
         ck = VULN_CACHE.format("|".join(key))
-        cached = await redis.get(ck)
-        if cached is not None:
-            out[key] = json.loads(cached)
-            return
         async with sem:
+            cached = await redis.get(ck)
+            if cached is not None:
+                out[key] = json.loads(cached)
+                return
             r = await client.get(OSV_VULN_URL.format(vid))
-        if r.status_code != 200:
-            return
-        rec = compact_vuln(r.json(), eco, pkg)
-        out[key] = rec
-        await redis.set(ck, json.dumps(rec), ex=VULN_TTL)
+            if r.status_code != 200:
+                return
+            rec = compact_vuln(r.json(), eco, pkg)
+            out[key] = rec
+            await redis.set(ck, json.dumps(rec), ex=VULN_TTL)
 
     await asyncio.gather(*(one(k) for k in wanted))
     return out
@@ -271,7 +283,7 @@ async def latest_snapshots(db) -> list:
 async def scan_once(redis) -> dict:
     now = datetime.now(timezone.utc)
     hosts = vulns = alerts = failed = 0
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with osv_client() as client:
         async with AsyncSessionLocal() as db:
             snaps = await latest_snapshots(db)
         seen: set[uuid.UUID] = set()

@@ -243,3 +243,42 @@ async def test_a_stale_snapshot_is_not_scanned(sessions):
                                kernel="10.0.26100.1", collected_at=datetime.now(timezone.utc) - timedelta(days=10)))
         await db.commit()
     assert (await vuln_scan.scan_once(FakeRedis()))["hosts"] == 0
+
+
+class PooledRedis(FakeRedis):
+    """A connection pool of `size`: every call holds a connection across an
+    await, and one call too many fails like redis-py's pool does."""
+    def __init__(self, size):
+        super().__init__()
+        self.size, self.busy, self.peak = size, 0, 0
+
+    async def _hold(self):
+        import asyncio
+        if self.busy >= self.size:
+            raise RuntimeError("Too many connections")
+        self.busy += 1
+        self.peak = max(self.peak, self.busy)
+        await asyncio.sleep(0)
+        self.busy -= 1
+
+    async def get(self, k):
+        await self._hold()
+        return await super().get(k)
+
+    async def set(self, k, v, ex=None, nx=False):
+        await self._hold()
+        return await super().set(k, v, ex=ex, nx=nx)
+
+
+async def test_many_osv_records_do_not_exhaust_the_redis_pool():
+    """A host with thousands of OSV records once opened one Redis connection
+    per record at the same time; the pool ran out and every host failed."""
+    records = {f"OSV-{i}": {"id": f"OSV-{i}", "aliases": [f"CVE-2024-{i}"]} for i in range(2000)}
+    osv = FakeOSV({("openssl", "1.0"): records})
+    redis = PooledRedis(size=50)
+    wanted = {(vid, "Ubuntu:24.04:LTS", "openssl") for vid in records}
+    details = await vuln_scan._osv_details(osv, redis, wanted)
+    assert len(details) == 2000
+    assert redis.peak <= vuln_scan.OSV_CONCURRENCY
+    again = await vuln_scan._osv_details(osv, redis, wanted)  # all cached now
+    assert len(again) == 2000 and len(osv.gets) == 2000
