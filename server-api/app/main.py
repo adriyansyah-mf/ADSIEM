@@ -653,8 +653,8 @@ async def _migrate_hunt_workflow_columns() -> None:
 async def _ws_redis_listener():
     """Subscribe to Redis ws:alerts channel and broadcast to WebSocket clients."""
     import asyncio
-    import redis.asyncio as aioredis
-    redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    from app.core.redis_factory import get_client
+    redis = await get_client()
     pubsub = redis.pubsub()
     await pubsub.subscribe("ws:alerts")
     try:
@@ -669,7 +669,7 @@ async def _ws_redis_listener():
         pass
     finally:
         await pubsub.unsubscribe("ws:alerts")
-        await redis.aclose()
+        await pubsub.aclose()
 
 
 _STARTUP_LOCK_KEY = 727501001  # arbitrary fixed key for the session-level advisory lock below

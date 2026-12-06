@@ -22,7 +22,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-import redis.asyncio as aioredis
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -33,6 +32,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.es_client import search as es_search
+from app.core.redis_factory import get_client
 from app.core.security import decode_token
 from app.models.models import User
 
@@ -114,7 +114,7 @@ async def stream_events(
         want_events = _ES_TOPIC in selected
 
         if redis_topics:
-            redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+            redis = await get_client()
             pubsub = redis.pubsub()
             await pubsub.subscribe(*[_REDIS_TOPICS[t] for t in redis_topics])
 
@@ -164,11 +164,6 @@ async def stream_events(
                 try:
                     await pubsub.unsubscribe()
                     await pubsub.aclose()
-                except Exception:
-                    pass
-            if redis is not None:
-                try:
-                    await redis.aclose()
                 except Exception:
                     pass
 
