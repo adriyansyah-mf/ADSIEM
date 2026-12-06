@@ -42,6 +42,7 @@ from app.api.routes.policies import router as policies_router, agent_router as p
 from app.api.routes.case_assignment import router as case_assignment_router
 from app.api.routes.enrollment_tokens import router as enrollment_tokens_router
 from app.api.routes.audit_logs import router as audit_logs_router
+from app.api.routes.log_archive import router as log_archive_router
 from app.api.routes.incident_reports import router as incident_reports_router
 from app.api.routes.export import router as export_router
 from app.api.routes.suppressions import router as suppressions_router
@@ -783,7 +784,7 @@ for router in [
     decoders.router, webhooks.router, system.router, cases_router, settings_router, platform_health_router, hygiene_router, ueba_router, fim_router, hunts_router, watchlist_router,
     tasks_router, fleet_router, artifacts_router, yara_router, yara_capability_router,
     flows_router, flow_artifacts_router, agent_flows_router,
-    enrollment_tokens_router, audit_logs_router,
+    enrollment_tokens_router, audit_logs_router, log_archive_router,
     export_router, suppressions_router, ioc_whitelist_router, syslog_sources_router, metrics_router, handover_router,
     hunt_schedules_router, sop_router, soar_router, search_router,
     reports_router, assistant_router, mitre_router, ws_router, stream_router, elastic_router,

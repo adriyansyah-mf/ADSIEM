@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = ""  # comma-separated allow-list; empty = same-origin only
     ALLOW_PRIVATE_WEBHOOK_TARGETS: bool = False
     LOG_LEVEL: str = "info"
+    # the worker's log archive, mounted read-only (services/log_archive.py)
+    ARCHIVE_DIR: str = "/archive"
     EVIDENCE_INGEST_ENABLED: bool = False
     # Agent self-update: base64 ed25519 public keys (comma separated). When set,
     # only packages they verify are offered; agents verify with their own keys
