@@ -246,14 +246,21 @@ async def maintenance_run() -> dict:
         out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=None)
     else:
         now = datetime.now(timezone.utc)
-        root = archive_store.from_config()
         client = es_client._get_client()
-        step = await _step("archive", archive_run.archive_and_purge(client, now),
-                           {"days_written": 0, "logs_deleted": 0, "late_parts": 0})
-        out.update(logs_deleted=step["logs_deleted"], archive_days_written=step["days_written"],
-                   archive_late_parts=step["late_parts"])
-        usable = archive_run.root_usable(root)
-        out["alerts_deleted"] = 0
+        try:
+            root = archive_store.from_config()
+        except Exception as exc:  # noqa: BLE001 - a bad setting must not stop the table purges
+            root = None
+            await archive_run._failed(reason=f"archive_config_invalid: {exc}")
+        # Without a usable archive, no log or alert is purged (as with an unavailable directory).
+        out.update(logs_deleted=0, archive_days_written=0, archive_late_parts=0, alerts_deleted=0)
+        usable = root is not None
+        if usable:
+            step = await _step("archive", archive_run.archive_and_purge(client, now),
+                               {"days_written": 0, "logs_deleted": 0, "late_parts": 0})
+            out.update(logs_deleted=step["logs_deleted"], archive_days_written=step["days_written"],
+                       archive_late_parts=step["late_parts"])
+            usable = archive_run.root_usable(root)
         if usable:  # closed alerts leave Postgres only after they are in the archive
             try:
                 async with archive_lock(root, "alerts"):

@@ -490,6 +490,35 @@ def test_maintenance_unavailable_dir_skips_log_and_alert_purge(env, monkeypatch,
     assert env.events == [("archive_failed", {"reason": "archive_dir_unavailable"})]
 
 
+def test_maintenance_bad_archive_config_reports_and_still_purges_tables(env, monkeypatch):
+    monkeypatch.setattr("worker.config.ARCHIVE_BACKEND", "bogus")
+    ran = []
+
+    async def alerts(days, *, archive_root):
+        ran.append("alerts")
+        return 0
+
+    async def a(client, now):
+        ran.append("archive")
+        return {"days_written": 0, "logs_deleted": 0, "late_parts": 0}
+
+    async def tables():
+        ran.append("tables")
+        return {"logs": 1}
+
+    monkeypatch.setattr(arun, "archive_and_purge", a)
+    monkeypatch.setattr(maintenance, "_purge_alerts", alerts)
+    monkeypatch.setattr(maintenance, "purge_restored", lambda c, d: _ret(0))
+    monkeypatch.setattr(maintenance, "purge_tables", tables)
+    monkeypatch.setattr(maintenance, "_snapshot_status", lambda: _ret({}))
+    monkeypatch.setattr(maintenance.es_client, "_get_client", lambda: None)
+    out = go(maintenance.maintenance_run())
+    assert ran == ["tables"]
+    assert out["rows_deleted"] == {"logs": 1} and out["alerts_deleted"] == 0 and out["logs_deleted"] == 0
+    assert len(env.events) == 1 and env.events[0][0] == "archive_failed"
+    assert "bogus" in env.events[0][1]["reason"]
+
+
 def test_report_failure_is_swallowed(monkeypatch):
     async def bad():
         raise RuntimeError("redis down")
