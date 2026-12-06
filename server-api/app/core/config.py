@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     INGEST_RETRY_AFTER_SECONDS: int = 30
     REDIS_CONSUMER_GROUP: str = "siem-workers"
     ELASTICSEARCH_URL: str = "http://elasticsearch:9200"
+    ELASTICSEARCH_HOSTS: str = ""
+    DATABASE_HOSTS: str = ""
+    REDIS_SENTINELS: str = ""
+    REDIS_SENTINEL_MASTER: str = "mymaster"
     NINEROUTER_BASE_URL: str = "http://9router:20128/v1"
     LANGGRAPH_ASSISTANT_MODEL: str = ""
     ASSISTANT_REASONING_EFFORT: str = ""

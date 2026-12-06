@@ -37,6 +37,10 @@ NINEROUTER_SEARCH_PROVIDER: str = os.environ.get("NINEROUTER_SEARCH_PROVIDER", "
 SEARXNG_URL: str = os.environ.get("SEARXNG_URL", "http://searxng:8080")
 AI_ANALYSIS_QUEUE: str = os.environ.get("AI_ANALYSIS_QUEUE", "siem:ai-analysis")
 ELASTICSEARCH_URL: str = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200")
+ELASTICSEARCH_HOSTS: str = os.environ.get("ELASTICSEARCH_HOSTS", "")
+DATABASE_HOSTS: str = os.environ.get("DATABASE_HOSTS", "")
+REDIS_SENTINELS: str = os.environ.get("REDIS_SENTINELS", "")
+REDIS_SENTINEL_MASTER: str = os.environ.get("REDIS_SENTINEL_MASTER", "mymaster")
 
 # Dead-letter queue for log lines that failed processing (consumer.py).
 # Retries wait for Elasticsearch to be reachable, so an outage doesn't burn
