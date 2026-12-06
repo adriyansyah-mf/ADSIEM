@@ -14,6 +14,8 @@ from worker.database import AsyncSessionLocal, engine
 from worker.decoder_engine import DecoderEngine
 from worker.redis_client import get_redis
 from worker.control import control_loop
+from worker.loop_modes import MODES
+from worker.singleton import run_singleton
 from worker.seeder import seed_if_empty
 from worker.sigma_engine import SigmaEngine
 from worker.consumer import consume_loop, load_engines, reload_loop, dlq_retry_loop
@@ -91,11 +93,17 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 
 async def _supervise(name: str, factory):
-    """Run a loop forever, restarting it if it ever raises out of its body."""
+    """Run a loop forever, restarting it if it ever raises out of its body. A loop
+    whose mode is 'once' (worker.loop_modes) runs only while this process holds
+    its cluster lease."""
+    once = MODES[name] == "once"
     backoff = 1
     while True:
         try:
-            await factory()
+            if once:
+                await run_singleton(name, factory)
+            else:
+                await factory()
             log.warning("loop_returned", loop=name)
         except asyncio.CancelledError:
             raise
