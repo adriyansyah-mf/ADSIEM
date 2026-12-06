@@ -1,0 +1,24 @@
+# Overrides for software whose name or version cannot be mapped to a CPE
+# automatically. Rules are tried in order and the first whose `name` regex
+# matches the package name wins.
+#
+#   name          regex matched against the package name
+#   ignore        true: drop the package (it only duplicates another entry)
+#   version_from  optional regex with named groups `version` and optional
+#                 `update`, applied to the reported version
+#   cpes          list of [vendor, product] pairs; matches are always "high"
+- name: '^zimbra-patch$'
+  version_from: '^(?P<version>\d+\.\d+\.\d+)(?:\.\d+)?\.(?P<update>p\d+)'
+  cpes: &zimbra_cpes
+    - [zimbra, collaboration]
+    - [synacor, zimbra_collaboration_suite]
+    - [zimbra, zimbra]
+
+# Used only when zimbra-patch is absent (the caller decides; see scanner).
+- name: '^zimbra-core$'
+  version_from: '^(?P<version>\d+\.\d+\.\d+)'
+  cpes: *zimbra_cpes
+
+# Component packages: their versions are not Zimbra's.
+- name: '^zimbra-'
+  ignore: true
