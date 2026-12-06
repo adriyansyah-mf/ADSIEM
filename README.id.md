@@ -11,7 +11,7 @@ Splunk/QRadar.
 
 | | |
 |---|---|
-| Agen endpoint | Go, Linux (eBPF) + Windows (ETW), rilis terbaru **agent-v1.38.0**, config dikelola per grup, self-update bertanda tangan, kontrol USB storage |
+| Agen endpoint | Go, Linux (eBPF) + Windows (ETW), rilis terbaru **agent-v1.38.1**, config dikelola per grup, self-update bertanda tangan, kontrol USB storage |
 | Konten deteksi | **259** rule Sigma dalam 250 file (13 untuk OT/ICS, 10 untuk serangan Active Directory), **141** decoder, 7 set YARA bawaan + 14 set komunitas, importer SigmaHQ, retro-hunt atas log yang tersimpan |
 | OT / ICS | Modbus/TCP dan DNP3 di-decode dari Suricata; rule MITRE ATT&CK for ICS untuk pemrograman PLC, stop/restart, listen-only, scan, eksposur ke internet |
 | Analitik perilaku | Baseline host (parent → child yang jarang, executable baru yang jarang, beaconing), UEBA untuk user, IP, host, dan proses, skor risiko entitas, graf lateral movement |
@@ -142,7 +142,7 @@ flowchart LR
 Perubahan masuk lewat pull request yang dijaga CI: sekitar 1.350 fungsi test Python (206
 file) dan 1.100 fungsi test Go (272 file), termasuk test penerimaan evidence durability dan
 self-update agen. Agen dirilis dari tag `agent-vX.Y.Z` sebagai paket `.deb`, `.rpm`, `.msi`,
-dan `.zip` bertanda tangan; rilis terbaru adalah **agent-v1.38.0**. Server tetap menerima
+dan `.zip` bertanda tangan; rilis terbaru adalah **agent-v1.38.1**. Server tetap menerima
 agen versi lama, sehingga armada agen bisa di-update bertahap.
 
 **Melaporkan kerentanan.** Jangan buka issue publik untuk masalah keamanan. Laporkan secara
@@ -685,8 +685,8 @@ key**. Anda lalu mendapat satu perintah untuk dijalankan di host, yang mengunduh
 server ini, memasangnya, mendaftarkan agen, dan menjalankannya:
 
 ```bash
-curl -fsSLo /tmp/siem-agent_1.38.0_amd64.deb 'https://siem.example.com/api/agents/packages/siem-agent_1.38.0_amd64.deb' \
-  && sudo SIEM_SERVER_URL='https://siem.example.com' SIEM_ENROLLMENT_KEY='<key>' dpkg -i /tmp/siem-agent_1.38.0_amd64.deb
+curl -fsSLo /tmp/siem-agent_1.38.1_amd64.deb 'https://siem.example.com/api/agents/packages/siem-agent_1.38.1_amd64.deb' \
+  && sudo SIEM_SERVER_URL='https://siem.example.com' SIEM_ENROLLMENT_KEY='<key>' dpkg -i /tmp/siem-agent_1.38.1_amd64.deb
 ```
 
 Perintah RPM sama, dengan `rpm -Uvh`. Di Windows, PowerShell dengan hak admin mengunduh zip dan
@@ -717,7 +717,7 @@ melaporkan hostname-nya.
 Platform membangun paket setiap kali stack dijalankan: layanan `package-builder` menjalankan
 skrip yang sama dengan rilis, pada versi di `agent/VERSION`. Dashboard menyajikan paket itu,
 begitu juga setiap rilis GitHub yang di-tag (`.github/workflows/agent-release.yml`, dipicu tag
-seperti `agent-v1.38.0`).
+seperti `agent-v1.38.1`).
 
 ```bash
 sudo dpkg -i siem-agent_<version>_amd64.deb          # or: sudo rpm -Uvh siem-agent-<version>-1.x86_64.rpm
