@@ -454,6 +454,13 @@ async def _migrate_hygiene_network() -> None:
     async with engine.begin() as conn:
         await conn.execute(text("ALTER TABLE hygiene_snapshots ADD COLUMN IF NOT EXISTS network JSONB"))
 
+async def _migrate_host_vuln_confidence() -> None:
+    # NVD matches (worker/cpe_match.py) carry high | low; create_all never adds
+    # a column to an existing table. Server-api must deploy before the worker.
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE host_vulnerabilities ADD COLUMN IF NOT EXISTS confidence VARCHAR(10)"))
+
 async def _migrate_agent_web_block_health() -> None:
     from sqlalchemy import text
     async with engine.begin() as conn:
@@ -699,6 +706,7 @@ async def lifespan(app: FastAPI):
         await _migrate_agent_sensor_health()
         await _migrate_agent_config_status()
         await _migrate_hygiene_network()
+        await _migrate_host_vuln_confidence()
         await _migrate_agent_update_columns()
         await _migrate_malware_hashes_tlsh()
         await _migrate_web_block_indexes()

@@ -9,9 +9,11 @@ host_vulnerabilities current (vuln_priority.py ranks them):
   Microsoft's fixed builds (msrc_fixes, vuln_intel.py): every CVE whose fix
   is a later UBR is open, with the KB that fixes it.
 - NVD (mirror in nvd_cves / nvd_cpe_matches, cpe_match.py): every Windows
-  program with a version, and on Linux only packages an override names
-  (Zimbra); distro packages stay with OSV because of backports. Rows carry a
-  confidence (high | low); low ones never raise a KEV alert.
+  program with a version; on Linux packages an override names (Zimbra) and
+  rpm packages whose vendor is not the distro. Distro packages stay with OSV
+  because of backports. Rows carry a confidence (high | low); low ones never
+  raise a KEV alert. When OSV/MSRC and NVD report the same (CVE, package),
+  the OSV/MSRC row is kept.
 
 A CVE no longer found is resolved; a CVE on the CISA KEV list that is new on
 a host raises one alert for that host."""
@@ -25,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from worker.database import AsyncSessionLocal
 from worker.settings_cache import get_setting
@@ -215,37 +217,80 @@ async def windows_findings(db, snap) -> dict[tuple[str, str], dict]:
 
 # ─── NVD ──────────────────────────────────────────────────────────
 
-async def load_nvd_index(db) -> dict:
-    """{(vendor, product): [CpeRow]} from the NVD mirror, loaded once per scan."""
+NVD_KEY_CHUNK = 1000  # (vendor, product) pairs per IN query: 2 bind parameters each
+
+
+async def _fetch_nvd_rows(db, keys) -> list:
+    """CpeRows of the mirror for these (vendor, product) keys."""
     from worker.cpe_match import CpeRow
     from worker.models import NvdCpeMatch
-    q = select(NvdCpeMatch.vendor, NvdCpeMatch.product, NvdCpeMatch.version, NvdCpeMatch.update,
-               NvdCpeMatch.version_start_incl, NvdCpeMatch.version_start_excl,
-               NvdCpeMatch.version_end_incl, NvdCpeMatch.version_end_excl, NvdCpeMatch.cve_id)
-    index: dict = {}
-    for r in (await db.execute(q)):
-        index.setdefault((r[0], r[1]), []).append(CpeRow(*r))
-    return index
+    keys, out = list(keys), []
+    for i in range(0, len(keys), NVD_KEY_CHUNK):
+        q = select(NvdCpeMatch.vendor, NvdCpeMatch.product, NvdCpeMatch.version, NvdCpeMatch.update,
+                   NvdCpeMatch.version_start_incl, NvdCpeMatch.version_start_excl,
+                   NvdCpeMatch.version_end_incl, NvdCpeMatch.version_end_excl, NvdCpeMatch.cve_id,
+                   ).where(tuple_(NvdCpeMatch.vendor, NvdCpeMatch.product).in_(keys[i:i + NVD_KEY_CHUNK]))
+        out.extend(CpeRow(*r) for r in await db.execute(q))
+    return out
+
+
+class NvdIndex:
+    """The product index for one scan: every distinct (vendor, product) of the
+    mirror (to find candidates by name), and the match rows only of the keys
+    some host's software hit, fetched once per scan. The mirror's millions of
+    match rows are never all in memory."""
+
+    def __init__(self, keys, fetch=_fetch_nvd_rows):
+        self._keys = frozenset(keys)
+        self._rows: dict = {}
+        self._fetch = fetch
+
+    def __iter__(self):
+        return iter(self._keys)
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+    def get(self, key, default=None):
+        return self._rows.get(key, default)
+
+    async def load_rows(self, db, keys) -> None:
+        missing = {k for k in keys if k in self._keys and k not in self._rows}
+        if not missing:
+            return
+        for k in missing:
+            self._rows[k] = []
+        for r in await self._fetch(db, missing):
+            self._rows.setdefault((r.vendor, r.product), []).append(r)
+
+
+async def load_nvd_index(db) -> NvdIndex:
+    """The distinct (vendor, product) pairs of the NVD mirror, once per scan."""
+    from worker.models import NvdCpeMatch
+    q = select(NvdCpeMatch.vendor, NvdCpeMatch.product).distinct()
+    return NvdIndex((r[0], r[1]) for r in await db.execute(q))
 
 
 _DISTRO_VENDORS = ("rocky", "red hat", "almalinux", "centos", "fedora", "epel",
-                   "oracle", "ubuntu", "debian", "alpine")
+                   "oracle", "suse", "opensuse", "amazon")
 
 
 def is_third_party(pkg: dict) -> bool:
-    """A package published by someone other than the distro. Agents that do not
-    report a vendor (or packages with none) are never third party: override-only."""
+    """An rpm package whose Vendor is not the distro. dpkg/apk report the
+    maintainer (often a person) rather than an origin, so they are never third
+    party, nor are packages without a vendor (old agents): override-only."""
+    if pkg.get("source") != "rpm":
+        return False
     vendor = str(pkg.get("vendor") or "").strip().lower()
     return bool(vendor) and not any(d in vendor for d in _DISTRO_VENDORS)
 
 
-def nvd_matches(snap, index: dict, rules=None) -> list[tuple[str, str, object]]:
-    """(software name, version, Match) for what the host reports. Windows: every
-    program with a version. Linux: packages an override names, plus third-party ones (vendor not the distro); zimbra-core
-    is skipped while zimbra-patch is installed (it would repeat its CVEs)."""
-    from worker.cpe_match import apply_override, match_software, _default_rules
-    if rules is None:
-        rules = _default_rules()
+def nvd_packages(snap, rules) -> list[tuple[str, str]]:
+    """(software name, version) to look up in NVD. Windows: every program with
+    a version. Linux: packages an override names, plus third-party ones;
+    zimbra-core is skipped while zimbra-patch is installed (it would repeat
+    its CVEs)."""
+    from worker.cpe_match import apply_override
     windows = "windows" in (snap.os_name or "").lower()
     pkgs = [p for p in snap.packages or [] if isinstance(p, dict)]
     names = {str(p.get("name") or "") for p in pkgs}
@@ -265,24 +310,42 @@ def nvd_matches(snap, index: dict, rules=None) -> list[tuple[str, str, object]]:
                 continue
             if name == "zimbra-core" and "zimbra-patch" in names:
                 continue
-        for m in match_software(name, version, index, rules):
-            out.append((name, version, m))
+        out.append((name, version))
     return out
 
 
-async def nvd_findings(db, snap, index: dict | None = None) -> dict[tuple[str, str], dict]:
-    """(cve, software name) -> row fields (source nvd, with confidence). `index`
-    is the product index, loaded once per scan by scan_once."""
+def nvd_matches(snap, index, rules=None) -> list[tuple[str, str, object]]:
+    """(software name, version, Match) for what the host reports (nvd_packages).
+    An NvdIndex must already hold the rows of the candidate keys (nvd_findings)."""
+    from worker.cpe_match import match_software, _default_rules
+    if rules is None:
+        rules = _default_rules()
+    return [(name, version, m) for name, version in nvd_packages(snap, rules)
+            for m in match_software(name, version, index, rules)]
+
+
+async def _nvd_cves(db, ids) -> dict:
     from worker.models import NvdCve
+    return {c.cve_id: c for c in (await db.execute(select(NvdCve).where(NvdCve.cve_id.in_(ids)))).scalars()}
+
+
+async def nvd_findings(db, snap, index=None) -> dict[tuple[str, str], dict]:
+    """(cve, software name) -> row fields (source nvd, with confidence). `index`
+    is the scan's NvdIndex (scan_once loads it once); rows of the keys this
+    host's software hits are fetched into it here."""
+    from worker.cpe_match import _default_rules, candidate_keys
     if index is None:
         index = await load_nvd_index(db)
-    if not index:
+    if not len(index):
         return {}
-    hits = nvd_matches(snap, index)
+    rules = _default_rules()
+    if isinstance(index, NvdIndex):
+        await index.load_rows(db, {k for name, version in nvd_packages(snap, rules)
+                                   for k in candidate_keys(name, version, index, rules)})
+    hits = nvd_matches(snap, index, rules)
     if not hits:
         return {}
-    cves = {c.cve_id: c for c in (await db.execute(
-        select(NvdCve).where(NvdCve.cve_id.in_({m.cve_id for _, _, m in hits})))).scalars()}
+    cves = await _nvd_cves(db, {m.cve_id for _, _, m in hits})
     found: dict[tuple[str, str], dict] = {}
     for name, version, m in hits:
         c = cves.get(m.cve_id)
@@ -300,11 +363,20 @@ def _higher(a: dict | None, b: dict) -> dict:
     return b if (b.get("cvss") or -1) > (a.get("cvss") or -1) else a
 
 
+def _preferred(a: dict | None, b: dict) -> dict:
+    """On a (CVE, package) collision the OSV/MSRC row wins over an NVD one
+    whatever the CVSS: it has the distro's fixed version and its own alerting.
+    Rows of the same kind: the higher CVSS."""
+    if a is not None and (a.get("source") == "nvd") != (b.get("source") == "nvd"):
+        return b if a.get("source") == "nvd" else a
+    return _higher(a, b)
+
+
 def merge_findings(*parts: dict) -> dict[tuple[str, str], dict]:
     out: dict[tuple[str, str], dict] = {}
     for part in parts:
         for key, row in part.items():
-            out[key] = _higher(out.get(key), row)
+            out[key] = _preferred(out.get(key), row)
     return out
 
 
@@ -375,29 +447,32 @@ async def latest_snapshots(db) -> list:
 
 
 async def scan_once(redis) -> dict:
+    from worker.cpe_match import clear_derived
     now = datetime.now(timezone.utc)
     hosts = vulns = alerts = failed = 0
-    async with httpx.AsyncClient(timeout=60) as client:
-        async with AsyncSessionLocal() as db:
-            snaps = await latest_snapshots(db)
-            nvd_index = await load_nvd_index(db)
-        seen: set[uuid.UUID] = set()
-        for snap in snaps:
-            if snap.agent_id in seen:
-                continue
-            seen.add(snap.agent_id)
-            try:
-                async with AsyncSessionLocal() as db:
-                    base = await windows_findings(db, snap) if windows_build(snap.os_name, snap.kernel) \
-                        else await linux_findings(client, redis, snap)
-                    found = merge_findings(base, await nvd_findings(db, snap, nvd_index))
-                    new = await apply(db, snap, found, now)
-                    alerts += await alert_kev(db, snap, alertable(found, new))
-                hosts += 1
-                vulns += len(found)
-            except Exception as exc:  # noqa: BLE001 — one host (or OSV hiccup) must not stop the rest
-                failed += 1
-                log.warning("vuln_scan_host_failed", agent_id=str(snap.agent_id), error=str(exc))
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            async with AsyncSessionLocal() as db:
+                snaps = await latest_snapshots(db)
+                nvd_index = await load_nvd_index(db)
+            seen: set[uuid.UUID] = set()
+            for snap in snaps:
+                if snap.agent_id in seen:
+                    continue
+                seen.add(snap.agent_id)
+                try:
+                    async with AsyncSessionLocal() as db:
+                        base = await windows_findings(db, snap) if windows_build(snap.os_name, snap.kernel)                             else await linux_findings(client, redis, snap)
+                        found = merge_findings(base, await nvd_findings(db, snap, nvd_index))
+                        new = await apply(db, snap, found, now)
+                        alerts += await alert_kev(db, snap, alertable(found, new))
+                    hosts += 1
+                    vulns += len(found)
+                except Exception as exc:  # noqa: BLE001 — one host (or OSV hiccup) must not stop the rest
+                    failed += 1
+                    log.warning("vuln_scan_host_failed", agent_id=str(snap.agent_id), error=str(exc))
+    finally:
+        clear_derived()  # release the token maps and this scan's NvdIndex; nothing is kept until the next scan
     out = {"status": "ok" if not failed else "partial", "last_attempt": now.isoformat(), "hosts": hosts,
            "open": vulns, "kev_alerts": alerts, "failed_hosts": failed}
     await redis.hset(STATE_KEY, mapping={k: str(v) for k, v in out.items()})

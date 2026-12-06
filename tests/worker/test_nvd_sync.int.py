@@ -262,3 +262,15 @@ async def test_store_replaces_matches_and_deletes_rejected(sessions):
         assert [(c.cve_id, c.cvss, c.severity) for c in cves] == [("CVE-2024-0001", 5.0, "medium")]
         ms = (await db.execute(select(NvdCpeMatch))).scalars().all()
         assert [(m.cve_id, m.product, m.version) for m in ms] == [("CVE-2024-0001", "foo", "3.0")]
+
+
+async def test_heartbeat_once_per_stored_page(env):
+    """The caller's lock is refreshed after every page, so a long first sync keeps it."""
+    _, stored, _ = env
+    beats = []
+
+    async def heartbeat():
+        beats.append(len(stored))
+    out = await nvd_sync.sync_nvd(FakeRedis(), client=FakeNvd(_three_pages()), heartbeat=heartbeat)
+    assert out["pages"] == 3
+    assert beats == [2, 4, 5]  # after each page is stored

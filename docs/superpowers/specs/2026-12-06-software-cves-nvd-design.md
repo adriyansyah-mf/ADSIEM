@@ -119,11 +119,13 @@ those. The user wants **all installed software** checked.
   The MSRC build check stays as is.
 - **Linux hosts:** a package goes to NVD only when it is **third-party**:
   - it matches an override entry (section 4), or
-  - once agents report it (section 6), its vendor/packager is not a known
-    distro vendor.
+  - once agents report it (section 6), it is an **rpm** package whose vendor
+    is not a known distro vendor.
     - Distro vendors: Rocky, Red Hat, AlmaLinux, CentOS, Fedora/EPEL, Oracle,
-      Ubuntu, Debian, Alpine.
+      SUSE/openSUSE, Amazon.
     - Matching is case-insensitive and by substring.
+    - dpkg and apk stay override-only: their "vendor" is the package
+      maintainer, often a person, which says nothing about origin.
 
   Until agents send a vendor, Linux NVD coverage is override-only. That is
   honest rather than noisy.
@@ -132,14 +134,17 @@ those. The user wants **all installed software** checked.
   - Windows: MSRC + NVD.
   - Linux: OSV + NVD.
 
-  `(cve, package)` keys from different paths do not collide, because NVD rows
-  use the software's own name as `package`.
+  `(cve, package)` keys from different paths rarely collide, because NVD rows
+  use the software's own name as `package`. When they do, the OSV/MSRC row
+  is kept whatever the CVSS.
 
 ### 3. Name → CPE matching (`worker/cpe_match.py`, pure functions, unit tested)
 - **Product index:** the distinct `(vendor, product)` pairs in
   `nvd_cpe_matches`. These are only products that have CVEs, about 100k
-  pairs, so there is no need for the CPE dictionary. The index is loaded once
-  per scan.
+  pairs, so there is no need for the CPE dictionary. The pairs are loaded
+  once per scan; match rows are fetched only for the pairs some host's
+  software hits (cached for that scan), and everything is released when the
+  scan ends.
 - **Normalise the software name:**
   - lowercase;
   - drop architecture/edition noise: `(x64)`, `64-bit`, `x86_64`, language

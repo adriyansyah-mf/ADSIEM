@@ -163,7 +163,10 @@ async def _window(redis, now: datetime) -> dict:
     return {"start": 0, "since": since, "until": _fmt(now)}
 
 
-async def sync_nvd(redis, db_factory=AsyncSessionLocal, client=None) -> dict:
+async def sync_nvd(redis, db_factory=AsyncSessionLocal, client=None, heartbeat=None) -> dict:
+    """Page through NVD into the mirror. `heartbeat` (an async callable) runs
+    after every stored page: the caller refreshes its lock there, since the
+    first sync can take more than an hour."""
     api_key = (await get_setting("nvd_api_key", "")).strip()
     pace = PACE_WITH_KEY if api_key else PACE_NO_KEY
     headers = {"apiKey": api_key} if api_key else {}
@@ -181,6 +184,8 @@ async def sync_nvd(redis, db_factory=AsyncSessionLocal, client=None) -> dict:
             payload = await _fetch(client, params, headers)
             parsed = parse_page(payload)
             await _store(db_factory, parsed, rejected_ids(payload))
+            if heartbeat is not None:
+                await heartbeat()
             pages += 1
             cves += len(parsed)
             step = int(payload.get("resultsPerPage") or len(payload.get("vulnerabilities") or []) or 0)

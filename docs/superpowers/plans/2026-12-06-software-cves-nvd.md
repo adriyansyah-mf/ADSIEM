@@ -137,6 +137,8 @@
 
 ## Deployment order
 
+0. Deploy server-api before the worker: its startup adds
+   `host_vulnerabilities.confidence`, which the worker writes and the API reads.
 1. Merge Tasks 1–2 and deploy the worker: the mirror fills in the background (about 20 min without key).
 2. Merge Task 3 once the mirror has finished; trigger a scan (`lpush siem:vuln_scan:queue`).
 3. Task 4 with the server-api deploy.

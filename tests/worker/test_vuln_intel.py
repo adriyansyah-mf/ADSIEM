@@ -165,3 +165,45 @@ def test_batches_stay_under_the_bind_parameter_limit():
         assert sum(map(len, chunks)) == 20000
         assert max(map(len, chunks)) * len(model.__table__.columns) <= 32767
     assert list(batches(CveIntel, [])) == []
+
+
+class _StateRedis:
+    def __init__(self):
+        self.h, self.expired = {}, []
+
+    async def hset(self, key, mapping):
+        self.h.setdefault(key, {}).update(mapping)
+
+    async def expire(self, key, seconds):
+        self.expired.append((key, seconds))
+
+
+async def test_sync_marks_the_attempt_first_and_refreshes_the_lock_per_nvd_page(monkeypatch):
+    from worker import nvd_sync, vuln_intel
+    redis = _StateRedis()
+    seen = {}
+
+    async def kev():
+        seen["kev"] = redis.h.get(vuln_intel.STATE_KEY, {}).get("last_attempt")
+        return {"kev": 1}
+
+    async def none(*a):
+        return {}
+
+    async def setting(key, default=""):
+        return default
+
+    async def sync_nvd(r, heartbeat=None):
+        seen["nvd"] = redis.h.get(vuln_intel.STATE_KEY, {}).get("last_attempt")
+        await heartbeat()
+        await heartbeat()
+        return {"status": "ok", "pages": 2}
+
+    monkeypatch.setattr(vuln_intel, "_sync_kev", kev)
+    monkeypatch.setattr(vuln_intel, "_sync_epss", none)
+    monkeypatch.setattr(vuln_intel, "_sync_msrc", none)
+    monkeypatch.setattr(vuln_intel, "get_setting", setting)
+    monkeypatch.setattr(nvd_sync, "sync_nvd", sync_nvd)
+    out = await vuln_intel.sync_once(redis)
+    assert seen["kev"] and seen["kev"] == seen["nvd"] == out["last_attempt"]  # written before any feed runs
+    assert redis.expired == [(vuln_intel.LOCK_KEY, 3600)] * 2

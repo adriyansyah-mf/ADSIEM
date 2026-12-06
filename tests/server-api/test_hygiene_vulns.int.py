@@ -116,3 +116,27 @@ async def test_scan_moves_to_daily_once(evidence_api):
         await db.commit()
     await _seed_settings()
     assert await value() == ("6", VULN_SCAN_HOURS_DESC)
+
+
+async def test_confidence_column_reaches_an_existing_database(evidence_api, monkeypatch):
+    """A database made before host_vulnerabilities.confidence gets the column at
+    startup; running the migration again changes nothing."""
+    from sqlalchemy import text
+
+    import app.main as main
+
+    engine = evidence_api.sessions.kw["bind"]
+    monkeypatch.setattr(main, "engine", engine)
+
+    async def columns():
+        async with engine.connect() as conn:
+            return set((await conn.execute(text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'host_vulnerabilities' AND table_schema = current_schema()"))).scalars())
+
+    async with engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE host_vulnerabilities DROP COLUMN confidence"))
+    assert "confidence" not in await columns()
+    await main._migrate_host_vuln_confidence()
+    await main._migrate_host_vuln_confidence()
+    assert "confidence" in await columns()

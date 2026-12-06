@@ -1,7 +1,9 @@
 """Map installed software (name, version) to NVD CPE matches.
 
 Pure functions: no database, no network. The caller passes a product index
-built from nvd_cpe_matches: {(vendor, product): [CpeRow, ...]}.
+built from nvd_cpe_matches: {(vendor, product): [CpeRow, ...]}, or any object
+that iterates the (vendor, product) keys and answers .get(key) with the rows
+(vuln_scan.NvdIndex: every key, rows only for the keys candidate_keys names).
 """
 import os
 import re
@@ -221,6 +223,11 @@ def _derive(index):
     return by_tokens, vendors
 
 
+def clear_derived() -> None:
+    """Drop the derived maps and the index they point to (end of a scan)."""
+    _derived_cache.update(index=None, n=-1, by_tokens=None, vendors=None)
+
+
 def _contains(tokens: list[str], sub: tuple) -> bool:
     n = len(sub)
     return n > 0 and any(tuple(tokens[i:i + n]) == sub for i in range(len(tokens) - n + 1))
@@ -238,23 +245,18 @@ def _rows_to_matches(keys, host_version, host_update, index, confidence_of, out:
                 out[r.cve_id] = Match(r.cve_id, conf, fixed)
 
 
-def match_software(name: str, version: str, index: dict, rules: Optional[list[Rule]] = None) -> list[Match]:
-    """CVE matches for one installed package. Overrides (default file unless
-    rules is given) always yield high confidence; otherwise the longest
-    product found contiguously in the normalised name is used."""
-    if rules is None:
-        rules = _default_rules()
-    out: dict = {}
+def _select(name: str, version: str, index, rules: list[Rule]):
+    """({(vendor, product): confidence}, version, update) for one installed
+    package, or None. Uses only the index keys, never its rows."""
     ov = apply_override(rules, name, version)
     if ov is not None:
         if ov.ignore:
-            return []
-        _rows_to_matches(ov.cpes, ov.version, ov.update, index, lambda k: "high", out)
-        return list(out.values())
+            return None
+        return {k: "high" for k in ov.cpes}, ov.version, ov.update
 
     tokens = normalise(name)
     if not tokens:
-        return []
+        return None
     by_tokens, vendors = _derive(index)
 
     def vendor_evidence(vendor: str) -> bool:
@@ -273,8 +275,26 @@ def match_software(name: str, version: str, index: dict, rules: Optional[list[Ru
                 ):
                     accepted.setdefault(key, "low")
         if accepted:
-            _rows_to_matches(list(accepted), version, None, index, accepted.get, out)
-            break
+            return accepted, version, None
+    return None
+
+
+def candidate_keys(name: str, version: str, index, rules: Optional[list[Rule]] = None) -> list:
+    """The (vendor, product) keys whose rows match_software would read."""
+    sel = _select(name, version, index, _default_rules() if rules is None else rules)
+    return list(sel[0]) if sel else []
+
+
+def match_software(name: str, version: str, index, rules: Optional[list[Rule]] = None) -> list[Match]:
+    """CVE matches for one installed package. Overrides (default file unless
+    rules is given) always yield high confidence; otherwise the longest
+    product found contiguously in the normalised name is used."""
+    sel = _select(name, version, index, _default_rules() if rules is None else rules)
+    if sel is None:
+        return []
+    keys, host_version, host_update = sel
+    out: dict = {}
+    _rows_to_matches(list(keys), host_version, host_update, index, keys.get, out)
     return list(out.values())
 
 

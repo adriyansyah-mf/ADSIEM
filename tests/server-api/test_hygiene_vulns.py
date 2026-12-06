@@ -38,3 +38,12 @@ def test_finding_without_a_listed_package_comes_first():
 def test_no_findings():
     assert vuln_report([{"name": "bash", "version": "5.1", "source": "dpkg"}], []) == []
     assert vuln_report([], []) == []
+
+
+def test_startup_adds_the_confidence_column():
+    """create_all never adds a column to an existing table: the lifespan must."""
+    import inspect
+
+    import app.main as main
+    assert "ADD COLUMN IF NOT EXISTS confidence" in inspect.getsource(main._migrate_host_vuln_confidence)
+    assert "await _migrate_host_vuln_confidence()" in inspect.getsource(main.lifespan)
