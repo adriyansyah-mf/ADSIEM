@@ -53,6 +53,8 @@ class HostRow(BaseModel):
     agent_id: UUID
     hostname: Optional[str] = None
     package: str
+    source: Optional[str] = None       # osv | msrc | nvd
+    confidence: Optional[str] = None   # nvd rows only: high | low; null otherwise
     installed_version: Optional[str] = None
     fixed_version: Optional[str] = None
     kb: Optional[str] = None

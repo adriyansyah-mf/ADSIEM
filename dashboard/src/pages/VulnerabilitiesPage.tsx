@@ -33,6 +33,8 @@ interface HostRow {
   agent_id: string
   hostname: string | null
   package: string
+  source: string | null
+  confidence: 'high' | 'low' | null
   installed_version: string | null
   fixed_version: string | null
   kb: string | null
@@ -60,6 +62,20 @@ function ago(ts?: string | null) {
   return Number.isNaN(d.getTime()) ? ts : formatDistanceToNow(d, { addSuffix: true })
 }
 
+const SOURCE_LABEL: Record<string, string> = { osv: 'OSV', msrc: 'Microsoft', nvd: 'NVD' }
+
+function SourceTag({ source, confidence }: { source: string | null; confidence: string | null }) {
+  if (!source) return <>—</>
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+      <span className="text-xs border border-border rounded px-1">{SOURCE_LABEL[source] ?? source}</span>
+      {confidence === 'low' && (
+        <span className="text-xs text-amber-400 border border-amber-400/50 rounded px-1" title="matched by product name only">approximate</span>
+      )}
+    </span>
+  )
+}
+
 function Hosts({ cve }: { cve: string }) {
   const q = useQuery<HostRow[]>({
     queryKey: ['vuln-hosts', cve],
@@ -71,12 +87,13 @@ function Hosts({ cve }: { cve: string }) {
     <div className="overflow-x-auto">
       <table className="cv-table">
         <thead><tr>
-          {['Host', 'Package', 'Installed', 'Fix', 'Found'].map(h => <th key={h}>{h}</th>)}
+          {['Host', 'Package', 'Source', 'Installed', 'Fix', 'Found'].map(h => <th key={h}>{h}</th>)}
         </tr></thead>
         <tbody>{(q.data ?? []).map(h => (
           <tr key={`${h.agent_id}-${h.package}`}>
             <td>{h.hostname ?? h.agent_id}</td>
             <td className="font-mono">{h.package}</td>
+            <td><SourceTag source={h.source} confidence={h.confidence} /></td>
             <td className="font-mono break-all">{h.installed_version ?? '—'}</td>
             <td className="font-mono break-all">{h.kb ? `${h.kb} (${h.fixed_version})` : h.fixed_version ?? 'no fix yet'}</td>
             <td className="whitespace-nowrap">{ago(h.first_seen)}</td>
