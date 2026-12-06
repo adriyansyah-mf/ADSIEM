@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from typing import Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, Awaitable, Callable
 
 import asyncpg
 import structlog
@@ -25,6 +26,8 @@ log = structlog.get_logger()
 held_gauge = Gauge("siem_worker_singleton_held", "1 while this process holds the loop's lease", ["loop"])
 
 PING_TIMEOUT = 5.0
+# a cut link (no FIN) is noticed by the OS in ~30 s, so a dead holder's session ends
+KEEPALIVES = {"tcp_keepalives_idle": "15", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3"}
 
 
 def lease_key(name: str) -> int:
@@ -74,7 +77,8 @@ class LeaseConnection:
         if self._conn is None or self._conn.is_closed():
             if self._conn is not None:
                 await self._drop()
-            conn = await asyncio.wait_for(self._connect(self._dsn or _dsn()), PING_TIMEOUT)
+            conn = await asyncio.wait_for(
+                self._connect(self._dsn or _dsn(), server_settings=KEEPALIVES), PING_TIMEOUT)
             conn.add_termination_listener(self._on_terminated)
             self._conn = conn
         return self._conn
@@ -127,6 +131,52 @@ def default_lease() -> LeaseConnection:
     if _default is None:
         _default = LeaseConnection()
     return _default
+
+
+async def _try_acquire_once(lease: LeaseConnection, name: str) -> int | None:
+    """try_acquire that a cancel cannot orphan: if the query was already granted when
+    the cancel landed, the lock is released instead of staying on the shared session."""
+    fut = asyncio.ensure_future(lease.try_acquire(name))
+    try:
+        return await asyncio.shield(fut)
+    except BaseException:
+        def done(f: asyncio.Future) -> None:
+            if not f.cancelled() and f.exception() is None and f.result() is not None:
+                asyncio.ensure_future(lease.release(name, f.result()))
+        fut.add_done_callback(done)
+        raise
+
+
+@asynccontextmanager
+async def hold(name: str, *, timeout: float | None, lease: LeaseConnection | None = None,
+               poll: float = 1.0) -> AsyncIterator[None]:
+    """Hold the lease `name` for the block, polling until it is free. Raises
+    TimeoutError when `timeout` passes first (nothing was held then); `timeout=None`
+    waits forever. The lock is released on exit, however the block ends. Advisory
+    locks are re-entrant within a session and a process shares one, so callers in
+    one process must serialise among themselves before calling this.
+
+    Losing the lease inside the block (the session ending) is not detected here. The
+    archive relies on its create-if-absent .sum and claim puts, plus the 900 s claim
+    rule, so a second writer gets ChainConflict instead of forking the chain."""
+    lease = lease or default_lease()
+    loop = asyncio.get_running_loop()
+    deadline = None if timeout is None else loop.time() + timeout
+    while True:
+        gen = await _try_acquire_once(lease, name)
+        if gen is not None:
+            break
+        wait = poll
+        if deadline is not None:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError(f"lease {name} not acquired in {timeout}s")
+            wait = min(poll, remaining)
+        await asyncio.sleep(wait)
+    try:
+        yield
+    finally:
+        await lease.release(name, gen)
 
 
 async def run_singleton(name: str, factory: Callable[[], Awaitable[None]], *,

@@ -43,8 +43,22 @@ jobs:
       - name: Install worker dependencies
         run: pip install -r worker/requirements.txt
 
+      - name: Start MinIO (S3 archive backend tests)
+        run: |
+          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=ci -e MINIO_ROOT_PASSWORD=ci-secret-123 minio/minio server /data
+          for i in $(seq 1 30); do
+            curl -sf localhost:9000/minio/health/live && exit 0
+            sleep 1
+          done
+          echo "MinIO did not become healthy" >&2
+          exit 1
+
       - name: Run pytest
         env:
+          # Throwaway MinIO credentials of the container started above
+          TEST_S3_ENDPOINT: "http://localhost:9000"
+          TEST_S3_ACCESS_KEY: "ci"
+          TEST_S3_SECRET_KEY: "ci-secret-123"
           # Throwaway test value (not a secret): Settings() requires JWT_SECRET
           # at import time, with a strong-value validator.
           JWT_SECRET: "ci-test-secret-0123456789abcdef0123456789abcdef"

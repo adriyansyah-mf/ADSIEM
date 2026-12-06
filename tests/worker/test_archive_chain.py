@@ -2,7 +2,11 @@ import asyncio
 import hashlib
 from datetime import date
 
+import pytest
+import structlog.testing
+
 from worker.archive import chain
+from worker.archive.store import LocalStore
 
 
 def run(coro):
@@ -171,3 +175,214 @@ def test_sum_text_exact(tmp_path):
         f"file: logs-13.ndjson.gz\nday: 2026-11-13\nseq: 1\nrecords: 2\nfirst: a\nlast: b\n"
         f"sha256: {sha}\nprevious: \nprevious_sha256: \n"
     ).encode()
+
+
+# --- Store and seq claims ---
+
+D1, D2, D3 = date(2026, 11, 11), date(2026, 11, 12), date(2026, 11, 13)
+
+
+def _tk(r):
+    return r.get("t")
+
+
+async def _rows(n, tag="r"):
+    yield [{"t": f"{tag}{i}"} for i in range(n)]
+
+
+def _claim(seq, chain_name="logs"):
+    return f".seq/{chain_name}-{seq:010d}"
+
+
+def _claim_body(st, seq):
+    nonce, key = st.read_bytes(_claim(seq)).decode("utf-8").rstrip("\n").split(" ")[:2]
+    return nonce, key
+
+
+async def test_write_refuses_when_seq_already_completed(tmp_path, monkeypatch):
+    st = LocalStore(tmp_path)
+    await chain.write(st, "logs", D1, _rows(2), _tk)
+    stale = chain._scan(st, "logs")          # what a second writer read before the first finished
+    await chain.write(st, "logs", D3, _rows(1), _tk)   # completes seq 2 (claim + .sum)
+    monkeypatch.setattr(chain, "_scan", lambda *_: stale)
+    with pytest.raises(chain.ChainConflict):
+        await chain.write(st, "logs", D2, _rows(1), _tk)   # also computes seq 2
+    monkeypatch.undo()
+    assert [s.seq for s in chain.sums(st, "logs")] == [1, 2]   # nothing new landed
+    assert chain.day_sums(st, "logs", D2) == []
+    assert not st.exists("2026/Nov/logs-12.ndjson.gz")
+    assert _claim_body(st, 2)[1] == "2026/Nov/logs-13.sum"   # the winner's claim is untouched
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+NOW = 1_800_000_000
+
+
+class SharedStore:
+    """A store that is not a LocalStore (as a bucket shared by hosts is), kept on disk here."""
+    name = "shared"
+
+    def __init__(self, root):
+        self._local = LocalStore(root)
+
+    def __getattr__(self, attr):
+        return getattr(self._local, attr)
+
+
+async def test_fresh_claim_without_sum_is_taken_over_on_local_store(tmp_path, monkeypatch):
+    # LocalStore runs under the archive flock: a claim without its .sum is a dead writer's, whatever its age
+    monkeypatch.setattr(chain, "_now", lambda: NOW)
+    st = LocalStore(tmp_path)
+    st.put_bytes(_claim(1), f"killed 2026/Nov/logs-11.sum {NOW}\n".encode(), if_absent=True)
+    s = await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert (s.seq, s.key) == (1, "2026/Nov/logs-11.sum")
+    nonce, key = _claim_body(st, 1)
+    assert nonce != "killed" and key == "2026/Nov/logs-11.sum"
+    assert chain.verify(st, "logs", hashes=True, until=D1).problems == []
+
+
+@pytest.mark.parametrize("age", [chain.CLAIM_STALE_SECONDS + 1, None])
+async def test_stale_claim_without_sum_is_taken_over(tmp_path, monkeypatch, age):
+    monkeypatch.setattr(chain, "_now", lambda: NOW)
+    st = SharedStore(tmp_path)
+    tail = "" if age is None else f" {NOW - age}"   # no time at all counts as stale
+    st.put_bytes(_claim(1), f"deadbeef 2026/Nov/logs-11.sum{tail}\n".encode(), if_absent=True)  # writer died
+    s = await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert (s.seq, s.key) == (1, "2026/Nov/logs-11.sum")
+    nonce, key = _claim_body(st, 1)
+    assert nonce != "deadbeef" and len(nonce) == 32 and key == "2026/Nov/logs-11.sum"
+    assert st.read_bytes(_claim(1)).decode().endswith(f" {NOW}\n")
+    assert chain.verify(st, "logs", hashes=True, until=D1).problems == []
+
+
+async def test_fresh_claim_without_sum_conflicts(tmp_path, monkeypatch):
+    monkeypatch.setattr(chain, "_now", lambda: NOW)
+    st = SharedStore(tmp_path)
+    body = f"live 2026/Nov/logs-11.sum {NOW - chain.CLAIM_STALE_SECONDS}\n".encode()  # not older than the limit
+    st.put_bytes(_claim(1), body, if_absent=True)
+    with pytest.raises(chain.ChainConflict):
+        await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert chain.sums(st, "logs") == []
+    assert not st.exists("2026/Nov/logs-11.ndjson.gz")
+    assert st.read_bytes(_claim(1)) == body
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+async def test_claim_lost_midwrite_aborts(tmp_path):
+    class StealBeforeGz(LocalStore):
+        def put_file(self, key, src, *, if_absent):
+            if key.endswith(".ndjson.gz"):   # after our claim, before our check of it
+                self.put_bytes(_claim(1), b"other 2026/Nov/logs-12.sum 1\n", if_absent=False)
+            super().put_file(key, src, if_absent=if_absent)
+
+    st = StealBeforeGz(tmp_path)
+    with pytest.raises(chain.ChainConflict):
+        await chain.write(st, "logs", D1, _rows(2), _tk)
+    assert chain.day_sums(st, "logs", D1) == []
+    assert st.read_bytes(_claim(1)) == b"other 2026/Nov/logs-12.sum 1\n"   # not ours: left alone
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+async def test_conflict_at_sum_put_keeps_existing_gz(tmp_path):
+    winner_sum = b"winner's .sum\n"
+
+    class WinnerFirst(LocalStore):
+        def put_file(self, key, src, *, if_absent):
+            if key.endswith(".sum"):   # another writer lands the same day/part first
+                other = LocalStore(self.root)
+                other.put_bytes("2026/Nov/logs-11.ndjson.gz", b"winner", if_absent=False)
+                other.put_bytes(key, winner_sum, if_absent=True)
+            super().put_file(key, src, if_absent=if_absent)
+
+    st = WinnerFirst(tmp_path)
+    with pytest.raises(chain.ChainConflict):
+        await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert st.read_bytes("2026/Nov/logs-11.ndjson.gz") == b"winner"
+    assert st.read_bytes("2026/Nov/logs-11.sum") == winner_sum
+    assert not st.exists(_claim(1))   # ours, so released
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+async def test_orphan_gz_is_overwritten_by_next_write(tmp_path):
+    st = LocalStore(tmp_path)
+    st.put_bytes("2026/Nov/logs-11.ndjson.gz", b"orphan", if_absent=True)
+    s = await chain.write(st, "logs", D1, _rows(2), _tk)
+    assert s.gz_key == "2026/Nov/logs-11.ndjson.gz"
+    assert list(chain.read(st, s)) == [{"t": "r0"}, {"t": "r1"}]
+    assert hashlib.sha256(st.read_bytes(s.gz_key)).hexdigest() == s.sha256
+
+
+async def test_spool_failure_uploads_nothing(tmp_path):
+    class BrokenSpool(LocalStore):
+        def spool(self, key):
+            if key == "2026/Nov/logs-12.ndjson.gz":
+                return self.root / "missing-dir" / "x.partial"   # its directory does not exist
+            return super().spool(key)
+
+    st = BrokenSpool(tmp_path)
+    await chain.write(st, "logs", D1, _rows(1), _tk)
+    before = sorted(st.sum_keys("logs"))
+    with pytest.raises(OSError):
+        await chain.write(st, "logs", D2, _rows(1), _tk)
+    assert sorted(st.sum_keys("logs")) == before
+    assert not st.exists(_claim(2)) and st.exists(_claim(1))
+    assert not st.exists("2026/Nov/logs-12.ndjson.gz")
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+async def test_verify_reports_duplicate_seq(tmp_path):
+    st = LocalStore(tmp_path)
+    await chain.write(st, "logs", D1, _rows(1), _tk)
+    s2 = await chain.write(st, "logs", D2, _rows(1), _tk)
+    text = st.read_bytes(s2.key).decode("utf-8")
+    dup = text.replace("logs-12.ndjson.gz", "logs-13.ndjson.gz").replace("day: 2026-11-12", "day: 2026-11-13")
+    st.put_bytes("2026/Nov/logs-13.sum", dup.encode("utf-8"), if_absent=True)
+    assert [s.seq for s in chain.sums(st, "logs")] == [1, 2, 2]
+    problems = chain.verify(st, "logs", hashes=False, until=D3).problems
+    assert "seq 2 is claimed by 2 files" in problems
+
+
+async def test_prune_removes_claims_below_anchor(tmp_path):
+    st = LocalStore(tmp_path)
+    for d in (D1, D2, D3):
+        await chain.write(st, "logs", d, _rows(1), _tk)
+    assert all(st.exists(_claim(n)) for n in (1, 2, 3))
+    assert chain.prune(st, "logs", D3) == 4
+    assert not st.exists(_claim(1)) and not st.exists(_claim(2)) and st.exists(_claim(3))
+    v = chain.verify(st, "logs", hashes=True, until=D3)
+    assert v.anchor.seq == 3 and v.problems == []
+
+
+async def test_discard_removes_head_and_its_claim(tmp_path):
+    st = LocalStore(tmp_path)
+    await chain.write(st, "logs", D1, _rows(1), _tk)
+    s2 = await chain.write(st, "logs", D2, _rows(1), _tk)
+    chain.discard(st, s2)
+    assert not st.exists(s2.key) and not st.exists(s2.gz_key) and not st.exists(_claim(2))
+    assert st.exists(_claim(1))
+    again = await chain.write(st, "logs", D3, _rows(1), _tk)
+    assert again.seq == 2 and _claim_body(st, 2)[1] == "2026/Nov/logs-13.sum"
+
+
+class _LockedStore(LocalStore):
+    """A LocalStore whose deletes of the listed keys fail like an object-locked bucket."""
+    def __init__(self, root, locked):
+        super().__init__(root)
+        self.locked = set(locked)
+
+    def delete(self, key):
+        if key in self.locked:
+            raise PermissionError(key)
+        super().delete(key)
+
+
+def test_prune_stops_at_a_locked_file_and_logs(tmp_path):
+    w(tmp_path, date(2026, 11, 1), [{"t": "a"}])
+    w(tmp_path, date(2026, 11, 2), [{"t": "b"}])
+    w(tmp_path, date(2026, 11, 3), [{"t": "c"}])
+    st = _LockedStore(tmp_path, {"2026/Nov/logs-02.sum"})
+    with structlog.testing.capture_logs() as logs:
+        assert chain.prune(st, "logs", date(2026, 12, 1)) == 2  # seq 1 only
+    assert [s.seq for s in chain.sums(st, "logs")] == [2, 3]
+    assert [e["event"] for e in logs] == ["archive_prune_locked"]
+    assert chain.verify(st, "logs", hashes=True, until=date(2026, 11, 3)).problems == []

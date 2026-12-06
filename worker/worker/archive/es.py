@@ -80,13 +80,8 @@ def _time_key(r: dict):
     return r["_source"].get("created_at")
 
 
-def _count_lines(s: chain.Sum) -> int:
-    return sum(1 for _ in chain.read(s))
-
-
-def _discard(s: chain.Sum) -> None:
-    s.path.unlink(missing_ok=True)  # .sum first: without it the file does not exist
-    s.gz.unlink(missing_ok=True)
+def _count_lines(root: Path, s: chain.Sum) -> int:
+    return sum(1 for _ in chain.read(root, s))
 
 
 async def export_day(root: Path, client: httpx.AsyncClient, day: date) -> chain.Sum:
@@ -94,9 +89,9 @@ async def export_day(root: Path, client: httpx.AsyncClient, day: date) -> chain.
     expected = await day_count(client, day)
     async with aclosing(_pages(client, day)) as pages:
         s = await chain.write(root, CHAIN, day, pages, _time_key)
-    actual = await asyncio.to_thread(_count_lines, s)
+    actual = await asyncio.to_thread(_count_lines, root, s)
     if actual != expected:
-        _discard(s)  # the newest file: removing it keeps the chain intact
+        await asyncio.to_thread(chain.discard, root, s)  # the newest file: removing it keeps the chain intact
         raise ArchiveError(f"archive of {day} holds {actual} records but Elasticsearch counted {expected}")
     return s
 
@@ -104,7 +99,7 @@ async def export_day(root: Path, client: httpx.AsyncClient, day: date) -> chain.
 def _existing_ids(root: Path, day: date) -> set[str]:
     ids: set[str] = set()
     for s in chain.day_sums(root, CHAIN, day):
-        ids.update(r["_id"] for r in chain.read(s))
+        ids.update(r["_id"] for r in chain.read(root, s))
     return ids
 
 
@@ -122,7 +117,7 @@ async def export_late(root: Path, client: httpx.AsyncClient, day: date) -> chain
     async with aclosing(fresh()) as batches:
         s = await chain.write(root, CHAIN, day, batches, _time_key)
     if s.records == 0:
-        _discard(s)
+        await asyncio.to_thread(chain.discard, root, s)
         return None
     return s
 
@@ -138,7 +133,7 @@ async def restore_day(root: Path, client: httpx.AsyncClient, day: date) -> int:
     now = datetime.now(timezone.utc).isoformat()
     total = 0
     for s in chain.day_sums(root, CHAIN, day):
-        it = chain.read(s)
+        it = chain.read(root, s)
         while chunk := await asyncio.to_thread(_next_chunk, it, RESTORE_BULK):
             lines = []
             for r in chunk:
