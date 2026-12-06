@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 
@@ -110,11 +111,44 @@ def test_put_file_link_failure_keeps_spool(tmp_path, monkeypatch):
     src = s.spool(KEY)
     src.write_bytes(b"big")
 
-    def deny(*a, **k):
-        raise PermissionError("no links")
+    def fail(*a, **k):
+        raise OSError(errno.EIO, "disk error")
 
-    monkeypatch.setattr(os, "link", deny)
-    with pytest.raises(PermissionError):
+    monkeypatch.setattr(os, "link", fail)
+    with pytest.raises(OSError):
         s.put_file(KEY, src, if_absent=True)
     assert src.read_bytes() == b"big"
     assert not s.exists(KEY)
+
+
+def _no_links(monkeypatch, code=errno.EPERM):
+    def deny(*a, **k):
+        raise OSError(code, "links not supported")
+    monkeypatch.setattr(os, "link", deny)
+
+
+@pytest.mark.parametrize("code", [errno.EPERM, errno.ENOTSUP, errno.EXDEV, errno.EACCES, errno.ENOSYS])
+def test_put_file_without_hard_links_falls_back_to_replace(tmp_path, monkeypatch, code):
+    s = LocalStore(tmp_path)
+    _no_links(monkeypatch, code)
+    src = _put(s, KEY, b"abc", if_absent=True)
+    assert s.read_bytes(KEY) == b"abc" and not src.exists()
+
+
+def test_put_bytes_without_hard_links_succeeds(tmp_path, monkeypatch):
+    s = LocalStore(tmp_path)
+    _no_links(monkeypatch)
+    s.put_bytes(KEY, b"abc", if_absent=True)
+    assert s.read_bytes(KEY) == b"abc"
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+def test_put_file_without_hard_links_still_refuses_existing(tmp_path, monkeypatch):
+    s = LocalStore(tmp_path)
+    _put(s, KEY, b"first", if_absent=True)
+    _no_links(monkeypatch)
+    src = s.spool(KEY)
+    src.write_bytes(b"second")
+    with pytest.raises(Exists):
+        s.put_file(KEY, src, if_absent=True)
+    assert s.read_bytes(KEY) == b"first" and not src.exists()

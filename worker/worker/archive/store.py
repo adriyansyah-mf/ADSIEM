@@ -14,6 +14,7 @@ lifecycle rule on the bucket removes them. PermissionError means a real AccessDe
 (for example an IAM denial)."""
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -24,6 +25,11 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from worker import config
+
+
+# os.link failures that mean "this filesystem has no hard links" (exFAT/FAT, some FUSE and NAS mounts)
+_NO_LINKS = {getattr(errno, n) for n in ("EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "EACCES", "ENOSYS")
+             if hasattr(errno, n)}
 
 
 class Exists(Exception):
@@ -92,6 +98,16 @@ class LocalStore:
         except FileExistsError:
             Path(src).unlink(missing_ok=True)  # a refused put still consumes src
             raise Exists(key) from None
+        except OSError as e:
+            if e.errno not in _NO_LINKS:
+                raise  # src stays for a retry
+            # No hard links here. LocalStore writers run under the archive flock, so the
+            # exists-then-replace below cannot race another writer.
+            if dst.exists():
+                Path(src).unlink(missing_ok=True)
+                raise Exists(key) from None
+            os.replace(src, dst)
+            return
         Path(src).unlink(missing_ok=True)  # any other error leaves src for a retry
 
     def put_bytes(self, key: str, data: bytes, *, if_absent: bool) -> None:
@@ -113,6 +129,7 @@ class LocalStore:
 
     def free_bytes(self) -> int | None:
         return shutil.disk_usage(self.root).free
+
 
 _MISSING = {"NoSuchKey", "404", "NotFound"}
 _TAKEN = {"PreconditionFailed", "412", "ConditionalRequestConflict", "409"}
@@ -146,6 +163,12 @@ class S3Store:
             return {}
         return {"ObjectLockMode": "COMPLIANCE",
                 "ObjectLockRetainUntilDate": datetime.now(timezone.utc) + timedelta(days=self.lock_days)}
+
+    def free_bytes(self) -> int | None:
+        """Free space where the day's file is built: the spool needs local disk even though the archive does not."""
+        d = self.spool_dir or Path(tempfile.gettempdir())
+        d.mkdir(parents=True, exist_ok=True)
+        return shutil.disk_usage(d).free
 
     def usable(self) -> bool:
         try:
@@ -232,9 +255,6 @@ class S3Store:
                 raise PermissionError(f"{key} is locked") from None
             raise
 
-    def free_bytes(self) -> int | None:
-        return None
-
 
 def as_store(x: Store | Path | str) -> Store:
     return LocalStore(Path(x)) if isinstance(x, (Path, str)) else x
@@ -250,6 +270,16 @@ def from_config() -> Store:
     raise ValueError(f"unknown ARCHIVE_BACKEND {backend!r} (expected 'local' or 's3')")
 
 
+def s3_client_config(lock_days: int):
+    """Path-style addressing (endpoints like http://minio:9000). boto3 >= 1.36 adds CRC32 checksums
+    to every request, which some S3-compatible stores reject; only object lock needs them."""
+    from botocore.config import Config
+
+    extra = {} if lock_days > 0 else {"request_checksum_calculation": "when_required",
+                                      "response_checksum_validation": "when_required"}
+    return Config(s3={"addressing_style": "path"}, **extra)
+
+
 def _s3_from_config() -> S3Store:
     if not config.ARCHIVE_S3_BUCKET:
         raise ValueError("ARCHIVE_BACKEND=s3 needs ARCHIVE_S3_BUCKET")
@@ -257,6 +287,7 @@ def _s3_from_config() -> S3Store:
 
     client = boto3.client(
         "s3",
+        config=s3_client_config(config.ARCHIVE_S3_OBJECT_LOCK_DAYS),
         endpoint_url=config.ARCHIVE_S3_ENDPOINT or None,
         region_name=config.ARCHIVE_S3_REGION,
         aws_access_key_id=config.ARCHIVE_S3_ACCESS_KEY or None,

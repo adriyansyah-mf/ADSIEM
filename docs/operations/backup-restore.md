@@ -226,13 +226,22 @@ was, and the new backend starts a new chain. Verify and restore each chain
 against the backend that holds it.
 
 **Object lock.** With `ARCHIVE_S3_OBJECT_LOCK_DAYS=N` every object is written
-in COMPLIANCE mode, locked until now + N days, so nobody (not even the bucket
-owner) can alter or delete it before then. The bucket must be created with
+in COMPLIANCE mode, locked until now + N days. The lock protects object
+versions, not keys: every version written is kept until its lock expires and
+can be recovered by version id, but anyone holding `s3:PutObject` can still
+write a new current version of a key or hide one behind a delete marker.
+Verify, the Log Archive page and restore read the current versions, so they
+check what is current, not every version ever written. The bucket must be created with
 object lock enabled; that cannot be added later and implies versioning. Under
 object lock, deleting (pruning by `retention_archive_days`) only hides the
 current version behind a delete marker. The old versions stay until a
 noncurrent-version lifecycle rule on the bucket removes them, so add one that
 expires noncurrent versions after your lock period.
+
+**Conditional writes.** The store must support conditional writes
+(`If-None-Match: *` on PutObject). The archive relies on it to claim a chain
+position exactly once; a store that ignores the header would turn
+create-if-absent into overwrite. AWS S3 and current MinIO support it.
 
 **Permissions.** The keys need `s3:ListBucket`, `s3:GetObject`,
 `s3:PutObject` and `s3:DeleteObject` on the bucket and prefix, plus

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import shutil
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 import boto3
@@ -119,8 +121,12 @@ def test_usable_false_when_head_bucket_fails(stub):
     assert st.usable() is False
 
 
-def test_free_bytes_is_none():
-    assert S3Store(_client(), bucket="b").free_bytes() is None
+def test_free_bytes_is_the_spool_disk(tmp_path):
+    assert S3Store(_client(), bucket="b", spool_dir=tmp_path).free_bytes() == shutil.disk_usage(tmp_path).free
+
+
+def test_free_bytes_without_spool_dir_is_the_temp_disk():
+    assert S3Store(_client(), bucket="b").free_bytes() == shutil.disk_usage(tempfile.gettempdir()).free
 
 
 def test_delete_access_denied_maps_to_permission_error(stub):
@@ -182,3 +188,28 @@ def test_put_file_upload_has_no_lock_args_at_zero_days(tmp_path):
     st.put_file(KEY, src, if_absent=False)
     extra = c.upload_file.call_args.kwargs["ExtraArgs"] or {}
     assert "ObjectLockMode" not in extra and "ObjectLockRetainUntilDate" not in extra
+
+
+def _s3_config(monkeypatch, lock_days):
+    from worker import config
+    for k, v in {"ARCHIVE_BACKEND": "s3", "ARCHIVE_S3_BUCKET": "b", "ARCHIVE_S3_ACCESS_KEY": "x",
+                 "ARCHIVE_S3_SECRET_KEY": "x", "ARCHIVE_S3_ENDPOINT": "http://store.invalid:9000",
+                 "ARCHIVE_S3_OBJECT_LOCK_DAYS": lock_days}.items():
+        monkeypatch.setattr(config, k, v)
+
+
+def test_from_config_uses_path_style_and_relaxed_checksums_without_lock(monkeypatch):
+    from worker.archive.store import from_config
+    _s3_config(monkeypatch, 0)
+    cfg = from_config().client.meta.config
+    assert cfg.s3["addressing_style"] == "path"
+    assert cfg.request_checksum_calculation == "when_required"
+    assert cfg.response_checksum_validation == "when_required"
+
+
+def test_from_config_keeps_default_checksums_with_lock(monkeypatch):
+    from worker.archive.store import from_config
+    _s3_config(monkeypatch, 7)
+    cfg = from_config().client.meta.config
+    assert cfg.s3["addressing_style"] == "path"
+    assert cfg.request_checksum_calculation == "when_supported"

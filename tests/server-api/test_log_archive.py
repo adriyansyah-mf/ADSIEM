@@ -130,6 +130,18 @@ def test_from_settings_picks_the_backend(tmp_path):
         archive_store.from_settings(SimpleNamespace(ARCHIVE_BACKEND="s3", ARCHIVE_S3_BUCKET=""))
 
 
+def test_s3_reader_client_is_path_style_with_relaxed_checksums():
+    from types import SimpleNamespace
+    from app.services import archive_store
+    r = archive_store.from_settings(SimpleNamespace(
+        ARCHIVE_BACKEND="s3", ARCHIVE_S3_BUCKET="b", ARCHIVE_S3_PREFIX="", ARCHIVE_S3_ENDPOINT="http://store.invalid:9000",
+        ARCHIVE_S3_REGION="us-east-1", ARCHIVE_S3_ACCESS_KEY="x", ARCHIVE_S3_SECRET_KEY="x", ARCHIVE_S3_CA_BUNDLE=""))
+    cfg = r.client.meta.config
+    assert cfg.s3["addressing_style"] == "path"
+    assert cfg.request_checksum_calculation == "when_required"
+    assert cfg.response_checksum_validation == "when_required"
+
+
 def test_s3_reader_maps_a_missing_key_to_file_not_found_and_hides_claims():
     from app.services.archive_store import S3Reader
 

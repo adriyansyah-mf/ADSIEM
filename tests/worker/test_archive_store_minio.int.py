@@ -59,3 +59,26 @@ def test_chain_round_trip(store):
     assert chain.prune(store, "logs", date(2026, 11, 3)) == 4
     assert [s.seq for s in chain.sums(store, "logs")] == [3]
     assert not store.exists(".seq/logs-0000000001")
+
+
+def test_rewrite_after_discard_under_object_lock(tmp_path):
+    """A delete marker as the current version of a .sum key must not block If-None-Match on it.
+    Needs a MinIO that accepts ObjectLockEnabledForBucket (no extra server flags)."""
+    import boto3
+
+    c = boto3.client(
+        "s3", endpoint_url=ENDPOINT, region_name="us-east-1",
+        aws_access_key_id=os.environ["TEST_S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["TEST_S3_SECRET_KEY"],
+    )
+    bucket = f"adsiem-lock-{uuid.uuid4().hex[:12]}"
+    c.create_bucket(Bucket=bucket, ObjectLockEnabledForBucket=True)
+    st = S3Store(c, bucket, prefix="arch", spool_dir=tmp_path, lock_days=1)
+    day = date(2026, 11, 1)
+    head = asyncio.run(chain.write(st, "logs", day, _rows(2), lambda r: r["t"]))
+    chain.discard(st, head)
+    again = asyncio.run(chain.write(st, "logs", day, _rows(2), lambda r: r["t"]))
+    assert again.day == day
+    v = chain.verify(st, "logs", hashes=False, until=day)
+    assert v.problems == [] and v.missing_days == []
+    # locked versions cannot be removed before the lock ends, so the bucket is left behind

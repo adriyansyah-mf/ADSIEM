@@ -128,9 +128,14 @@ def from_settings(settings) -> ArchiveReader:
         if not settings.ARCHIVE_S3_BUCKET:
             raise ValueError("ARCHIVE_BACKEND=s3 needs ARCHIVE_S3_BUCKET")
         import boto3  # only an s3 install needs it
+        from botocore.config import Config
 
+        # Path-style addressing; the reader only reads, so the checksum relaxation always applies.
+        cfg = Config(s3={"addressing_style": "path"}, request_checksum_calculation="when_required",
+                     response_checksum_validation="when_required")
         client = boto3.client(
             "s3",
+            config=cfg,
             endpoint_url=settings.ARCHIVE_S3_ENDPOINT or None,
             region_name=settings.ARCHIVE_S3_REGION,
             aws_access_key_id=settings.ARCHIVE_S3_ACCESS_KEY or None,
