@@ -504,3 +504,75 @@ def test_archive_events_raise_alerts(event, title):
     view = dict(fields, raw_message=line, log_type="siem_agent", hostname="archive")
     got = {m["title"]: m["level"] for m in _LOOP.run_until_complete(sig.evaluate(view))}
     assert got.get(title) == "high"
+
+
+class _FakeStore:
+    """A Store with no disk behind it: only what the run code asks of it."""
+    name = "fake"
+
+    def __init__(self, *, usable=True, free=None):
+        self._usable, self._free = usable, free
+
+    def usable(self):
+        return self._usable
+
+    def free_bytes(self):
+        return self._free
+
+    def sum_keys(self, chain_name):
+        return []
+
+
+def test_unusable_store_purges_nothing(env, monkeypatch):
+    monkeypatch.setattr("worker.archive.store.from_config", lambda: _FakeStore(usable=False))
+    es = FakeES({D13: 2})
+    out = go(arun.archive_and_purge(es.client(), NOW))
+    assert out == {"days_written": 0, "logs_deleted": 0, "late_parts": 0}
+    assert env.events == [("archive_failed", {"reason": "archive_dir_unavailable"})]
+    assert es.days_left() == {D13} and "POST /logs/_delete_by_query" not in es.calls
+
+
+def test_store_without_disk_limit_skips_room_check(env, monkeypatch):
+    exported = []
+
+    async def export_day(store, client, day):
+        exported.append(day)
+        return type("S", (), {"records": 0})()
+
+    monkeypatch.setattr("worker.archive.store.from_config", lambda: _FakeStore(free=None))
+    monkeypatch.setattr(arun, "export_day", export_day)
+    es = FakeES({D13: 2}, restored=0)
+    es.store = 8000 * 2**40  # an estimate no disk could hold
+    out = go(arun.archive_and_purge(es.client(), NOW))
+    assert exported == [D13] and out["days_written"] == 1
+    assert all(e != "archive_failed" for e, _ in env.events)
+
+
+def test_room_is_unlimited_when_free_bytes_is_none():
+    es = FakeES({D13: 2}, restored=0)
+    assert go(arun._room(_FakeStore(free=None), es.client(), D13))[0::2] == (True, -1)
+
+
+def test_from_config_picks_the_backend(monkeypatch, tmp_path):
+    from worker import config
+    from worker.archive import store as st
+    monkeypatch.setattr(config, "ARCHIVE_DIR", str(tmp_path))
+    got = st.from_config()
+    assert isinstance(got, st.LocalStore) and got.root == tmp_path
+    monkeypatch.setattr(config, "ARCHIVE_BACKEND", "s3")
+    with pytest.raises(NotImplementedError):
+        st.from_config()
+    monkeypatch.setattr(config, "ARCHIVE_BACKEND", "nope")
+    with pytest.raises(ValueError):
+        st.from_config()
+
+
+def test_lock_on_a_non_local_store_is_in_process_only(tmp_path):
+    async def run():
+        async with arch_lock.archive_lock(_FakeStore(), "logs"):
+            assert arch_lock.locked(_FakeStore(), "logs")
+            with pytest.raises(arch_lock.LockTimeout):
+                async with arch_lock.archive_lock(_FakeStore(), "logs", timeout=0.1):
+                    pass
+        assert not arch_lock.locked(_FakeStore(), "logs")
+    go(run())

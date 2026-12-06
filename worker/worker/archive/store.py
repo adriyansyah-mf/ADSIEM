@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO, Protocol
 
+from worker import config
+
 
 class Exists(Exception):
     """A create-if-absent put found the key taken."""
@@ -106,3 +108,13 @@ class LocalStore:
 
 def as_store(x: Store | Path | str) -> Store:
     return LocalStore(Path(x)) if isinstance(x, (Path, str)) else x
+
+
+def from_config() -> Store:
+    """The archive store the environment asks for."""
+    backend = config.ARCHIVE_BACKEND
+    if backend == "local":
+        return LocalStore(Path(config.ARCHIVE_DIR))
+    if backend == "s3":
+        raise NotImplementedError("s3 archive backend arrives in a later release")
+    raise ValueError(f"unknown ARCHIVE_BACKEND {backend!r} (expected 'local' or 's3')")

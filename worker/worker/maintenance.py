@@ -18,9 +18,11 @@ from sqlalchemy import text
 from worker import alert_iocs, es_client, es_snapshots
 from worker import config
 from worker.archive import chain
+from worker.archive import store as archive_store
 from worker.archive import run as archive_run
 from worker.archive.es import purge_restored
 from worker.archive.lock import archive_lock
+from worker.archive.store import LocalStore, Store
 from worker.database import AsyncSessionLocal
 from worker.settings_cache import get_setting
 
@@ -106,9 +108,9 @@ def _docs(rows) -> list[dict]:
     return [json.loads(r[1]) for r in rows]
 
 
-async def _purge_alerts(days: int, *, archive_root: Path | None) -> int:
+async def _purge_alerts(days: int, *, archive_root: Store | Path | None) -> int:
     """Closed/resolved alerts older than `days` outside active cases, with their
-    alert_iocs documents. With `archive_root`, they are first written (with their
+    alert_iocs documents. With `archive_root` (a Store, or a Path to a local archive), they are first written (with their
     notes) to today's `alerts` archive file; if that fails nothing is deleted."""
     if days <= 0:
         return 0
@@ -227,6 +229,11 @@ async def _step(name: str, coro, default=0):
         return default
 
 
+def _alert_target(store: Store) -> Store | Path:
+    """A local archive is handed over as its directory, as before; any other store as itself."""
+    return store.root if isinstance(store, LocalStore) else store
+
+
 async def maintenance_run() -> dict:
     """One pass: archive and purge logs and alerts, expire restored logs and old
     archive files, check the chain, purge tables. With archive_enabled=false it is
@@ -239,7 +246,7 @@ async def maintenance_run() -> dict:
         out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=None)
     else:
         now = datetime.now(timezone.utc)
-        root = Path(config.ARCHIVE_DIR)
+        root = archive_store.from_config()
         client = es_client._get_client()
         step = await _step("archive", archive_run.archive_and_purge(client, now),
                            {"days_written": 0, "logs_deleted": 0, "late_parts": 0})
@@ -250,7 +257,7 @@ async def maintenance_run() -> dict:
         if usable:  # closed alerts leave Postgres only after they are in the archive
             try:
                 async with archive_lock(root, "alerts"):
-                    out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=root)
+                    out["alerts_deleted"] = await _purge_alerts(alerts_days, archive_root=_alert_target(root))
             except Exception as exc:  # noqa: BLE001 - nothing was deleted; the rest of the run goes on
                 await archive_run._failed(chain="alerts", reason=str(exc) or type(exc).__name__)
         out["restored_deleted"] = await _step(
