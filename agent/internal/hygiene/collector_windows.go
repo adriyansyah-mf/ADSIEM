@@ -311,7 +311,8 @@ func installedPrograms() []InstalledPackage {
 				continue
 			}
 			seen[name+"\x00"+version] = true
-			pkgs = append(pkgs, InstalledPackage{Name: name, Version: version, Source: "windows"})
+			pkgs = append(pkgs, InstalledPackage{Name: name, Version: version, Source: "windows",
+				Vendor: regString(registry.LOCAL_MACHINE, full, "Publisher")})
 		}
 	}
 	sort.Slice(pkgs, func(i, j int) bool { return strings.ToLower(pkgs[i].Name) < strings.ToLower(pkgs[j].Name) })

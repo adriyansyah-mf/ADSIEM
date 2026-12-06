@@ -321,7 +321,7 @@ func collectPackages(r *Report) {
 	}
 	// RHEL, Rocky, Alma, Fedora, SUSE: the rpm database is not a text file
 	// the epoch (1:3.0.7-24.el9) matters: advisories compare against it
-	if out, err := runTimeout("rpm", "-qa", "--qf", `%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{SOURCERPM}\n`); err == nil {
+	if out, err := runTimeout("rpm", "-qa", "--qf", `%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{SOURCERPM}\t%{VENDOR}\n`); err == nil {
 		r.Packages = parseRpmQuery(out)
 	}
 }
@@ -331,7 +331,7 @@ func collectPackages(r *Report) {
 const maxPackages = 3000
 
 // parseRpmQuery reads `rpm -qa --qf '%{NAME}\t[EPOCH:]%{VERSION}-%{RELEASE}\t%{SOURCERPM}\n'`
-// (the third column is optional).
+// (the third and fourth columns are optional).
 func parseRpmQuery(out string) []InstalledPackage {
 	var pkgs []InstalledPackage
 	for _, line := range strings.Split(out, "\n") {
@@ -342,6 +342,9 @@ func parseRpmQuery(out string) []InstalledPackage {
 		p := InstalledPackage{Name: f[0], Version: f[1], Source: "rpm"}
 		if len(f) > 2 {
 			p.SourceName = srpmName(f[2])
+		}
+		if len(f) > 3 && f[3] != "(none)" {
+			p.Vendor = f[3]
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -393,13 +396,13 @@ func parseDpkg(path string) []InstalledPackage {
 
 func parseDpkgStatus(r io.Reader) []InstalledPackage {
 	var pkgs []InstalledPackage
-	var name, version, status, source string
+	var name, version, status, source, vendor string
 	flush := func() {
 		// only include installed packages
 		if name != "" && version != "" && strings.HasSuffix(status, " installed") {
-			pkgs = append(pkgs, InstalledPackage{Name: name, Version: version, Source: "dpkg", SourceName: source})
+			pkgs = append(pkgs, InstalledPackage{Name: name, Version: version, Source: "dpkg", SourceName: source, Vendor: vendor})
 		}
-		name, version, status, source = "", "", "", ""
+		name, version, status, source, vendor = "", "", "", "", ""
 	}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -419,6 +422,8 @@ func parseDpkgStatus(r io.Reader) []InstalledPackage {
 				status = v
 			case "Source":
 				source = dpkgSource(v)
+			case "Maintainer":
+				vendor = v
 			}
 		}
 	}
@@ -441,12 +446,12 @@ func parseApk(path string) []InstalledPackage {
 
 func parseApkInstalled(r io.Reader) []InstalledPackage {
 	var pkgs []InstalledPackage
-	var name, version, origin string
+	var name, version, origin, vendor string
 	flush := func() {
 		if name != "" && version != "" {
-			pkgs = append(pkgs, InstalledPackage{Name: name, Version: version, Source: "apk", SourceName: origin})
+			pkgs = append(pkgs, InstalledPackage{Name: name, Version: version, Source: "apk", SourceName: origin, Vendor: vendor})
 		}
-		name, version, origin = "", "", ""
+		name, version, origin, vendor = "", "", "", ""
 	}
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
@@ -460,6 +465,8 @@ func parseApkInstalled(r io.Reader) []InstalledPackage {
 			version = line[2:]
 		case strings.HasPrefix(line, "o:"):
 			origin = line[2:] // the aport the package was built from
+		case strings.HasPrefix(line, "m:"):
+			vendor = line[2:] // maintainer
 		}
 	}
 	flush()

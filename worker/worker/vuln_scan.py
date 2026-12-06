@@ -228,9 +228,20 @@ async def load_nvd_index(db) -> dict:
     return index
 
 
+_DISTRO_VENDORS = ("rocky", "red hat", "almalinux", "centos", "fedora", "epel",
+                   "oracle", "ubuntu", "debian", "alpine")
+
+
+def is_third_party(pkg: dict) -> bool:
+    """A package published by someone other than the distro. Agents that do not
+    report a vendor (or packages with none) are never third party: override-only."""
+    vendor = str(pkg.get("vendor") or "").strip().lower()
+    return bool(vendor) and not any(d in vendor for d in _DISTRO_VENDORS)
+
+
 def nvd_matches(snap, index: dict, rules=None) -> list[tuple[str, str, object]]:
     """(software name, version, Match) for what the host reports. Windows: every
-    program with a version. Linux: only packages an override names; zimbra-core
+    program with a version. Linux: packages an override names, plus third-party ones (vendor not the distro); zimbra-core
     is skipped while zimbra-patch is installed (it would repeat its CVEs)."""
     from worker.cpe_match import apply_override, match_software, _default_rules
     if rules is None:
@@ -248,7 +259,9 @@ def nvd_matches(snap, index: dict, rules=None) -> list[tuple[str, str, object]]:
                 continue
         else:
             ov = apply_override(rules, name, version)
-            if ov is None or ov.ignore:
+            if ov is not None and ov.ignore:
+                continue
+            if ov is None and not is_third_party(p):
                 continue
             if name == "zimbra-core" and "zimbra-patch" in names:
                 continue

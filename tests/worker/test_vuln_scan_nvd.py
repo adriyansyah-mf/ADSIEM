@@ -60,3 +60,27 @@ def test_kev_alerts_skip_low_confidence_nvd_rows_only():
         ("CVE-D", "v"): {"source": "osv"},
     }
     assert vuln_scan.alertable(found, ["CVE-A", "CVE-B", "CVE-C", "CVE-D", "CVE-E"]) == ["CVE-B", "CVE-C", "CVE-D"]
+
+
+def test_is_third_party_follows_the_vendor():
+    assert vuln_scan.is_third_party({"vendor": "Zimbra Collaboration Suite"}) is True
+    assert vuln_scan.is_third_party({"vendor": "Rocky Enterprise Software Foundation"}) is False
+    assert vuln_scan.is_third_party({"vendor": "Red Hat, Inc."}) is False
+    assert vuln_scan.is_third_party({"vendor": "Ubuntu Developers <ubuntu-devel@lists.ubuntu.com>"}) is False
+    assert vuln_scan.is_third_party({"vendor": "Alpine Linux"}) is False
+    assert vuln_scan.is_third_party({"vendor": "fedora project"}) is False
+    assert vuln_scan.is_third_party({"vendor": ""}) is False
+    assert vuln_scan.is_third_party({"vendor": None}) is False
+    assert vuln_scan.is_third_party({}) is False  # old agent: override-only
+
+
+def test_linux_third_party_packages_are_matched_without_an_override():
+    snap = _snap("Rocky Linux", [
+        {"name": "openssl", "version": "1.1.1k", "source": "rpm", "vendor": "Rocky Enterprise Software Foundation"},
+        {"name": "openssl", "version": "1.1.1k", "source": "rpm"},
+        {"name": "chrome", "version": "1.0", "source": "rpm", "vendor": "Some Vendor"},
+    ])
+    third = [{"name": "openssl", "version": "1.1.1k", "source": "rpm", "vendor": "Acme Corp"}]
+    assert vuln_scan.nvd_matches(snap, _index(OPENSSL), []) == []
+    hits = vuln_scan.nvd_matches(_snap("Rocky Linux", third), _index(OPENSSL), [])
+    assert [(n, m.cve_id) for n, v, m in hits] == [("openssl", "CVE-4")]
