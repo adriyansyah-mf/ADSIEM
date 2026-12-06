@@ -138,7 +138,8 @@ def test_purge_deletes_only_archived_whole_days(env):
     es = FakeES({D13: 3, D14: 3, D15: 3})
     go(arun.archive_finished_days(env.root, es.client(), NOW))
     for s in chain.day_sums(env.root, "logs", D14):  # D14 has no file after all
-        chain.discard(env.root, s)  # releases its seq claim too, as a rejected head would
+        s.path.unlink()
+        s.gz.unlink()
     cutoff = datetime(2026, 11, 16, tzinfo=timezone.utc)
     go(arun.purge_logs_archived(env.root, es.client(), cutoff))
     assert es.days_left() == {D14, D15}

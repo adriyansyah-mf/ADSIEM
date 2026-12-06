@@ -217,10 +217,33 @@ async def test_write_refuses_when_seq_already_completed(tmp_path, monkeypatch):
 NOW = 1_800_000_000
 
 
+class SharedStore:
+    """A store that is not a LocalStore (as a bucket shared by hosts is), kept on disk here."""
+    name = "shared"
+
+    def __init__(self, root):
+        self._local = LocalStore(root)
+
+    def __getattr__(self, attr):
+        return getattr(self._local, attr)
+
+
+async def test_fresh_claim_without_sum_is_taken_over_on_local_store(tmp_path, monkeypatch):
+    # LocalStore runs under the archive flock: a claim without its .sum is a dead writer's, whatever its age
+    monkeypatch.setattr(chain, "_now", lambda: NOW)
+    st = LocalStore(tmp_path)
+    st.put_bytes(_claim(1), f"killed 2026/Nov/logs-11.sum {NOW}\n".encode(), if_absent=True)
+    s = await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert (s.seq, s.key) == (1, "2026/Nov/logs-11.sum")
+    nonce, key = _claim_body(st, 1)
+    assert nonce != "killed" and key == "2026/Nov/logs-11.sum"
+    assert chain.verify(st, "logs", hashes=True, until=D1).problems == []
+
+
 @pytest.mark.parametrize("age", [chain.CLAIM_STALE_SECONDS + 1, None])
 async def test_stale_claim_without_sum_is_taken_over(tmp_path, monkeypatch, age):
     monkeypatch.setattr(chain, "_now", lambda: NOW)
-    st = LocalStore(tmp_path)
+    st = SharedStore(tmp_path)
     tail = "" if age is None else f" {NOW - age}"   # no time at all counts as stale
     st.put_bytes(_claim(1), f"deadbeef 2026/Nov/logs-11.sum{tail}\n".encode(), if_absent=True)  # writer died
     s = await chain.write(st, "logs", D1, _rows(1), _tk)
@@ -233,7 +256,7 @@ async def test_stale_claim_without_sum_is_taken_over(tmp_path, monkeypatch, age)
 
 async def test_fresh_claim_without_sum_conflicts(tmp_path, monkeypatch):
     monkeypatch.setattr(chain, "_now", lambda: NOW)
-    st = LocalStore(tmp_path)
+    st = SharedStore(tmp_path)
     body = f"live 2026/Nov/logs-11.sum {NOW - chain.CLAIM_STALE_SECONDS}\n".encode()  # not older than the limit
     st.put_bytes(_claim(1), body, if_absent=True)
     with pytest.raises(chain.ChainConflict):

@@ -10,9 +10,10 @@ A writer builds both files in the store's spool, then claims its seq:
 `.seq/<chain>-<seq:010d>`, created only if absent, holding
 `"<nonce> <sum key> <unix seconds>\\n"`. A claim whose `.sum` exists is a
 finished seq, so two writers (on different hosts too) never both complete one.
-A claim without its `.sum` is taken over only once older than
-CLAIM_STALE_SECONDS (its writer died); a younger one is a conflict, and the
-next run retries. A writer whose claim was taken over sees its nonce gone and
+A claim without its `.sum` belongs to a dead writer and is taken over: on a
+LocalStore at once (the archive flock rules out a live one), on any other
+store only once older than CLAIM_STALE_SECONDS; a younger one there is a
+conflict, and the next run retries. A writer whose claim was taken over sees its nonce gone and
 aborts. After the claim the `.gz` is put, then the `.sum` (create-if-absent).
 A conflict never deletes the `.gz`: it may be the winner's. A `.gz` without
 a `.sum` does not exist as far as readers go, and the next write replaces it. The
@@ -39,7 +40,7 @@ CHAINS = ("logs", "alerts")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _FIELDS = ("file", "day", "seq", "records", "first", "last", "sha256", "previous", "previous_sha256")
 _CHUNK = 1 << 20
-CLAIM_STALE_SECONDS = 900  # a claim without its .sum is a dead writer's only once this old
+CLAIM_STALE_SECONDS = 900  # off a LocalStore, a claim without its .sum is a dead writer's only once this old
 
 
 class ChainConflict(Exception):
@@ -234,7 +235,9 @@ def _claim_seq(store: Store, claim: str, nonce: str, sum_key: str) -> None:
     _, named, at = _read_claim(store, claim)
     if named and store.exists(named):
         raise ChainConflict(f"{claim} is already written as {named}")
-    if at is not None and _now() - at <= CLAIM_STALE_SECONDS:
+    # A LocalStore runs under the archive flock, so a claim without its .sum is always a
+    # dead writer's. A shared store may hold a live writer's: wait until it is stale.
+    if not isinstance(store, LocalStore) and at is not None and _now() - at <= CLAIM_STALE_SECONDS:
         raise ChainConflict(f"{claim} is held by a writer still within {CLAIM_STALE_SECONDS}s")
     store.put_bytes(claim, body, if_absent=False)  # its writer died before its .sum landed
 
