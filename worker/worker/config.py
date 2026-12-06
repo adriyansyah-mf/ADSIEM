@@ -93,3 +93,5 @@ ARCHIVE_S3_SECRET_KEY: str = os.environ.get("ARCHIVE_S3_SECRET_KEY", "")
 ARCHIVE_S3_CA_BUNDLE: str = os.environ.get("ARCHIVE_S3_CA_BUNDLE", "")
 ARCHIVE_SPOOL_DIR: str = os.environ.get("ARCHIVE_SPOOL_DIR", "")  # "" = the system temp dir
 ARCHIVE_S3_OBJECT_LOCK_DAYS: int = int(os.environ.get("ARCHIVE_S3_OBJECT_LOCK_DAYS", "0"))
+# Key prefix for pg_dump uploads (worker.backup_upload), in the ARCHIVE_S3_BUCKET
+BACKUP_S3_PREFIX: str = os.environ.get("BACKUP_S3_PREFIX", "backups/postgres")

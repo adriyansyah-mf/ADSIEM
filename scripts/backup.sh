@@ -30,6 +30,18 @@ keep_count() {
     esac
 }
 
+# Optional off-host copy (BACKUP_S3_ENABLED=true). This image has no Python or boto3 and no
+# docker access, so the default hand-off is a request file in the shared volume that the
+# backup-upload service (compose profile s3-backup, worker image) picks up. BACKUP_UPLOAD_CMD
+# overrides it with a command that takes the dump path. A failed hand-off never touches the dump.
+upload_dump() {
+    if [ -n "${BACKUP_UPLOAD_CMD:-}" ]; then
+        $BACKUP_UPLOAD_CMD "$1"
+    else
+        mkdir -p "$DUMPS/.upload-pending" && echo "$1" > "$DUMPS/.upload-pending/$(basename "$1").req"
+    fi
+}
+
 dump_once() {
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     target="$DUMPS/adsiem-$stamp.dump"
@@ -41,6 +53,9 @@ dump_once() {
             rm -f "$old" && echo "backup.sh: removed old dump $old"
         done
         date -u +%s > "$DUMPS/.last-success"
+        if [ "${BACKUP_S3_ENABLED:-}" = "true" ]; then
+            upload_dump "$target" || echo "backup.sh: s3 upload FAILED for $target (local dump kept)" >&2
+        fi
     else
         rm -f "$target.partial"
         echo "backup.sh: postgres dump FAILED" >&2
