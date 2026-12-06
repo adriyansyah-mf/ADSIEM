@@ -194,7 +194,7 @@ def _claim(seq, chain_name="logs"):
 
 
 def _claim_body(st, seq):
-    nonce, key = st.read_bytes(_claim(seq)).decode("utf-8").rstrip("\n").split(" ", 1)
+    nonce, key = st.read_bytes(_claim(seq)).decode("utf-8").rstrip("\n").split(" ")[:2]
     return nonce, key
 
 
@@ -214,29 +214,68 @@ async def test_write_refuses_when_seq_already_completed(tmp_path, monkeypatch):
     assert not list(tmp_path.rglob("*.partial"))
 
 
-async def test_stale_claim_without_sum_is_taken_over(tmp_path):
+NOW = 1_800_000_000
+
+
+@pytest.mark.parametrize("age", [chain.CLAIM_STALE_SECONDS + 1, None])
+async def test_stale_claim_without_sum_is_taken_over(tmp_path, monkeypatch, age):
+    monkeypatch.setattr(chain, "_now", lambda: NOW)
     st = LocalStore(tmp_path)
-    st.put_bytes(_claim(1), b"deadbeef 2026/Nov/logs-11.sum\n", if_absent=True)  # writer died
+    tail = "" if age is None else f" {NOW - age}"   # no time at all counts as stale
+    st.put_bytes(_claim(1), f"deadbeef 2026/Nov/logs-11.sum{tail}\n".encode(), if_absent=True)  # writer died
     s = await chain.write(st, "logs", D1, _rows(1), _tk)
     assert (s.seq, s.key) == (1, "2026/Nov/logs-11.sum")
     nonce, key = _claim_body(st, 1)
     assert nonce != "deadbeef" and len(nonce) == 32 and key == "2026/Nov/logs-11.sum"
+    assert st.read_bytes(_claim(1)).decode().endswith(f" {NOW}\n")
     assert chain.verify(st, "logs", hashes=True, until=D1).problems == []
 
 
-async def test_claim_lost_midwrite_aborts(tmp_path):
+async def test_fresh_claim_without_sum_conflicts(tmp_path, monkeypatch):
+    monkeypatch.setattr(chain, "_now", lambda: NOW)
     st = LocalStore(tmp_path)
-
-    async def batches_then_steal():
-        yield [{"t": "a"}]
-        st.put_bytes(_claim(1), b"other 2026/Nov/logs-12.sum\n", if_absent=False)
-        yield [{"t": "b"}]
-
+    body = f"live 2026/Nov/logs-11.sum {NOW - chain.CLAIM_STALE_SECONDS}\n".encode()  # not older than the limit
+    st.put_bytes(_claim(1), body, if_absent=True)
     with pytest.raises(chain.ChainConflict):
-        await chain.write(st, "logs", D1, batches_then_steal(), _tk)
-    assert chain.day_sums(st, "logs", D1) == []
+        await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert chain.sums(st, "logs") == []
     assert not st.exists("2026/Nov/logs-11.ndjson.gz")
-    assert _claim_body(st, 1) == ("other", "2026/Nov/logs-12.sum")   # not ours: left alone
+    assert st.read_bytes(_claim(1)) == body
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+async def test_claim_lost_midwrite_aborts(tmp_path):
+    class StealBeforeGz(LocalStore):
+        def put_file(self, key, src, *, if_absent):
+            if key.endswith(".ndjson.gz"):   # after our claim, before our check of it
+                self.put_bytes(_claim(1), b"other 2026/Nov/logs-12.sum 1\n", if_absent=False)
+            super().put_file(key, src, if_absent=if_absent)
+
+    st = StealBeforeGz(tmp_path)
+    with pytest.raises(chain.ChainConflict):
+        await chain.write(st, "logs", D1, _rows(2), _tk)
+    assert chain.day_sums(st, "logs", D1) == []
+    assert st.read_bytes(_claim(1)) == b"other 2026/Nov/logs-12.sum 1\n"   # not ours: left alone
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+async def test_conflict_at_sum_put_keeps_existing_gz(tmp_path):
+    winner_sum = b"winner's .sum\n"
+
+    class WinnerFirst(LocalStore):
+        def put_file(self, key, src, *, if_absent):
+            if key.endswith(".sum"):   # another writer lands the same day/part first
+                other = LocalStore(self.root)
+                other.put_bytes("2026/Nov/logs-11.ndjson.gz", b"winner", if_absent=False)
+                other.put_bytes(key, winner_sum, if_absent=True)
+            super().put_file(key, src, if_absent=if_absent)
+
+    st = WinnerFirst(tmp_path)
+    with pytest.raises(chain.ChainConflict):
+        await chain.write(st, "logs", D1, _rows(1), _tk)
+    assert st.read_bytes("2026/Nov/logs-11.ndjson.gz") == b"winner"
+    assert st.read_bytes("2026/Nov/logs-11.sum") == winner_sum
+    assert not st.exists(_claim(1))   # ours, so released
     assert not list(tmp_path.rglob("*.partial"))
 
 

@@ -6,14 +6,16 @@ Layout, as Store keys: `YYYY/Mon/<chain>-DD[.P].ndjson.gz` plus a
 date order when a late part of an old day is written), and the sha256 of the
 `.sum` with `seq - 1`, so an edited, removed or reordered file breaks the chain.
 
-A writer first claims its seq: `.seq/<chain>-<seq:010d>`, created only if
-absent, holding `"<nonce> <sum key>\\n"`. A claim whose `.sum` exists is a
+A writer builds both files in the store's spool, then claims its seq:
+`.seq/<chain>-<seq:010d>`, created only if absent, holding
+`"<nonce> <sum key> <unix seconds>\\n"`. A claim whose `.sum` exists is a
 finished seq, so two writers (on different hosts too) never both complete one.
-A claim whose `.sum` does not exist belongs to a writer that died, and is taken
-over; the old writer, if alive after all, sees its nonce gone and aborts.
-
-Files are built in the store's spool and put, the `.gz` first and the `.sum`
-last. A `.gz` without a `.sum` does not exist as far as readers go. The
+A claim without its `.sum` is taken over only once older than
+CLAIM_STALE_SECONDS (its writer died); a younger one is a conflict, and the
+next run retries. A writer whose claim was taken over sees its nonce gone and
+aborts. After the claim the `.gz` is put, then the `.sum` (create-if-absent).
+A conflict never deletes the `.gz`: it may be the winner's. A `.gz` without
+a `.sum` does not exist as far as readers go, and the next write replaces it. The
 blocking work (serialize, compress, hash, upload) runs in threads: the worker
 shares one event loop with ingest. This module knows nothing about
 Elasticsearch or Postgres."""
@@ -23,6 +25,7 @@ import asyncio
 import gzip
 import hashlib
 import json
+import time
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
@@ -36,6 +39,7 @@ CHAINS = ("logs", "alerts")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _FIELDS = ("file", "day", "seq", "records", "first", "last", "sha256", "previous", "previous_sha256")
 _CHUNK = 1 << 20
+CLAIM_STALE_SECONDS = 900  # a claim without its .sum is a dead writer's only once this old
 
 
 class ChainConflict(Exception):
@@ -200,25 +204,38 @@ def _drop_stale_spools(store: LocalStore, chain: str, day: date) -> None:
         p.unlink(missing_ok=True)
 
 
-def _read_claim(store: Store, claim: str) -> tuple[str | None, str | None]:
-    """(nonce, sum key) of a claim; (None, None) when there is none."""
+def _now() -> int:
+    return int(time.time())
+
+
+def _read_claim(store: Store, claim: str) -> tuple[str | None, str | None, int | None]:
+    """(nonce, sum key, unix seconds) of a claim; None for each part it lacks."""
     try:
         body = store.read_bytes(claim).decode("utf-8")
     except FileNotFoundError:
-        return None, None
-    nonce, _, named = body.rstrip("\n").partition(" ")
-    return nonce or None, named or None
+        return None, None, None
+    parts = body.rstrip("\n").split(" ")
+    nonce = parts[0] or None
+    named = parts[1] if len(parts) > 1 and parts[1] else None
+    try:
+        at = int(parts[2]) if len(parts) > 2 else None
+    except ValueError:
+        at = None  # unreadable time: as stale as none
+    return nonce, named, at
 
 
-def _claim_seq(store: Store, claim: str, body: bytes) -> None:
+def _claim_seq(store: Store, claim: str, nonce: str, sum_key: str) -> None:
+    body = f"{nonce} {sum_key} {_now()}\n".encode("utf-8")
     try:
         store.put_bytes(claim, body, if_absent=True)
         return
     except Exists:
         pass
-    _, named = _read_claim(store, claim)
+    _, named, at = _read_claim(store, claim)
     if named and store.exists(named):
         raise ChainConflict(f"{claim} is already written as {named}")
+    if at is not None and _now() - at <= CLAIM_STALE_SECONDS:
+        raise ChainConflict(f"{claim} is held by a writer still within {CLAIM_STALE_SECONDS}s")
     store.put_bytes(claim, body, if_absent=False)  # its writer died before its .sum landed
 
 
@@ -238,7 +255,6 @@ async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterat
     base = f"{_dir_key(day)}/{_stem(chain, day, part)}"
     gz_key, sum_key = f"{base}.ndjson.gz", f"{base}.sum"
     claim, nonce = _claim_key(chain, seq), uuid.uuid4().hex
-    await asyncio.to_thread(_claim_seq, store, claim, f"{nonce} {sum_key}\n".encode("utf-8"))
     gz_tmp = sum_tmp = None
     records, first, last = 0, None, None
     raw = gz = None
@@ -257,7 +273,6 @@ async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterat
         await asyncio.to_thread(gz.close)
         await asyncio.to_thread(raw.close)
         digest = await asyncio.to_thread(_sha256_local, gz_tmp)
-        await asyncio.to_thread(store.put_file, gz_key, gz_tmp, if_absent=False)
         prev_sha = await asyncio.to_thread(_sha256, store, head.key) if head else None
         vals = {
             "file": _name(gz_key), "day": day.isoformat(), "seq": seq,
@@ -265,14 +280,15 @@ async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterat
             "previous": _name(head.key) if head else None, "previous_sha256": prev_sha,
         }
         await asyncio.to_thread(sum_tmp.write_text, _sum_text(vals), encoding="utf-8", newline="\n")
-        owner, _ = await asyncio.to_thread(_read_claim, store, claim)
-        if owner != nonce:
-            await asyncio.to_thread(store.delete, gz_key)
+        # Everything is built: claim only now, so claim to .sum spans just the uploads.
+        await asyncio.to_thread(_claim_seq, store, claim, nonce, sum_key)
+        await asyncio.to_thread(store.put_file, gz_key, gz_tmp, if_absent=False)
+        # On a conflict the .gz stays: it may be the winner's, and without a .sum it does not exist.
+        if (await asyncio.to_thread(_read_claim, store, claim))[0] != nonce:
             raise ChainConflict(f"{claim} was taken over while writing {sum_key}")
         try:
             await asyncio.to_thread(store.put_file, sum_key, sum_tmp, if_absent=True)  # lands last
         except Exists:
-            await asyncio.to_thread(store.delete, gz_key)
             raise ChainConflict(f"{sum_key} already exists") from None
     except BaseException:
         for f in (gz, raw):
@@ -286,7 +302,7 @@ async def write(store: Store | Path, chain: str, day: date, batches: AsyncIterat
                 p.unlink(missing_ok=True)
         try:
             if _read_claim(store, claim)[0] == nonce:
-                store.delete(claim)  # the .gz stays: without its .sum it does not exist
+                store.delete(claim)
         except Exception:
             pass
         raise
