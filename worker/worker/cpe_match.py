@@ -12,6 +12,11 @@ import yaml
 
 DEFAULT_OVERRIDES = os.path.join(os.path.dirname(__file__), "cpe_overrides.yaml")
 MIN_PRODUCT_LEN = 5
+# Products made only of these tokens are too generic to identify software.
+GENERIC_TOKENS = frozenset(
+    "client server update updater tools tool library service services driver drivers "
+    "agent plugin plugins common core".split()
+)
 
 _LOCALES = (
     "en|de|fr|es|it|ja|ko|zh|pt|ru|nl|sv|pl|tr|cs|da|fi|nb|hu|ar|he|el|uk|ro|bg|sk|sl|hr|th|vi|id"
@@ -208,7 +213,7 @@ def _derive(index):
     vendors: dict = {}
     for vendor, product in index:
         toks = tuple(_tokens(product.lower()))
-        if not toks:
+        if not toks or all(t in GENERIC_TOKENS for t in toks):
             continue
         by_tokens.setdefault(toks, []).append((vendor, product))
         vendors.setdefault(product, set()).add(vendor)

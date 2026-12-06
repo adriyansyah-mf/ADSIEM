@@ -174,3 +174,9 @@ def test_match_software_via_override_dedups_and_is_high():
     m = match_software("zimbra-patch", "8.8.15.1701429424.p45-1.r8", idx)
     assert [(x.cve_id, x.confidence) for x in m] == [("CVE-Z", "high")]
     assert match_software("zimbra-foo", "8.8.15", idx) == []
+
+
+def test_single_vendor_generic_product_never_matched():
+    for prod in ("client", "server", "library", "plugin"):
+        idx = index_of(row("acme", prod, ee="9"))
+        assert match_software("Acme " + prod.title(), "1.0", idx) == []
