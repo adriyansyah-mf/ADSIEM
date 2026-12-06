@@ -45,7 +45,7 @@ jobs:
 
       - name: Start MinIO (S3 archive backend tests)
         run: |
-          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=ci -e MINIO_ROOT_PASSWORD=ci-secret-123 minio/minio server /data
+          docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=ci -e MINIO_ROOT_PASSWORD=ci-secret-123 quay.io/minio/minio server /data
           for i in $(seq 1 30); do
             curl -sf localhost:9000/minio/health/live && exit 0
             sleep 1
