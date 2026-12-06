@@ -656,8 +656,8 @@ async def _ws_redis_listener():
     from app.core.redis_factory import get_client
     redis = await get_client()
     pubsub = redis.pubsub()
-    await pubsub.subscribe("ws:alerts")
     try:
+        await pubsub.subscribe("ws:alerts")
         async for message in pubsub.listen():
             if message["type"] == "message":
                 try:
@@ -668,8 +668,11 @@ async def _ws_redis_listener():
     except asyncio.CancelledError:
         pass
     finally:
-        await pubsub.unsubscribe("ws:alerts")
-        await pubsub.aclose()
+        try:
+            await pubsub.unsubscribe("ws:alerts")
+        except Exception:
+            pass
+        await pubsub.aclose()  # always runs: the connection must go back to the shared pool
 
 
 _STARTUP_LOCK_KEY = 727501001  # arbitrary fixed key for the session-level advisory lock below
@@ -758,6 +761,8 @@ async def lifespan(app: FastAPI):
     _investigation_scheduler.cancel()
     _report_scheduler.cancel()
     await investigator.shutdown()  # hand running investigations to another replica
+    from app.core.redis_client import close_redis
+    await close_redis()
 
 app = FastAPI(title="SIEM Platform API", version="1.0.0", lifespan=lifespan)
 

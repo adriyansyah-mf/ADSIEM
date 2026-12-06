@@ -113,17 +113,17 @@ async def stream_events(
         redis_topics = [t for t in selected if t in _REDIS_TOPICS]
         want_events = _ES_TOPIC in selected
 
-        if redis_topics:
-            redis = await get_client()
-            pubsub = redis.pubsub()
-            await pubsub.subscribe(*[_REDIS_TOPICS[t] for t in redis_topics])
-
-        yield f"event: ready\ndata: {json.dumps({'topics': selected})}\n\n"
-
         channel_map = {_REDIS_TOPICS[t]: t for t in redis_topics}
         cursor = datetime.now(timezone.utc).isoformat()
 
         try:
+            if redis_topics:
+                redis = await get_client()
+                pubsub = redis.pubsub()
+                await pubsub.subscribe(*[_REDIS_TOPICS[t] for t in redis_topics])
+
+            yield f"event: ready\ndata: {json.dumps({'topics': selected})}\n\n"
+
             while True:
                 if await request.is_disconnected():
                     break
@@ -163,6 +163,9 @@ async def stream_events(
             if pubsub is not None:
                 try:
                     await pubsub.unsubscribe()
+                except Exception:
+                    pass
+                try:  # always runs: the connection must go back to the shared pool
                     await pubsub.aclose()
                 except Exception:
                     pass

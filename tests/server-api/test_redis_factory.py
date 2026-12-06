@@ -56,3 +56,10 @@ def test_call_sites_share_the_factory():
     offenders = [str(p) for p in root.rglob("*.py")
                  if "from_url(" in p.read_text(encoding="utf-8") and p.name != "redis_factory.py"]
     assert offenders == []
+
+
+def test_sentinel_discovery_has_a_connect_timeout(monkeypatch):
+    monkeypatch.setattr(redis_factory, "Sentinel", FakeSentinel)
+    FakeSentinel.instances.clear()
+    redis_factory.make_client("redis://x/0", "s1", "primary", **OPTS)
+    assert FakeSentinel.instances[0].kwargs["sentinel_kwargs"]["socket_connect_timeout"] == 5.0
