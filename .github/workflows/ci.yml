@@ -54,6 +54,8 @@ jobs:
             sleep 1
           done
           echo "MinIO did not become healthy" >&2
+          ls -l "$(go env GOPATH)/bin" >&2 || true
+          cat "$RUNNER_TEMP/minio.log" >&2 || true
           exit 1
 
       - name: Run pytest
