@@ -43,8 +43,25 @@ jobs:
       - name: Install worker dependencies
         run: pip install -r worker/requirements.txt
 
+      - name: Start MinIO (S3 archive backend tests)
+        run: |
+          # MinIO no longer publishes binaries or images (repo archived, dl.min.io 410):
+          # build the last release from source.
+          go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+          MINIO_ROOT_USER=citest MINIO_ROOT_PASSWORD=ci-secret-123 nohup "$(go env GOPATH)/bin/minio" server "$RUNNER_TEMP/minio-data" --address :9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf localhost:9000/minio/health/live && exit 0
+            sleep 1
+          done
+          echo "MinIO did not become healthy" >&2
+          exit 1
+
       - name: Run pytest
         env:
+          # Throwaway MinIO credentials of the container started above
+          TEST_S3_ENDPOINT: "http://localhost:9000"
+          TEST_S3_ACCESS_KEY: "citest"
+          TEST_S3_SECRET_KEY: "ci-secret-123"
           # Throwaway test value (not a secret): Settings() requires JWT_SECRET
           # at import time, with a strong-value validator.
           JWT_SECRET: "ci-test-secret-0123456789abcdef0123456789abcdef"

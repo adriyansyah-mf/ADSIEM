@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../worker"))
 import asyncpg
 import pytest
 
-from worker.singleton import LeaseConnection, run_singleton
+from worker.singleton import LeaseConnection, hold, run_singleton
 
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DB_URL, reason="needs TEST_DATABASE_URL (Postgres)")
@@ -76,5 +76,36 @@ async def test_takeover_after_backend_killed():
     finally:
         await _stop(ta, tb)
         await admin.close()
+        await a.close()
+        await b.close()
+
+
+async def test_hold_second_waits_until_first_exits():
+    a, b = LeaseConnection(DSN), LeaseConnection(DSN)
+    events: list[str] = []
+    first_in, first_may_exit = asyncio.Event(), asyncio.Event()
+
+    async def first():
+        async with hold("t-hold", timeout=5, lease=a, poll=0.05):
+            events.append("a-in")
+            first_in.set()
+            await first_may_exit.wait()
+            events.append("a-out")
+
+    async def second():
+        async with hold("t-hold", timeout=5, lease=b, poll=0.05):
+            events.append("b-in")
+
+    ta = asyncio.create_task(first())
+    try:
+        await asyncio.wait_for(first_in.wait(), 5)
+        tb = asyncio.create_task(second())
+        await asyncio.sleep(0.3)
+        assert events == ["a-in"]  # b is still polling
+        first_may_exit.set()
+        await asyncio.wait_for(asyncio.gather(ta, tb), 5)
+        assert events == ["a-in", "a-out", "b-in"]
+    finally:
+        await _stop(ta)
         await a.close()
         await b.close()

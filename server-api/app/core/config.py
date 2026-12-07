@@ -17,6 +17,17 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "info"
     # the worker's log archive, mounted read-only (services/log_archive.py)
     ARCHIVE_DIR: str = "/archive"
+    # or the same archive in a bucket: "local" (ARCHIVE_DIR) or "s3"; same names as the worker's
+    ARCHIVE_BACKEND: str = "local"
+    ARCHIVE_S3_ENDPOINT: str = ""
+    ARCHIVE_S3_BUCKET: str = ""
+    ARCHIVE_S3_PREFIX: str = ""
+    ARCHIVE_S3_REGION: str = "us-east-1"
+    ARCHIVE_S3_ACCESS_KEY: str = ""
+    ARCHIVE_S3_SECRET_KEY: str = ""
+    ARCHIVE_S3_CA_BUNDLE: str = ""
+    ARCHIVE_SPOOL_DIR: str = ""
+    ARCHIVE_S3_OBJECT_LOCK_DAYS: int = 0
     EVIDENCE_INGEST_ENABLED: bool = False
     # Agent self-update: base64 ed25519 public keys (comma separated). When set,
     # only packages they verify are offered; agents verify with their own keys

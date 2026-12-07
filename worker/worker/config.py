@@ -72,3 +72,15 @@ EVIDENCE_GROUP_BUDGET_BYTES: int = int(os.environ.get("EVIDENCE_GROUP_BUDGET_BYT
 # Completed evidence payloads are dropped from Postgres after this many hours.
 EVIDENCE_PAYLOAD_RETENTION_HOURS: int = max(1, int(os.environ.get("EVIDENCE_PAYLOAD_RETENTION_HOURS", "24")))
 ARCHIVE_DIR: str = os.environ.get("ARCHIVE_DIR", "/archive")
+
+# Where the hash-chained archive lives: "local" (ARCHIVE_DIR) or "s3"
+ARCHIVE_BACKEND: str = os.environ.get("ARCHIVE_BACKEND", "local")
+ARCHIVE_S3_ENDPOINT: str = os.environ.get("ARCHIVE_S3_ENDPOINT", "")
+ARCHIVE_S3_BUCKET: str = os.environ.get("ARCHIVE_S3_BUCKET", "")
+ARCHIVE_S3_PREFIX: str = os.environ.get("ARCHIVE_S3_PREFIX", "")
+ARCHIVE_S3_REGION: str = os.environ.get("ARCHIVE_S3_REGION", "us-east-1")
+ARCHIVE_S3_ACCESS_KEY: str = os.environ.get("ARCHIVE_S3_ACCESS_KEY", "")
+ARCHIVE_S3_SECRET_KEY: str = os.environ.get("ARCHIVE_S3_SECRET_KEY", "")
+ARCHIVE_S3_CA_BUNDLE: str = os.environ.get("ARCHIVE_S3_CA_BUNDLE", "")
+ARCHIVE_SPOOL_DIR: str = os.environ.get("ARCHIVE_SPOOL_DIR", "")  # "" = the system temp dir
+ARCHIVE_S3_OBJECT_LOCK_DAYS: int = int(os.environ.get("ARCHIVE_S3_OBJECT_LOCK_DAYS", "0"))
