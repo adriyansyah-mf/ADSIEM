@@ -79,8 +79,37 @@ nodes:
 | `ssh_key` | optional path to a private key |
 | `domain` | optional; parsed and validated but not used by `status` yet |
 | `bundle_tag` | written by the installer when you install from a bundle; do not edit |
+| `archive.s3` | optional, scale only: archive to your own S3 instead of the bundled MinIO (see below) |
 | `storage` | accepted but not used in this release |
 | `vip` | ignored in this release |
+
+### Archive to your own S3 (optional)
+
+By default a scale install runs MinIO on the data node and archives there. If you already
+have an S3-compatible store (AWS S3, Ceph RGW, a NAS with S3, ...), add:
+
+```yaml
+archive:
+  s3:
+    endpoint: 'https://s3.example.test'   # https only
+    bucket: 'adsiem-archive'              # must already exist
+    region: 'us-east-1'                   # optional
+    prefix: ''                            # optional
+    ca_file: 'certs/s3-ca.pem'            # optional: PEM CA when the store uses a private CA
+```
+
+With `archive.s3` set the installer does not run MinIO or its key job, and port 9000 is
+not checked. Put the access key in `vault/archive-s3.env` (mode 0600) before
+`init-vault` or `install`:
+
+```
+ARCHIVE_S3_ACCESS_KEY=...
+ARCHIVE_S3_SECRET_KEY=...
+```
+
+The store needs create-if-absent writes (`If-None-Match: *`): the archive uses them so two
+writers cannot fork the chain. Build the bundle with `scripts/build-bundle.sh --external-s3`
+to leave the MinIO images out. Without `ca_file` the apps trust the image's system CAs.
 
 `ssh_user` and the key come from your own SSH setup: `~/.ssh` and `SSH_AUTH_SOCK` are
 passed into the installer container.

@@ -36,6 +36,12 @@ SECRET_NAMES = (
     "NINEROUTER_INITIAL_PASSWORD",
     "NINEROUTER_API_KEY_SECRET",
 )
+# With the customer's own S3 (inventory archive.s3) the installer neither runs MinIO nor
+# invents an access key: the operator supplies it in <vault>/archive-s3.env.
+BUNDLED_S3_SECRETS = ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
+                      "ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY")
+EXTERNAL_S3_ENV = "archive-s3.env"
+EXTERNAL_S3_CA = "archive-s3-ca.crt"
 _CA_DAYS = 3650
 _NODE_DAYS = 825
 
@@ -85,7 +91,38 @@ def _name(cn: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
 
 
-def _ensure_secrets(vault: Path) -> None:
+def _secret_names(inv: Inventory) -> tuple[str, ...]:
+    if inv.archive_s3:
+        return tuple(n for n in SECRET_NAMES if n not in BUNDLED_S3_SECRETS)
+    return SECRET_NAMES
+
+
+def _ensure_external_s3(vault: Path, inv: Inventory) -> None:
+    """The operator's S3 access key must already be in the vault; their CA is copied in."""
+    path = vault / EXTERNAL_S3_ENV
+    found = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                found[k.strip()] = v.strip()
+    bad = [n for n in ("ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY") if not found.get(n)]
+    if bad:
+        raise RuntimeError(
+            f"archive.s3 is set in the inventory: put {', '.join(bad)} in {path} "
+            "(lines NAME=value, mode 0600)")
+    ca_file = inv.archive_s3.get("ca_file")
+    if ca_file and not (vault / EXTERNAL_S3_CA).exists():
+        src = Path(ca_file)
+        if not src.is_file():
+            raise RuntimeError(f"archive.s3.ca_file {ca_file} does not exist")
+        cert = src.read_bytes()
+        x509.load_pem_x509_certificate(cert)  # a PEM certificate, not some other file
+        _write_new(vault / EXTERNAL_S3_CA, cert)
+
+
+def _ensure_secrets(vault: Path, inv: Inventory) -> None:
+    names = _secret_names(inv)
     path = vault / "secrets.env"
     if path.exists():
         found = {}
@@ -93,14 +130,14 @@ def _ensure_secrets(vault: Path) -> None:
             if "=" in line:
                 k, v = line.split("=", 1)
                 found[k] = v
-        bad = [n for n in SECRET_NAMES if not found.get(n)]
+        bad = [n for n in names if not found.get(n)]
         if bad:
             raise RuntimeError(
                 f"{path} is incomplete or empty for: {', '.join(bad)}; refusing to continue"
             )
         return
     lines = []
-    for name in SECRET_NAMES:
+    for name in names:
         value = "adsiem" if name == "MINIO_ROOT_USER" else _secrets.token_urlsafe(32)
         lines.append(f"{name}={value}")
     _write_new(path, ("\n".join(lines) + "\n").encode())
@@ -184,7 +221,9 @@ def ensure_vault(vault: Path, inv: Inventory) -> None:
     """Create missing secrets, CA and node certs. Existing files are never rewritten."""
     vault = Path(vault)
     _mkdir(vault)
-    _ensure_secrets(vault)
+    _ensure_secrets(vault, inv)
+    if inv.archive_s3:
+        _ensure_external_s3(vault, inv)
     ca_key, ca_cert = _ensure_ca(vault)
     for node in inv.nodes:
         _ensure_node_cert(vault, ca_key, ca_cert, node.name, node.address)

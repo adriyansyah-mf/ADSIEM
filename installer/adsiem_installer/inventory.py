@@ -34,6 +34,8 @@ class Inventory:
     ssh_user: str | None = None
     ssh_key: str | None = None
     storage: dict = field(default_factory=dict)
+    # optional (scale): archive to the customer's own S3 instead of the bundled MinIO
+    archive_s3: dict = field(default_factory=dict)
     bundle_tag: str | None = None
     warnings: list[str] = field(default_factory=list)
     load_errors: list[str] = field(default_factory=list)
@@ -76,6 +78,14 @@ def load_inventory(path: str) -> Inventory:
             )
         )
 
+    archive = raw.get("archive") or {}
+    archive_s3 = archive.get("s3") if isinstance(archive, dict) else None
+    if archive and not isinstance(archive, dict):
+        load_errors.append("archive must be a mapping")
+    if archive_s3 is not None and not isinstance(archive_s3, dict):
+        load_errors.append("archive.s3 must be a mapping")
+        archive_s3 = None
+
     warnings = []
     vip = raw.get("vip")
     if vip:
@@ -89,6 +99,7 @@ def load_inventory(path: str) -> Inventory:
         ssh_user=raw.get("ssh_user"),
         ssh_key=raw.get("ssh_key"),
         storage=raw.get("storage") or {},
+        archive_s3=archive_s3 or {},
         bundle_tag=None if raw.get("bundle_tag") is None else str(raw["bundle_tag"]),
         warnings=warnings,
         load_errors=load_errors,
@@ -106,6 +117,29 @@ def _valid_address(address: str) -> bool:
     if re.fullmatch(r"[0-9.]+", address):  # looks like an IPv4, but is not valid
         return False
     return bool(_HOSTNAME_RE.fullmatch(address))
+
+
+S3_KEYS = frozenset({"endpoint", "bucket", "region", "prefix", "ca_file"})
+
+
+def _validate_archive_s3(inv: Inventory) -> list[str]:
+    cfg = inv.archive_s3
+    if not cfg:
+        return []
+    if inv.topology != "scale":
+        return ["archive.s3 is only for topology scale (single archives to local disk)"]
+    errors = [f"archive.s3: unknown key {k!r}" for k in sorted(set(cfg) - S3_KEYS)]
+    endpoint = cfg.get("endpoint")
+    if not (isinstance(endpoint, str) and re.fullmatch(r"https://[^\s/?#]+(/[^\s?#]*)?", endpoint)):
+        errors.append("archive.s3.endpoint must be an https:// URL")
+    bucket = cfg.get("bucket")
+    if not (isinstance(bucket, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket)):
+        errors.append("archive.s3.bucket must be a valid bucket name")
+    for key in ("region", "prefix", "ca_file"):
+        val = cfg.get(key)
+        if val is not None and not (isinstance(val, str) and val and val.isprintable()):
+            errors.append(f"archive.s3.{key} must be a non-empty string")
+    return errors
 
 
 def validate(inv: Inventory) -> list[str]:
@@ -151,7 +185,7 @@ def validate(inv: Inventory) -> list[str]:
             errors.append("topology scale needs exactly one data node")
         if not app:
             errors.append("topology scale needs at least one app node")
-    return errors
+    return errors + _validate_archive_s3(inv)
 
 
 def add_app_node(inv: Inventory, name: str, address: str,
@@ -167,7 +201,7 @@ def add_app_node(inv: Inventory, name: str, address: str,
         topology=inv.topology,
         nodes=[*inv.nodes, Node(name=name, address=address, roles=frozenset({"app"}))],
         domain=inv.domain, vip=inv.vip, ssh_user=inv.ssh_user, ssh_key=inv.ssh_key,
-        storage=dict(inv.storage), bundle_tag=inv.bundle_tag, warnings=list(inv.warnings), load_errors=list(inv.load_errors),
+        storage=dict(inv.storage), archive_s3=dict(inv.archive_s3), bundle_tag=inv.bundle_tag, warnings=list(inv.warnings), load_errors=list(inv.load_errors),
     )
     errors = validate(new)
     if errors:

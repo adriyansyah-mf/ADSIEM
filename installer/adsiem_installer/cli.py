@@ -111,6 +111,9 @@ def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None)
         bundle, tag = _verified_bundle(args.bundle)
         extra["bundle_dir"] = str(bundle.resolve())
         extra["bundle_tag"] = tag
+    if inv.archive_s3:
+        extra["archive_s3_external"] = True
+        extra["archive_s3_ca"] = bool(inv.archive_s3.get("ca_file"))
     if getattr(args, "restart_data", False):
         extra["restart_data"] = True
     with tempfile.TemporaryDirectory() as tmp:

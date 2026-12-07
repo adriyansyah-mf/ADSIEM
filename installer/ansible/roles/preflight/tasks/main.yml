@@ -73,7 +73,7 @@
     port: "{{ item }}"
     state: stopped
     timeout: 2
-  loop: [5432, 6379, 9200, 9000]
+  loop: "{{ [5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000]) }}"
   when: "'data' in group_names and not deployed.stat.exists"
 
 - name: Reachability, every node to every other node (ICMP, warning only)
@@ -98,7 +98,7 @@
       nohup timeout 40 python3 -c "import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',int(sys.argv[1])));s.listen(5);[s.accept() for _ in range(1000)]" $p >/dev/null 2>&1 &
     done
   vars:
-    used_ports: "{{ [5432, 6379, 9200, 9000] if 'data' in group_names else [80, 443] }}"
+    used_ports: "{{ ([5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000])) if 'data' in group_names else [80, 443] }}"
   when: not deployed.stat.exists
   changed_when: false
 
@@ -110,5 +110,5 @@
   loop: "{{ probe_pairs }}"
   vars:
     probe_pairs: >-
-      {% set out = [] %}{% for h in groups['all'] | difference([inventory_hostname]) %}{% for p in ([5432, 6379, 9200, 9000] if h in groups['data'] else [80, 443]) %}{% set _ = out.append([h, p]) %}{% endfor %}{% endfor %}{{ out }}
+      {% set out = [] %}{% for h in groups['all'] | difference([inventory_hostname]) %}{% for p in (([5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000])) if h in groups['data'] else [80, 443]) %}{% set _ = out.append([h, p]) %}{% endfor %}{% endfor %}{{ out }}
   when: not deployed.stat.exists

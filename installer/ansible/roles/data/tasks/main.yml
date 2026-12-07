@@ -3,7 +3,7 @@
   ansible.builtin.set_fact:
     project_dir: /opt/adsiem
     tls_dir: /etc/adsiem/tls
-    stores: [postgres, redis, elasticsearch, minio]
+    stores: "{{ ['postgres', 'redis', 'elasticsearch'] + ([] if archive_s3_external | default(false) else ['minio']) }}"
 
 - name: Deploy project, secrets env and CA
   ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/deploy.yml"
@@ -35,6 +35,6 @@
   ansible.builtin.command:
     cmd: "docker compose run --rm {{ item }}"
     chdir: "{{ project_dir }}"
-  loop: [es-users, minio-keys]
+  loop: "{{ ['es-users'] + ([] if archive_s3_external | default(false) else ['minio-keys']) }}"
   changed_when: true
   no_log: true  # minio-keys must never echo the service account keys into Ansible output

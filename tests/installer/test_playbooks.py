@@ -122,7 +122,7 @@ def test_docker_enabled_at_boot():
 
 def test_probe_uses_used_ports_and_ansible_port():
     t = _text("roles", "preflight", "tasks", "main.yml")
-    assert "[5432, 6379, 9200, 9000]" in t and "[80, 443]" in t and "ansible_port" in t
+    assert "[5432, 6379, 9200]" in t and "[9000]" in t and "archive_s3_external" in t and "[80, 443]" in t and "ansible_port" in t
     assert "failed_when: false" in t  # ICMP is a warning only
 
 
@@ -136,3 +136,10 @@ def test_dockerfile_copies_compose_and_context_is_root():
 def test_render_dir_default_and_fatal_app_play():
     assert "render_dir" in (ANS / "group_vars" / "all.yml").read_text()
     assert "any_errors_fatal: true" in _text("site.yml")
+
+
+def test_minio_is_skipped_when_the_customer_has_its_own_s3():
+    for rel in (("roles", "data", "tasks", "main.yml"), ("upgrade.yml",)):
+        t = _text(*rel)
+        assert "archive_s3_external" in t, rel
+    assert "ca/ca.crt" in _text("tasks", "deploy.yml")  # where the vault really keeps the CA

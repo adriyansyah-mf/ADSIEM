@@ -35,7 +35,7 @@
       ansible.builtin.set_fact:
         project_dir: /opt/adsiem
         tls_dir: /etc/adsiem/tls
-        stores: [postgres, redis, elasticsearch, minio]
+        stores: "{{ ['postgres', 'redis', 'elasticsearch'] + ([] if archive_s3_external | default(false) else ['minio']) }}"
 
     - name: Image ids before the load
       ansible.builtin.shell:

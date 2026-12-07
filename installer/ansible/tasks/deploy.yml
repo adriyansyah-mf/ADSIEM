@@ -57,7 +57,9 @@
 - name: Read the vault secrets on the controller
   ansible.builtin.set_fact:
     vault_secrets: >-
-      {{ dict(lookup('file', vault_dir ~ '/secrets.env').splitlines()
+      {{ dict((lookup('file', vault_dir ~ '/secrets.env').splitlines()
+               + ((lookup('file', vault_dir ~ '/archive-s3.env', errors='ignore') or '').splitlines()
+                  if archive_s3_external | default(false) else []))
               | select('search', '=') | map('split', '=', 1)) }}
   no_log: true
 
@@ -82,6 +84,13 @@
 
 - name: Copy the CA certificate
   ansible.builtin.copy:
-    src: "{{ vault_dir }}/ca.crt"
+    src: "{{ vault_dir }}/ca/ca.crt"
     dest: "{{ tls_dir }}/ca.crt"
     mode: "0644"
+
+- name: Copy the CA of the customer's S3 (archive.s3.ca_file)
+  ansible.builtin.copy:
+    src: "{{ vault_dir }}/archive-s3-ca.crt"
+    dest: "{{ tls_dir }}/archive-s3-ca.crt"
+    mode: "0644"
+  when: archive_s3_ca | default(false) and 'app' in group_names

@@ -4,17 +4,20 @@
 # compose/ tree, rules, decoders, and a manifest.json with the sha256 and size of every file.
 # The image set is derived from the compose files; nothing is hardcoded here.
 #
-# Usage: scripts/build-bundle.sh [--version X] [--out DIR]
+# Usage: scripts/build-bundle.sh [--version X] [--out DIR] [--external-s3]
+# --external-s3: leave the bundled MinIO images out (inventory archive.s3 is the customer's own S3).
 # The version is --version, else the top-level VERSION file; with neither the script refuses.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VERSION=""
+EXTERNAL_S3=0
 OUT="$ROOT/dist"
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION=${2:-}; shift 2 ;;
     --out) OUT=${2:-}; shift 2 ;;
+    --external-s3) EXTERNAL_S3=1; shift ;;
     *) echo "build-bundle: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -42,10 +45,11 @@ PY=python3
 DEST="$OUT/adsiem-bundle-$VERSION"
 
 # Lines: "mount<TAB>path" (host-side bind-mount source), "image<TAB>ref" or "build<TAB>tag<TAB>context<TAB>dockerfile" (build-only services).
-PLAN=$(ROOT="$ROOT" VERSION="$VERSION" "$PY" - <<'PYEOF'
+PLAN=$(ROOT="$ROOT" VERSION="$VERSION" EXTERNAL_S3="$EXTERNAL_S3" "$PY" - <<'PYEOF'
 import os, sys, yaml
 sys.stdout.reconfigure(newline="\n")
 root, ver = os.environ["ROOT"], os.environ["VERSION"]
+skip = {"minio", "minio-keys"} if os.environ.get("EXTERNAL_S3") == "1" else set()
 files = ["compose/base.yml", "compose/role-data.yml", "compose/role-app.yml", "compose/single.yml",
          "docker-compose.yml", "docker-compose.prod.yml"]
 images, builds = [], {}
@@ -54,6 +58,8 @@ for f in files:
     if not os.path.exists(p):
         continue
     for name, svc in ((yaml.safe_load(open(p)) or {}).get("services") or {}).items():
+        if name in skip:
+            continue
         if svc.get("image"):
             if svc["image"] not in images:
                 images.append(svc["image"])
