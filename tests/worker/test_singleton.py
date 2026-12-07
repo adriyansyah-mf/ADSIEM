@@ -285,3 +285,43 @@ async def test_hold_cancelled_mid_acquire_does_not_leak_the_lock():
     for _ in range(10):
         await asyncio.sleep(0.01)
     assert len(_unlocks(server, "t-hold-leak")) == 1
+
+
+@pytest.mark.asyncio
+async def test_lease_connects_to_database_hosts_primary(monkeypatch):
+    from worker import config
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql+asyncpg://soc:pw@db:5432/soc_platform")
+    monkeypatch.setattr(config, "DATABASE_HOSTS", "127.0.0.1:5433,127.0.0.2")
+    server = FakeServer()
+    seen = []
+    orig = server.connect
+
+    async def spy(dsn, **kw):
+        seen.append(dsn)
+        return await orig(dsn, **kw)
+
+    await LeaseConnection(connect=spy).try_acquire("x")
+    kw = server.connect_kwargs[0]
+    assert kw["host"] == ["127.0.0.1", "127.0.0.2"]
+    assert kw["port"] == [5433, 5432]
+    assert kw["target_session_attrs"] == "read-write"
+    assert kw["server_settings"] == singleton.KEEPALIVES
+    assert "db" not in seen[0] and seen[0].startswith("postgresql://soc:pw@")
+
+
+@pytest.mark.asyncio
+async def test_lease_dsn_unchanged_without_database_hosts(monkeypatch):
+    from worker import config
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql+asyncpg://soc:pw@db:5432/soc_platform")
+    monkeypatch.setattr(config, "DATABASE_HOSTS", "")
+    server = FakeServer()
+    seen = []
+    orig = server.connect
+
+    async def spy(dsn, **kw):
+        seen.append(dsn)
+        return await orig(dsn, **kw)
+
+    await LeaseConnection(connect=spy).try_acquire("x")
+    assert seen == ["postgresql://soc:pw@db:5432/soc_platform"]
+    assert server.connect_kwargs[0] == {"server_settings": singleton.KEEPALIVES}

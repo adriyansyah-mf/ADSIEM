@@ -11,16 +11,12 @@ from app.core.deps import get_current_user, require_permission, get_scoped_group
 from app.models.models import UebaEntityScore, UebaAnomaly, UebaFeatureSnapshot, User
 from app.schemas.schemas import UebaEntityScoreOut, UebaEntityDetailOut, UebaStatusOut
 from app.core.config import settings
+from app.core.redis_factory import get_client
 
 router = APIRouter(tags=["ueba"])
 
-_redis: aioredis.Redis | None = None
-
 async def _get_redis() -> aioredis.Redis:
-    global _redis
-    if _redis is None:
-        _redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
-    return _redis
+    return await get_client()
 
 
 @router.get("/api/ueba/entities", response_model=list[UebaEntityScoreOut])

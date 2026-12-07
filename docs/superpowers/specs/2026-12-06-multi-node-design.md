@@ -159,8 +159,10 @@ local disk; on a second host it protects nothing.
 
 ### 4. Connecting to data stores that move
 
-- **Postgres:** `DATABASE_URL` accepts several hosts with `target_session_attrs=read-write`
-  (libpq multi-host; supported by asyncpg) so clients find the Patroni primary themselves.
+- **Postgres:** a host list, `DATABASE_HOSTS` (`h1:5432,h2:5432`), is turned into asyncpg
+  `connect_args` with `target_session_attrs=read-write`, so clients find the Patroni primary
+  themselves. SQLAlchemy 2.x cannot parse a host list in `DATABASE_URL` (checked: `ValueError`),
+  so the URL stays single-host and `DATABASE_HOSTS` is read in code. Unset means today's behaviour.
   No HAProxy in front of Postgres.
 - **Elasticsearch:** a list of hosts; the client spreads requests and skips dead nodes.
 - **Redis:** a Sentinel-aware client (redis-py `Sentinel`) when `REDIS_SENTINELS` is set,

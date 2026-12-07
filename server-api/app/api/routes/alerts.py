@@ -32,10 +32,8 @@ async def _push_feedback_reindex(feedback_id: str) -> None:
     """Push feedback_id to Redis queue so the worker embeds it for RAG retrieval."""
     import structlog
     try:
-        import redis.asyncio as aioredis
-        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
-        await redis.rpush(FEEDBACK_REINDEX_QUEUE, feedback_id)
-        await redis.aclose()
+        from app.core.redis_factory import get_client
+        await (await get_client()).rpush(FEEDBACK_REINDEX_QUEUE, feedback_id)
     except Exception as exc:
         structlog.get_logger().warning("feedback_reindex_push_failed", feedback_id=feedback_id, error=str(exc))
 

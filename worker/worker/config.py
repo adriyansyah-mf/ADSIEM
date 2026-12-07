@@ -37,6 +37,15 @@ NINEROUTER_SEARCH_PROVIDER: str = os.environ.get("NINEROUTER_SEARCH_PROVIDER", "
 SEARXNG_URL: str = os.environ.get("SEARXNG_URL", "http://searxng:8080")
 AI_ANALYSIS_QUEUE: str = os.environ.get("AI_ANALYSIS_QUEUE", "siem:ai-analysis")
 ELASTICSEARCH_URL: str = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200")
+ELASTICSEARCH_HOSTS: str = os.environ.get("ELASTICSEARCH_HOSTS", "")
+DATABASE_HOSTS: str = os.environ.get("DATABASE_HOSTS", "")
+REDIS_SENTINELS: str = os.environ.get("REDIS_SENTINELS", "")
+REDIS_SENTINEL_MASTER: str = os.environ.get("REDIS_SENTINEL_MASTER", "mymaster")
+# Elasticsearch snapshot repository: "fs" (path.repo) or "s3". The S3 access keys
+# are never configured here; Elasticsearch reads them from its keystore.
+ES_SNAPSHOT_REPO: str = os.environ.get("ES_SNAPSHOT_REPO", "fs")
+ES_SNAPSHOT_BUCKET: str = os.environ.get("ES_SNAPSHOT_BUCKET", "")
+ES_SNAPSHOT_BASE_PATH: str = os.environ.get("ES_SNAPSHOT_BASE_PATH", "adsiem")
 
 # Dead-letter queue for log lines that failed processing (consumer.py).
 # Retries wait for Elasticsearch to be reachable, so an outage doesn't burn
@@ -84,3 +93,5 @@ ARCHIVE_S3_SECRET_KEY: str = os.environ.get("ARCHIVE_S3_SECRET_KEY", "")
 ARCHIVE_S3_CA_BUNDLE: str = os.environ.get("ARCHIVE_S3_CA_BUNDLE", "")
 ARCHIVE_SPOOL_DIR: str = os.environ.get("ARCHIVE_SPOOL_DIR", "")  # "" = the system temp dir
 ARCHIVE_S3_OBJECT_LOCK_DAYS: int = int(os.environ.get("ARCHIVE_S3_OBJECT_LOCK_DAYS", "0"))
+# Key prefix for pg_dump uploads (worker.backup_upload), in the ARCHIVE_S3_BUCKET
+BACKUP_S3_PREFIX: str = os.environ.get("BACKUP_S3_PREFIX", "backups/postgres")

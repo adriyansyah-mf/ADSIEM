@@ -58,12 +58,52 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:-soc}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_S3_ENABLED: ${BACKUP_S3_ENABLED:-false}
     volumes:
       - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
       - ${BACKUP_DIR:-./backups}:/backups
     depends_on:
       postgres:
         condition: service_healthy
+    networks:
+      - siem-net
+
+  # Off-host copy of the Postgres dumps. Only runs with `--profile s3-backup` (and
+  # BACKUP_S3_ENABLED=true on the backup service). The backup service leaves a request
+  # file per new dump in .upload-pending; this one uploads it with worker.backup_upload
+  # (ARCHIVE_S3_* settings, BACKUP_S3_PREFIX) and renames the request to .done on success,
+  # so a failed upload is retried. The dumps themselves are mounted read-only.
+  backup-upload:
+    profiles: ["s3-backup"]
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          for req in /backups/postgres/.upload-pending/*.req; do
+            [ -e "$$req" ] || continue
+            dump="$$(cat "$$req")"
+            if [ ! -e "$$dump" ]; then mv "$$req" "$$req.skipped"; continue; fi
+            python -m worker.backup_upload "$$dump" && mv "$$req" "$$req.done"
+          done
+          sleep 60
+        done
+    environment:
+      ARCHIVE_S3_ENDPOINT: ${ARCHIVE_S3_ENDPOINT:-}
+      ARCHIVE_S3_BUCKET: ${ARCHIVE_S3_BUCKET:-}
+      ARCHIVE_S3_REGION: ${ARCHIVE_S3_REGION:-us-east-1}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:-}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
+      ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-backups/postgres}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups:ro
+      - ${BACKUP_DIR:-./backups}/postgres/.upload-pending:/backups/postgres/.upload-pending
     networks:
       - siem-net
 
@@ -77,6 +117,8 @@ services:
       ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
       # snapshot repository (worker/worker/es_snapshots.py registers it + an SLM policy)
       path.repo: /usr/share/elasticsearch/snapshots
+      # S3 snapshots (ES_SNAPSHOT_REPO=s3): the access keys live in the Elasticsearch keystore
+      # (s3.client.default.access_key / .secret_key), never in this file.
     volumes:
       - es_data:/usr/share/elasticsearch/data
       - ${BACKUP_DIR:-./backups}/elasticsearch:/usr/share/elasticsearch/snapshots
