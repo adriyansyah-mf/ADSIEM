@@ -111,7 +111,7 @@ def test_node_keys_are_ecdsa_p256_and_ca_is_ed25519(tmp_path):
 
 
 def test_archive_access_key_fits_the_s3_limit(tmp_path):
-    """S3 access keys are 3-20 chars; MinIO rejects longer ones when creating the service account."""
+    """MinIO takes a 3-20 char access key and an 8-40 char secret key for a service account."""
     vault = tmp_path / "vault"
     ensure_vault(vault, _inv("node2"))
     env = dict(
@@ -120,4 +120,5 @@ def test_archive_access_key_fits_the_s3_limit(tmp_path):
     )
     key = env["ARCHIVE_S3_ACCESS_KEY"]
     assert 3 <= len(key) <= 20 and key.isalnum()
-    assert len(env["ARCHIVE_S3_SECRET_KEY"]) >= 32
+    secret = env["ARCHIVE_S3_SECRET_KEY"]
+    assert len(secret) == 40 and secret.isalnum()

@@ -44,6 +44,7 @@ BUNDLED_S3_SECRETS = ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
 EXTERNAL_S3_ENV = "archive-s3.env"
 EXTERNAL_S3_CA = "archive-s3-ca.crt"
 _ACCESS_KEY_CHARS = string.ascii_uppercase + string.digits
+_SECRET_KEY_CHARS = string.ascii_letters + string.digits
 _CA_DAYS = 3650
 _NODE_DAYS = 825
 
@@ -143,8 +144,10 @@ def _ensure_secrets(vault: Path, inv: Inventory) -> None:
         if name == "MINIO_ROOT_USER":
             value = "adsiem"
         elif name == "ARCHIVE_S3_ACCESS_KEY":
-            # S3 access keys are 3-20 chars; MinIO rejects a longer one.
+            # MinIO service accounts: access key 3-20 chars, secret key 8-40 chars.
             value = "".join(_secrets.choice(_ACCESS_KEY_CHARS) for _ in range(20))
+        elif name == "ARCHIVE_S3_SECRET_KEY":
+            value = "".join(_secrets.choice(_SECRET_KEY_CHARS) for _ in range(40))
         else:
             value = _secrets.token_urlsafe(32)
         lines.append(f"{name}={value}")
