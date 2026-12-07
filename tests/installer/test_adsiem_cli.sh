@@ -13,6 +13,7 @@ exit \${STUB_RC:-0}
 STUB
 chmod +x "$T/bin/docker"
 export PATH="$T/bin:$PATH"
+export HOME="$T/nohome"; mkdir -p "$HOME"; unset SSH_AUTH_SOCK ADSIEM_ASK_BECOME
 fail=0
 check() { # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $2"; echo "  got:  $3"; fail=1; fi
@@ -52,14 +53,23 @@ check "env beats VERSION" "${PRE/1.2.3/4.0.0} status" "$(cat "$T/calls")"
 # init: prompts on host, writes inventory.yml, then init-vault in the container
 export ADSIEM_VERSION=1.2.3
 : > "$T/calls"
-printf 'single\nnode1\n192.0.2.10\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
+printf 'single\n\nnode1\n192.0.2.10\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
 check "init rc" 0 "$rc"
 check "init inventory" "topology: single" "$(head -1 "$W/inventory.yml" 2>/dev/null)"
-grep -q "name: node1" "$W/inventory.yml" && grep -q "address: 192.0.2.10" "$W/inventory.yml"; check "init node" 0 $?
+grep -q "name: 'node1'" "$W/inventory.yml" && grep -q "address: '192.0.2.10'" "$W/inventory.yml"; check "init node" 0 $?
+grep -q "ssh_user: 'adsiem'" "$W/inventory.yml"; check "init default ssh_user" 0 $?
 check "init argv" "$PRE init-vault" "$(tail -1 "$T/calls")"
 rm -f "$W/inventory.yml"
 printf 'ha\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
 check "init ha rc" 2 "$rc"
 grep -q "not available in this release" "$T/out"; check "init ha message" 0 $?
 [ ! -e "$W/inventory.yml" ]; check "init ha writes nothing" 0 $?
+# ssh identity: ~/.ssh and agent forwarded only when present
+mkdir -p "$T/home/.ssh"
+rc=$(run env HOME="$T/home" SSH_AUTH_SOCK=/tmp/agent.sock "$ADSIEM" status)
+check "ssh argv" "run --rm -v $W:/work -v /var/run/docker.sock:/var/run/docker.sock -v $T/home/.ssh:/root/.ssh:ro -v /tmp/agent.sock:/ssh-agent -e SSH_AUTH_SOCK=/ssh-agent -w /work adsiem-installer:1.2.3 status" "$(cat "$T/calls")"
+rc=$(run env ADSIEM_ASK_BECOME=1 "$ADSIEM" status)
+check "ask become argv" "run --rm -v $W:/work -v /var/run/docker.sock:/var/run/docker.sock -w /work -it -e ADSIEM_ASK_BECOME=1 adsiem-installer:1.2.3 status" "$(cat "$T/calls")"
+printf 'single\n\n007\n192.0.2.10\n' | (cd "$W" && "$ADSIEM" init >/dev/null 2>&1)
+grep -q "name: '007'" "$W/inventory.yml"; check "numeric name quoted" 0 $?
 exit $fail

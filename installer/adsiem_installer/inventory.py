@@ -8,6 +8,7 @@ from typing import Literal
 
 import yaml
 
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ROLES = frozenset({"data", "app"})
 SUPPORTED_TOPOLOGIES = ("single", "scale")
 
@@ -30,6 +31,8 @@ class Inventory:
     nodes: list[Node]
     domain: str | None = None
     vip: str | None = None
+    ssh_user: str | None = None
+    ssh_key: str | None = None
     storage: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     load_errors: list[str] = field(default_factory=list)
@@ -82,6 +85,8 @@ def load_inventory(path: str) -> Inventory:
         nodes=nodes,
         domain=raw.get("domain"),
         vip=vip,
+        ssh_user=raw.get("ssh_user"),
+        ssh_key=raw.get("ssh_key"),
         storage=raw.get("storage") or {},
         warnings=warnings,
         load_errors=load_errors,
@@ -109,6 +114,11 @@ def validate(inv: Inventory) -> list[str]:
     if inv.topology not in SUPPORTED_TOPOLOGIES:
         return errors + [f"unknown topology {inv.topology!r} (expected single or scale)"]
 
+    if inv.ssh_user is not None and not (isinstance(inv.ssh_user, str) and NAME_RE.fullmatch(inv.ssh_user)):
+        errors.append(f"ssh_user {inv.ssh_user!r} must match [a-z0-9][a-z0-9-]*")
+    if inv.ssh_key is not None and not (
+            isinstance(inv.ssh_key, str) and inv.ssh_key and inv.ssh_key.isprintable()):
+        errors.append("ssh_key must be a path")
     seen = set()
     for n in inv.nodes:
         label = n.name or "<unnamed>"
@@ -116,6 +126,8 @@ def validate(inv: Inventory) -> list[str]:
             errors.append("node without a name")
         elif n.name in seen:
             errors.append(f"duplicate node name {n.name}")
+        elif not NAME_RE.fullmatch(n.name):
+            errors.append(f"node name {n.name!r} must match [a-z0-9][a-z0-9-]*")
         seen.add(n.name)
         if not _valid_address(n.address):
             errors.append(f"node {label}: address {n.address!r} is not an IP or hostname")

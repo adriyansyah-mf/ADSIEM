@@ -75,3 +75,92 @@ def test_playbook_commands_reject_ha(tmp_path):
     inv = write_inv(tmp_path, {**GOOD, "topology": "ha"})
     r = cli("preflight", "--inventory", str(inv))
     assert r.returncode == 1 and "not available in this release" in r.stderr
+
+
+# ---- review round 1 ----
+import json
+import os
+
+from adsiem_installer import cli as cli_mod
+from adsiem_installer.inventory import load_inventory, validate
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_dockerfile_sets_pythonpath():
+    assert "PYTHONPATH=/installer" in (ROOT / "installer" / "Dockerfile").read_text()
+
+
+def test_module_runs_from_other_directory(tmp_path):
+    env = {**os.environ, "PYTHONPATH": str(PKG)}
+    r = subprocess.run([sys.executable, "-m", "adsiem_installer.cli", "--help"],
+                       capture_output=True, text=True, cwd=tmp_path, env=env)
+    assert r.returncode == 0, r.stderr
+
+
+def test_ansible_inventory_has_ansible_user(tmp_path):
+    inv = load_inventory(str(write_inv(tmp_path, {**GOOD, "ssh_user": "deploy", "ssh_key": "/work/k"})))
+    assert validate(inv) == []
+    host = cli_mod._ansible_inventory(inv)["all"]["hosts"]["node1"]
+    assert host["ansible_user"] == "deploy" and host["ansible_ssh_private_key_file"] == "/work/k"
+
+
+def test_ssh_user_validated(tmp_path):
+    inv = load_inventory(str(write_inv(tmp_path, {**GOOD, "ssh_user": "a b;"})))
+    assert any("ssh_user" in e for e in validate(inv))
+
+
+def test_node_name_rules(tmp_path):
+    bad = {**GOOD, "nodes": [{"name": "../x", "address": "192.0.2.10"}]}
+    assert any("name" in e for e in validate(load_inventory(str(write_inv(tmp_path, bad)))))
+
+
+def test_gitattributes():
+    t = (ROOT / ".gitattributes").read_text()
+    assert "installer/adsiem text eol=lf" in t and "*.sh text eol=lf" in t
+
+
+def _bundle(tmp_path, tamper=False):
+    b = tmp_path / "bundle"
+    b.mkdir()
+    (b / "a.txt").write_text("hello")
+    import hashlib
+    d = hashlib.sha256(b"hello").hexdigest()
+    (b / "manifest.json").write_text(json.dumps(
+        {"version": "1.2.3", "files": [{"path": "a.txt", "size": 5, "sha256": d}]}))
+    if tamper:
+        (b / "a.txt").write_text("HELLO")
+    return b
+
+
+def test_install_bundle_tampered_refuses_before_ansible(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
+    inv = write_inv(tmp_path, GOOD)
+    rc = cli_mod.main(["install", "--inventory", str(inv), "--vault", str(tmp_path / "v"),
+                       "--bundle", str(_bundle(tmp_path, tamper=True))])
+    assert rc == 1 and not calls
+
+
+def test_install_bundle_passes_tag(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a[0]) or 0)
+    inv = write_inv(tmp_path, GOOD)
+    rc = cli_mod.main(["install", "--inventory", str(inv), "--vault", str(tmp_path / "v"),
+                       "--bundle", str(_bundle(tmp_path))])
+    assert rc == 0
+    extra = json.loads(calls[0][calls[0].index("-e") + 1])
+    assert extra["bundle_tag"] == "1.2.3" and extra["bundle_dir"].endswith("bundle")
+
+
+def test_render_refuses_nonempty_out(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "stale").write_text("x")
+    r = cli("render", "--inventory", str(write_inv(tmp_path, GOOD)), "--vault", str(tmp_path / "v"),
+            "--out", str(out))
+    assert r.returncode == 1 and "not empty" in r.stderr
+
+
+def test_site_clears_render_dir():
+    assert "state: absent" in (ROOT / "installer" / "ansible" / "site.yml").read_text()

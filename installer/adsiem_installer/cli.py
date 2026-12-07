@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,12 +39,17 @@ def _load_valid(path: str) -> Inventory:
 
 
 def _ansible_inventory(inv: Inventory) -> dict:
+    extra = {}
+    if inv.ssh_user:
+        extra["ansible_user"] = inv.ssh_user
+    if inv.ssh_key:
+        extra["ansible_ssh_private_key_file"] = inv.ssh_key
     groups: dict = {"data": {"hosts": {}}, "app": {"hosts": {}}}
     for n in inv.nodes:
-        host = {"ansible_host": n.address, "node_name": n.name}
+        host = {"ansible_host": n.address, "node_name": n.name, **extra}
         for role in n.roles:
             groups[role]["hosts"][n.name] = host
-    hosts = {n.name: {"ansible_host": n.address, "node_name": n.name} for n in inv.nodes}
+    hosts = {n.name: {"ansible_host": n.address, "node_name": n.name, **extra} for n in inv.nodes}
     return {"all": {"hosts": hosts, "children": {k: v for k, v in groups.items() if v["hosts"]}}}
 
 
@@ -51,13 +58,22 @@ def _run_playbook(name: str, args: argparse.Namespace) -> int:
     extra = {"inventory_file": str(Path(args.inventory).resolve()),
              "vault_dir": str(Path(args.vault).resolve())}
     if getattr(args, "bundle", None):
-        extra["bundle_dir"] = str(Path(args.bundle).resolve())
+        bundle = Path(args.bundle)
+        verify_manifest(bundle)
+        tag = str(json.loads((bundle / "manifest.json").read_text()).get("version", ""))
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+            raise BundleError("bundle manifest has no valid version")
+        extra["bundle_dir"] = str(bundle.resolve())
+        extra["bundle_tag"] = tag
     with tempfile.TemporaryDirectory() as tmp:
         hosts = Path(tmp) / "hosts.yml"
         hosts.write_text(yaml.safe_dump(_ansible_inventory(inv)), encoding="utf-8")
         argv = ["ansible-playbook", "-i", str(hosts), "-e", json.dumps(extra),
                 str(ANSIBLE_DIR / PLAYBOOKS[name])]
-        return subprocess.call(argv, cwd=ANSIBLE_DIR)
+        if os.environ.get("ADSIEM_ASK_BECOME"):
+            argv.insert(1, "--ask-become-pass")
+        env = {**os.environ, "PYTHONPATH": str(ANSIBLE_DIR.parent)}
+        return subprocess.call(argv, cwd=ANSIBLE_DIR, env=env)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -81,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in PLAYBOOKS:
         sp = sub.add_parser(name)
         common(sp)
-        sp.add_argument("--bundle")
+        if name == "install":
+            sp.add_argument("--bundle")
     for name in NOT_IMPLEMENTED:
         sub.add_parser(name).add_argument("rest", nargs="*")
 
@@ -99,6 +116,8 @@ def main(argv: list[str] | None = None) -> int:
             inv = _load_valid(args.inventory)
             if args.bundle:
                 verify_manifest(Path(args.bundle))
+            if Path(args.out).is_dir() and any(Path(args.out).iterdir()):
+                raise ValueError(f"--out {args.out} is not empty")
             ensure_vault(Path(args.vault), inv)
             render(inv, Path(args.vault), Path(args.out), bundle_tag=args.bundle_tag)
             return 0

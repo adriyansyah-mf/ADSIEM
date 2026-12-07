@@ -18,6 +18,10 @@
   connection: local
   gather_facts: false
   tasks:
+    - name: Clear stale rendered output (it holds secrets from earlier runs)
+      ansible.builtin.file:
+        path: "{{ render_dir }}"
+        state: absent
     - name: Render compose and .env for every node
       ansible.builtin.command:
         argv: >-
