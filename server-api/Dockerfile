@@ -8,7 +8,7 @@ COPY agent/internal/yara/ ./internal/yara/
 COPY agent/cmd/yaracheck/ ./cmd/yaracheck/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/yaracheck ./cmd/yaracheck
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 COPY --from=yaracheck /out/yaracheck /usr/local/bin/yaracheck
