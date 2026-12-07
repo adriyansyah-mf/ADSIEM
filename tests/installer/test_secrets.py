@@ -94,9 +94,10 @@ def test_no_temp_files_left_behind(tmp_path):
     assert not [p for p in vault.rglob("*") if ".tmp" in p.name]
 
 
-def test_node_keys_are_ecdsa_p256_and_ca_is_ed25519(tmp_path):
+def test_node_keys_and_ca_are_ecdsa_p256(tmp_path):
+    # Windows (Schannel) browsers reject Ed25519 certificates, so the CA and node keys are P-256.
     from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+    from cryptography.hazmat.primitives.asymmetric import ec
 
     vault = tmp_path / "vault"
     ensure_vault(vault, _inv("node2"))
@@ -107,7 +108,10 @@ def test_node_keys_are_ecdsa_p256_and_ca_is_ed25519(tmp_path):
         cert = x509.load_pem_x509_certificate((vault / f"nodes/{node}/tls.crt").read_bytes())
         assert isinstance(cert.public_key(), ec.EllipticCurvePublicKey)
     ca_key = serialization.load_pem_private_key((vault / "ca/ca.key").read_bytes(), None)
-    assert isinstance(ca_key, ed25519.Ed25519PrivateKey)
+    assert isinstance(ca_key, ec.EllipticCurvePrivateKey)
+    assert isinstance(ca_key.curve, ec.SECP256R1)
+    ca = x509.load_pem_x509_certificate((vault / "ca/ca.crt").read_bytes())
+    assert ca.signature_hash_algorithm is not None  # ECDSA-signed, not Ed25519 (no hash)
 
 
 def test_archive_access_key_fits_the_s3_limit(tmp_path):

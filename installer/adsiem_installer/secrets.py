@@ -10,7 +10,7 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from .inventory import Inventory
@@ -161,7 +161,8 @@ def _ensure_ca(vault: Path):
         return key, x509.load_pem_x509_certificate(crt_p.read_bytes())
     if key_p.exists() or crt_p.exists():
         raise RuntimeError(f"incomplete CA in {vault / 'ca'}: need both ca.key and ca.crt")
-    key = ed25519.Ed25519PrivateKey.generate()
+    # ECDSA P-256, not Ed25519: Windows (Schannel) browsers reject Ed25519 in the TLS chain.
+    key = ec.generate_private_key(ec.SECP256R1())
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()
@@ -180,7 +181,7 @@ def _ensure_ca(vault: Path):
             ),
             critical=True,
         )
-        .sign(key, None)
+        .sign(key, hashes.SHA256())
     )
     _write_new(key_p, _pem_key(key))
     _write_new(crt_p, cert.public_bytes(serialization.Encoding.PEM))
@@ -222,7 +223,7 @@ def _ensure_node_cert(vault: Path, ca_key, ca_cert, name: str, address: str) -> 
             ),
             critical=False,
         )
-        .sign(ca_key, None)
+        .sign(ca_key, hashes.SHA256())
     )
     _write_new(key_p, _pem_key(key))
     _write_new(crt_p, cert.public_bytes(serialization.Encoding.PEM))
