@@ -62,7 +62,7 @@ def test_default_web_ports_are_80_and_443(tmp_path):
     assert inv.ports == {"http": 80, "https": 443}
     n = nginx(rendered(tmp_path, inv))
     assert n["ports"] == ["80:80", "443:443"]
-    assert "command" not in n
+    assert "https://$$host:" not in " ".join(n["command"])  # default port: redirect untouched
 
 
 def test_custom_web_ports_are_published_on_app_nodes(tmp_path):
@@ -126,3 +126,30 @@ def test_add_node_records_ssh_port(tmp_path, monkeypatch):
     nodes = yaml.safe_load(p.read_text())["nodes"]
     assert nodes[-1] == {"name": "node3", "address": "192.0.2.12", "roles": ["app"], "ssh_port": 2203}
     assert load_inventory(str(p)).nodes[-1].ssh_port == 2203
+
+
+def _run_nginx_script(tmp_path, command):
+    """Run the rendered nginx start script against the shipped nginx.prod.conf, minus the exec."""
+    import shutil, subprocess
+    sh = shutil.which("sh")
+    if not sh or not shutil.which("awk"):
+        import pytest
+        pytest.skip("sh and awk are needed to run the nginx start script")
+    script = command[2].replace("$$", "$").split(" && exec nginx")[0]
+    conf, out = (ROOT / "nginx/nginx.prod.conf").as_posix(), (tmp_path / "nginx.adsiem.conf").as_posix()
+    script = script.replace("/etc/nginx/nginx.adsiem.conf", out).replace("/etc/nginx/nginx.conf", conf)
+    subprocess.run([sh, "-c", script], check=True)
+    return Path(out).read_text()
+
+
+def test_installer_nginx_drops_the_public_domain_block(tmp_path):
+    # nginx.prod.conf also serves the hosted site's Let's Encrypt cert; an on-prem node has
+    # no such file, so the installer starts nginx from a copy without that server block.
+    for body in (BASE, BASE + "ports: {https: 8444}\n"):
+        n = nginx(rendered(tmp_path, load(tmp_path, body)))
+        conf = _run_nginx_script(tmp_path, n["command"])
+        assert "letsencrypt" not in conf
+        assert "ssl_certificate     /etc/nginx/certs/cert.pem;" in conf
+        assert "listen 443 ssl default_server;" in conf and "listen 80;" in conf
+        assert conf.count("{") == conf.count("}")
+    assert "https://$host:8444$request_uri" in conf

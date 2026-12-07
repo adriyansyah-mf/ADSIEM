@@ -27,8 +27,11 @@ NODE_TLS_DIR = "/etc/adsiem/tls"
 META_KEY = "x-adsiem"
 BUNDLED_S3_SERVICES = ("minio", "minio-keys")
 EXTERNAL_S3_CA = "archive-s3-ca.crt"  # the customer's CA, a vault file copied next to ca.crt
-# nginx.prod.conf sends plain HTTP to HTTPS on the default port; with another https port
-# the app node starts nginx from a copy whose redirect names that port.
+# nginx.prod.conf is the hosted site's config too: besides the default server (this node's
+# own certificate, nginx/certs/cert.pem) it has a server block for the public domain that
+# loads a Let's Encrypt certificate no installed node has. Installed nodes start nginx
+# from a copy without that block; with a non-default https port the copy's HTTP redirect
+# also names that port.
 HTTPS_REDIRECT = "return 301 https://$host$request_uri;"
 NGINX_CONF, NGINX_PORT_CONF = "/etc/nginx/nginx.conf", "/etc/nginx/nginx.adsiem.conf"
 
@@ -89,8 +92,12 @@ def _compose_for(inv: Inventory, node: Node, optional: Iterable[str]) -> dict:
     project["services"] = services
     if inv.archive_s3 and "app" in node.roles:
         _use_external_s3_ca(services, inv.archive_s3)
-    if inv.topology == "scale" and "nginx" in services:
-        _publish_web_ports(services["nginx"], inv.ports)
+    if "nginx" in services:
+        https = 443
+        if inv.topology == "scale":
+            _publish_web_ports(services["nginx"], inv.ports)
+            https = inv.ports["https"]
+        _start_nginx_from_installed_copy(services["nginx"], https)
 
     def used(vol: str) -> bool:
         return any(
@@ -121,13 +128,23 @@ def _use_external_s3_ca(services: dict, cfg: dict) -> None:
 
 def _publish_web_ports(nginx: dict, ports: dict) -> None:
     """Publish nginx's 80 and 443 on the inventory's host ports (default 80 and 443)."""
-    http, https = ports["http"], ports["https"]
-    nginx["ports"] = [f"{http}:80", f"{https}:443"]
-    if https == 443:
-        return
-    redirect = HTTPS_REDIRECT.replace("$host", f"$host:{https}")
-    script = (f"sed 's#{HTTPS_REDIRECT}#{redirect}#' {NGINX_CONF} > {NGINX_PORT_CONF}"
-              f" && exec nginx -c {NGINX_PORT_CONF} -g 'daemon off;'")
+    nginx["ports"] = [f"{ports['http']}:80", f"{ports['https']}:443"]
+
+
+# Drops every top-level server block (4-space indent in nginx.prod.conf) that names letsencrypt.
+DROP_PUBLIC_DOMAIN = (
+    r"awk '/^    server \{/{b=$0;inb=1;next} "
+    r"inb{b=b ORS $0; if ($0 ~ /^    \}/){inb=0; if (b !~ /letsencrypt/) print b}; next} "
+    r"{print}'"
+)
+
+
+def _start_nginx_from_installed_copy(nginx: dict, https: int) -> None:
+    script = f"{DROP_PUBLIC_DOMAIN} {NGINX_CONF}"
+    if https != 443:
+        redirect = HTTPS_REDIRECT.replace("$host", f"$host:{https}")
+        script += f" | sed 's#{HTTPS_REDIRECT}#{redirect}#'"
+    script += f" > {NGINX_PORT_CONF} && exec nginx -c {NGINX_PORT_CONF} -g 'daemon off;'"
     nginx["command"] = ["sh", "-c", script.replace("$", "$$")]
 
 

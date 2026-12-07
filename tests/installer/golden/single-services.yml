@@ -195,6 +195,7 @@ dashboard:
     retries: 3
 nginx:
   image: nginx:alpine
+  command: ["sh", "-c", "awk '/^    server \\{/{b=$$0;inb=1;next} inb{b=b ORS $$0; if ($$0 ~ /^    \\}/){inb=0; if (b !~ /letsencrypt/) print b}; next} {print}' /etc/nginx/nginx.conf > /etc/nginx/nginx.adsiem.conf && exec nginx -c /etc/nginx/nginx.adsiem.conf -g 'daemon off;'"]
   restart: unless-stopped
   deploy: {resources: {limits: {memory: 128m, cpus: "0.25"}}}
   networks: [siem-net]
