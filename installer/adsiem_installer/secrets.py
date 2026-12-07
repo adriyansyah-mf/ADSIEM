@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from cryptography.x509.oid import NameOID
 
 from .inventory import Inventory
@@ -150,7 +150,8 @@ def _ensure_node_cert(vault: Path, ca_key, ca_cert, name: str, address: str) -> 
         return
     if key_p.exists() or crt_p.exists():
         raise RuntimeError(f"incomplete TLS pair for node {name} in {key_p.parent}")
-    key = ed25519.Ed25519PrivateKey.generate()
+    # ECDSA P-256: the JDK TLS stack (Elasticsearch) may reject Ed25519 PKCS8 keys.
+    key = ec.generate_private_key(ec.SECP256R1())
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()

@@ -92,3 +92,19 @@ def test_no_temp_files_left_behind(tmp_path):
     vault = tmp_path / "vault"
     ensure_vault(vault, _inv("node2"))
     assert not [p for p in vault.rglob("*") if ".tmp" in p.name]
+
+
+def test_node_keys_are_ecdsa_p256_and_ca_is_ed25519(tmp_path):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+
+    vault = tmp_path / "vault"
+    ensure_vault(vault, _inv("node2"))
+    for node in ("node1", "node2"):
+        key = serialization.load_pem_private_key((vault / f"nodes/{node}/tls.key").read_bytes(), None)
+        assert isinstance(key, ec.EllipticCurvePrivateKey)
+        assert isinstance(key.curve, ec.SECP256R1)
+        cert = x509.load_pem_x509_certificate((vault / f"nodes/{node}/tls.crt").read_bytes())
+        assert isinstance(cert.public_key(), ec.EllipticCurvePublicKey)
+    ca_key = serialization.load_pem_private_key((vault / "ca/ca.key").read_bytes(), None)
+    assert isinstance(ca_key, ed25519.Ed25519PrivateKey)
