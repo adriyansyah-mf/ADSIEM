@@ -108,3 +108,16 @@ def test_node_keys_are_ecdsa_p256_and_ca_is_ed25519(tmp_path):
         assert isinstance(cert.public_key(), ec.EllipticCurvePublicKey)
     ca_key = serialization.load_pem_private_key((vault / "ca/ca.key").read_bytes(), None)
     assert isinstance(ca_key, ed25519.Ed25519PrivateKey)
+
+
+def test_archive_access_key_fits_the_s3_limit(tmp_path):
+    """S3 access keys are 3-20 chars; MinIO rejects longer ones when creating the service account."""
+    vault = tmp_path / "vault"
+    ensure_vault(vault, _inv("node2"))
+    env = dict(
+        line.split("=", 1)
+        for line in (vault / "secrets.env").read_text().splitlines()
+    )
+    key = env["ARCHIVE_S3_ACCESS_KEY"]
+    assert 3 <= len(key) <= 20 and key.isalnum()
+    assert len(env["ARCHIVE_S3_SECRET_KEY"]) >= 32

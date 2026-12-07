@@ -5,6 +5,7 @@ import datetime
 import ipaddress
 import os
 import secrets as _secrets
+import string
 from pathlib import Path
 
 from cryptography import x509
@@ -42,6 +43,7 @@ BUNDLED_S3_SECRETS = ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
                       "ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY")
 EXTERNAL_S3_ENV = "archive-s3.env"
 EXTERNAL_S3_CA = "archive-s3-ca.crt"
+_ACCESS_KEY_CHARS = string.ascii_uppercase + string.digits
 _CA_DAYS = 3650
 _NODE_DAYS = 825
 
@@ -138,7 +140,13 @@ def _ensure_secrets(vault: Path, inv: Inventory) -> None:
         return
     lines = []
     for name in names:
-        value = "adsiem" if name == "MINIO_ROOT_USER" else _secrets.token_urlsafe(32)
+        if name == "MINIO_ROOT_USER":
+            value = "adsiem"
+        elif name == "ARCHIVE_S3_ACCESS_KEY":
+            # S3 access keys are 3-20 chars; MinIO rejects a longer one.
+            value = "".join(_secrets.choice(_ACCESS_KEY_CHARS) for _ in range(20))
+        else:
+            value = _secrets.token_urlsafe(32)
         lines.append(f"{name}={value}")
     _write_new(path, ("\n".join(lines) + "\n").encode())
 
