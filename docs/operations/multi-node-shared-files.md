@@ -3,6 +3,8 @@
 Finding for the multi-node phase 1b plan, Task 9. Verified by grep and by reading
 every route that creates or edits a rule or decoder.
 
+Status: the multi-node installer ships in 1c; see [multi-node-install.md](multi-node-install.md).
+
 ## Rules and decoders
 
 **Result: nothing in server-api or the worker writes rules or decoders to disk.**
