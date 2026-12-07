@@ -3,7 +3,7 @@
 **Status.** Installer 1c: built and unit-tested; not yet run end to end. Acceptance on
 three VMs is pending (Acceptance log below).
 
-The `./adsiem` installer deploys ADSIEM over SSH from one controller machine. It
+The `installer/adsiem` installer deploys ADSIEM over SSH from one controller machine. It
 renders a compose file and `.env` per node, copies them to `/opt/adsiem` on each
 node, and starts the services with Docker Compose through Ansible. Ansible runs
 inside the installer image, so the controller needs only Docker, bash and an SSH
@@ -29,11 +29,11 @@ A scale install has exactly one data node. A node may carry both roles
 There is no virtual IP in 1c. The dashboard and the agents use one app node's
 address, or a DNS name that the operator points at one app node. If that node
 dies, repoint the DNS name (or the agents) at another app node until phase 2. The
-`vip` field is ignored with a warning.
+`vip` field is ignored.
 
 ## Inventory
 
-`./adsiem init` writes `inventory.yml` and `vault/` in the current directory. A scale
+`installer/adsiem init` writes `inventory.yml` and `vault/` in the current directory. A scale
 example (all addresses are documentation addresses, RFC 5737):
 
 ```yaml
@@ -59,9 +59,9 @@ nodes:
 | `nodes[].roles` | `data`, `app`; single requires both (default when omitted); scale requires at least one |
 | `ssh_user` | `[a-z0-9][a-z0-9-]*`; `init` defaults it to `adsiem`; needs sudo on the nodes |
 | `ssh_key` | optional path to a private key |
-| `domain` | optional; the status command prints `https://<domain>` instead of the first app node |
+| `domain` | optional; parsed and validated but not used by `status` yet |
 | `bundle_tag` | written by the installer when you install from a bundle; do not edit |
-| `storage` | optional mapping |
+| `storage` | accepted but not used in this release |
 | `vip` | ignored in this release |
 
 `ssh_user` and the key come from your own SSH setup: `~/.ssh` and `SSH_AUTH_SOCK` are
@@ -69,25 +69,56 @@ passed into the installer container.
 
 ## Commands
 
-Run all of them from the checkout (or the unpacked bundle directory) that holds the
-`adsiem` script. The installer works in the current directory, so `inventory.yml`,
-`vault/` and any `--bundle` directory must be under it.
+The script is `installer/adsiem` in the repo checkout (the bundle does not ship it).
+It runs the installer image `adsiem-installer:<version>`, and takes the version from
+`ADSIEM_VERSION` or from a `VERSION` file next to the script; with neither it stops.
+Get the image before the first command, either from a bundle:
+
+```bash
+docker load -i <bundle-dir>/images/images.tar
+```
+
+or by building it from the repo root:
+
+```bash
+docker build -t adsiem-installer:<version> --build-arg ADSIEM_VERSION=<version> -f installer/Dockerfile .
+```
+
+The installer works in the current directory, so `inventory.yml` and `vault/` live
+there, and any `--bundle` directory must be under it: only the current directory is
+mounted into the installer container, so a bundle elsewhere is not visible to it. The
+wrapper checks this for `add-node` only; for `install` and `upgrade` it is on you.
 
 | Command | What it does |
 |---------|--------------|
-| `./adsiem init` | Asks for topology, SSH user and nodes, writes `inventory.yml`, and creates `vault/` (secrets, private CA, one TLS certificate per node). Refuses to overwrite an existing `inventory.yml`. |
-| `./adsiem preflight` | Checks every node: supported OS, Docker, free app ports (443, 80) and data ports (5432, 6379, 9200, 9000), SSH reachability between nodes, and that the data ports are reachable from the app nodes. Changes nothing. |
-| `./adsiem install [--bundle <dir>]` | Preflight, render, data node, app nodes, status. With `--bundle` the images are loaded from the verified bundle instead of pulled. |
-| `./adsiem status` | Per-service state and health on every node, and the dashboard address. |
-| `./adsiem add-node <name> <address> [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `./adsiem install`. |
-| `./adsiem upgrade <bundle-dir> [--restart-data]` | Rolling upgrade from a verified bundle (scale only). See below. |
+| `installer/adsiem init` | Asks for topology, SSH user and nodes, writes `inventory.yml`, and creates `vault/` (secrets, private CA, one TLS certificate per node). Refuses to overwrite an existing `inventory.yml`. |
+| `installer/adsiem preflight` | Checks every node, see below. Makes no persistent changes. |
+| `installer/adsiem install [--bundle <dir>]` | Preflight, render, data node, app nodes, status. With `--bundle` the images are loaded from the verified bundle instead of pulled. |
+| `installer/adsiem status` | Per-service state and health on every node, and the dashboard address. |
+| `installer/adsiem add-node <name> <address> [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install`. |
+| `installer/adsiem upgrade <bundle-dir> [--restart-data]` | Rolling upgrade from a verified bundle (scale only). See below. |
 
 The installer image also has `validate` (inventory rules only), `render` and
-`init-vault`; `./adsiem` calls them for you.
+`init-vault`; `installer/adsiem` calls them for you.
 
 Set `ADSIEM_VERSION` or keep a `VERSION` file next to the script: it selects the
 `adsiem-installer:<version>` image. Set `ADSIEM_ASK_BECOME=1` to be prompted for the
 sudo password.
+
+### Preflight checks
+
+- OS family: Ubuntu, Debian, RedHat, CentOS, Rocky or AlmaLinux.
+- At least 4 CPUs, 7500 MB RAM and 50 GB free on `/`.
+- Docker installed, and Docker Compose 2.21 or later.
+- `vm.max_map_count` at least 262144 on data nodes.
+- Clock synchronised (NTP).
+- App ports 80 and 443, and data ports 5432, 6379, 9200 and 9000, are free on the
+  nodes that will use them. These checks are skipped on a re-run (project already
+  deployed on the node).
+- Every node can reach the SSH port of every other node. ICMP between nodes is a
+  warning only.
+- Port probes: each node starts temporary listeners (up to 40 s) on the ports it will
+  use (data 5432, 6379, 9200, 9000; app 80, 443), and every other node probes them.
 
 ### Upgrade
 
@@ -98,8 +129,9 @@ sudo password.
   recreated alone and must be healthy (it holds a Postgres advisory lock while it
   migrates) before the other services or nodes move.
 - The data node only loads the new images. Postgres, Redis, Elasticsearch and MinIO are
-  not restarted unless you pass `--restart-data`; with it, a store whose image changed
-  is recreated, one at a time, waiting for health.
+  not restarted unless you pass `--restart-data`; with it, and if any data
+  image changed (one flag covers all of them), all four stores are recreated, one at a
+  time, waiting for health.
 - Known limit: upgrade does not redeploy the data node's config or its rendered
   compose file. It only loads images there.
 
@@ -127,8 +159,9 @@ from then on `add-node` requires `--bundle`, so every node runs the same build.
 
 ## Security between nodes
 
-- The installer creates a private CA and one certificate per node, named by the node
-  address. Elasticsearch, Postgres, Redis and MinIO on the data node are configured for
+- The installer creates a private CA and one certificate per node (CN is the
+  node name; SAN is the node name and the node address, as an IP SAN, or a DNS name if
+  the address is a name). Elasticsearch, Postgres, Redis and MinIO on the data node are configured for
   TLS and authentication, and the app nodes get the CA certificate and verify it (for
   example Postgres uses `sslmode=verify-full`). Passwords are per store and per client.
 - Secrets are generated once and never rotated by the installer. They live in `vault/`
@@ -164,8 +197,8 @@ pass or fail per step; no hostnames.
 
 | Step | Check | Result |
 |------|-------|--------|
-| 1 | `./adsiem preflight`, then `./adsiem install` with the scale example (1 data, 2 app). `status` shows all services healthy; the dashboard answers on an app node. | pending |
+| 1 | `installer/adsiem preflight`, then `installer/adsiem install` with the scale example (1 data, 2 app). `status` shows all services healthy; the dashboard answers on an app node. | pending |
 | 2 | Send agent events during ingest; stop one app node. No gap in the Elasticsearch index for the time it was down, once the agent buffer re-sends (`tests/evidence` scenarios). | pending |
 | 3 | The archive chain verifies `ok` with workers on both app nodes (`/api/archive/verify`). | pending |
-| 4 | `./adsiem upgrade` with a new bundle while agents are sending: no failed ingest batch beyond the one in flight on the node being restarted. | pending |
+| 4 | `installer/adsiem upgrade` with a new bundle while agents are sending: no failed ingest batch beyond the one in flight on the node being restarted. | pending |
 | 5 | Results recorded here: bundle version, pass or fail per step. | pending |
