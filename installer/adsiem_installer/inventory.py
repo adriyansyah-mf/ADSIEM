@@ -150,3 +150,24 @@ def validate(inv: Inventory) -> list[str]:
         if not app:
             errors.append("topology scale needs at least one app node")
     return errors
+
+
+def add_app_node(inv: Inventory, name: str, address: str,
+                 roles: tuple[str, ...] | frozenset[str] = ("app",)) -> Inventory:
+    """Return a copy of a scale inventory with one more app node. Never mutates inv."""
+    if inv.topology != "scale":
+        raise ValueError("add-node needs topology scale")
+    if frozenset(roles) != frozenset({"app"}):
+        raise ValueError("only app nodes can be added (a scale install has exactly one data node)")
+    if any(n.name == name for n in inv.nodes):
+        raise ValueError(f"duplicate node name {name}")
+    new = Inventory(
+        topology=inv.topology,
+        nodes=[*inv.nodes, Node(name=name, address=address, roles=frozenset({"app"}))],
+        domain=inv.domain, vip=inv.vip, ssh_user=inv.ssh_user, ssh_key=inv.ssh_key,
+        storage=dict(inv.storage), warnings=list(inv.warnings), load_errors=list(inv.load_errors),
+    )
+    errors = validate(new)
+    if errors:
+        raise ValueError("; ".join(errors))
+    return new

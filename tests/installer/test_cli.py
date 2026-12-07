@@ -65,10 +65,9 @@ def test_init_vault_creates_vault(tmp_path):
     assert (vault / "secrets.env").is_file() and (vault / "ca" / "ca.crt").is_file()
 
 
-def test_add_node_and_upgrade_not_implemented():
-    for args in (["add-node", "node2", "192.0.2.21"], ["upgrade", "bundle"]):
-        r = cli(*args)
-        assert r.returncode == 2 and "not implemented in this task" in r.stderr
+def test_unknown_command_exits_2():
+    r = cli("frobnicate")
+    assert r.returncode == 2
 
 
 def test_playbook_commands_reject_ha(tmp_path):
