@@ -202,3 +202,28 @@ def test_invalid_inventory_refused(tmp_path):
     bad = Inventory("scale", [Node("node1", "192.0.2.10", frozenset({"app"}))])
     with pytest.raises(ValueError):
         render(bad, tmp_path / "vault", tmp_path / "out")
+
+
+def _build_only(path):
+    return {n for n, s in services(path).items() if s.get("build")}
+
+
+def test_bundle_tag_replaces_build_with_bundle_image(tmp_path):
+    out = render(single_inv(), tmp_path / "vault", tmp_path / "out", bundle_tag="1.2.3")
+    svcs = services(out["node1"])
+    assert not any("build" in s for s in svcs.values())
+    for name in ("server-api", "worker", "dashboard", "package-builder", "syslog-receiver"):
+        assert svcs[name]["image"] == f"adsiem-{name}:1.2.3"
+
+
+def test_bundle_tag_keeps_declared_images_and_covers_scale(tmp_path):
+    out = render(scale_inv(), tmp_path / "vault", tmp_path / "out", bundle_tag="1.2.3")
+    for node in out.values():
+        svcs = services(node)
+        assert not any("build" in s for s in svcs.values())
+    assert services(out["node1"])["postgres"]["image"] == "pgvector/pgvector:pg16"
+
+
+def test_without_bundle_tag_build_is_kept(tmp_path):
+    out = render(single_inv(), tmp_path / "vault", tmp_path / "out")
+    assert "server-api" in _build_only(out["node1"])

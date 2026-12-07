@@ -26,19 +26,32 @@ def verify_manifest(bundle_dir: Path) -> None:
     try:
         manifest = json.loads((bundle_dir / MANIFEST).read_text())
         entries = manifest["files"]
+        if not isinstance(entries, list) or not entries:
+            raise BundleError("manifest file list is empty")
         listed = {}
         for e in entries:
-            rel = PurePosixPath(e["path"])
+            raw = e["path"]
+            if not isinstance(raw, str) or "\\" in raw or chr(0) in raw:
+                raise BundleError(f"manifest lists an unsafe path: {raw!r}")
+            rel = PurePosixPath(raw)
             if rel.is_absolute() or ".." in rel.parts or str(rel) in ("", ".") or rel.as_posix() == MANIFEST:
-                raise BundleError(f"manifest lists an unsafe path: {e['path']!r}")
-            listed[rel.as_posix()] = (str(e["sha256"]).lower(), int(e["size"]))
+                raise BundleError(f"manifest lists an unsafe path: {raw!r}")
+            size = e["size"]
+            if type(size) is not int or size < 0:
+                raise BundleError(f"manifest size is not an integer: {raw!r}")
+            if rel.as_posix() in listed:
+                raise BundleError(f"manifest lists a duplicate path: {raw!r}")
+            listed[rel.as_posix()] = (str(e["sha256"]).lower(), size)
     except BundleError:
         raise
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise BundleError(f"cannot read bundle manifest: {exc!r}") from exc
 
+    root = bundle_dir.resolve()
     for rel, (digest, size) in sorted(listed.items()):
         p = bundle_dir / rel
+        if not p.resolve().is_relative_to(root):
+            raise BundleError(f"listed path resolves outside the bundle: {rel}")
         if p.is_symlink() or not p.is_file():
             raise BundleError(f"listed file is missing: {rel}")
         if p.stat().st_size != size or _sha256(p) != digest:

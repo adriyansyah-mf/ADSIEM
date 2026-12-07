@@ -59,6 +59,64 @@ def test_missing_manifest_is_refused(tmp_path):
         verify_manifest(tmp_path)
 
 
+def _set_files(b, files):
+    m = json.loads((b / "manifest.json").read_text())
+    m["files"] = files
+    (b / "manifest.json").write_text(json.dumps(m))
+    return m
+
+
+def test_symlinked_directory_is_refused_before_reading(tmp_path):
+    b = _make_bundle(tmp_path / "b")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_bytes(b"s")
+    try:
+        (b / "link").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    m = json.loads((b / "manifest.json").read_text())
+    m["files"].append({"path": "link/secret", "sha256": hashlib.sha256(b"s").hexdigest(), "size": 1})
+    (b / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(BundleError, match="outside"):
+        verify_manifest(b)
+
+
+def test_backslash_path_is_refused(tmp_path):
+    b = _make_bundle(tmp_path / "b")
+    m = json.loads((b / "manifest.json").read_text())
+    m["files"].append({"path": "sub\\..\\x", "sha256": "0" * 64, "size": 0})
+    (b / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(BundleError, match="unsafe"):
+        verify_manifest(b)
+
+
+def test_duplicate_entry_is_refused(tmp_path):
+    b = _make_bundle(tmp_path / "b")
+    m = json.loads((b / "manifest.json").read_text())
+    m["files"].append(dict(m["files"][0]))
+    (b / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(BundleError, match="duplicate"):
+        verify_manifest(b)
+
+
+def test_empty_file_list_is_refused(tmp_path):
+    b = _make_bundle(tmp_path / "b")
+    _set_files(b, [])
+    with pytest.raises(BundleError, match="empty"):
+        verify_manifest(b)
+
+
+@pytest.mark.parametrize("size", [True, "9", 9.5])
+def test_non_int_size_is_refused(tmp_path, size):
+    b = _make_bundle(tmp_path / "b")
+    m = json.loads((b / "manifest.json").read_text())
+    m["files"][0]["size"] = size
+    (b / "manifest.json").write_text(json.dumps(m))
+    with pytest.raises(BundleError):
+        verify_manifest(b)
+
+
 def test_path_escaping_the_bundle_is_refused(tmp_path):
     b = _make_bundle(tmp_path / "b")
     m = json.loads((b / "manifest.json").read_text())
@@ -84,6 +142,9 @@ def _sandbox(tmp_path):
     for d in ("rules", "decoders"):
         (repo / d).mkdir()
         (repo / d / "x.yaml").write_text("a: 1\n")
+    for d in ("db", "redis", "scripts", "nginx", "postgres", "searxng"):
+        if (REPO / d).is_dir():
+            shutil.copytree(REPO / d, repo / d, dirs_exist_ok=True)
     (repo / "installer").mkdir()
     (repo / "installer" / "Dockerfile").write_text("FROM scratch\n")
     bin_ = tmp_path / "bin"
@@ -140,3 +201,95 @@ def test_build_bundle_saves_every_compose_image_and_writes_a_valid_manifest(tmp_
     assert (bundle / "compose" / "base.yml").is_file()
     assert (bundle / "rules" / "x.yaml").is_file()
     assert (bundle / "decoders" / "x.yaml").is_file()
+
+
+def _run_script(repo, env, tmp_path, *args):
+    return subprocess.run([SH, str(repo / "scripts" / "build-bundle.sh"), *args],
+                          env=env, capture_output=True, text=True)
+
+
+@needs_sh
+def test_build_bundle_copies_every_bind_mount_source(tmp_path):
+    repo, env, _ = _sandbox(tmp_path)
+    (repo / "extra").mkdir()
+    (repo / "extra" / "a.conf").write_text("a\n")
+    (repo / "extra" / "b.conf").write_text("b\n")
+    prod = repo / "docker-compose.prod.yml"
+    prod.write_text(prod.read_text() + (
+        "  zz-short:\n    image: busybox:1\n    volumes:\n    - ./extra/a.conf:/a:ro\n"
+        "  zz-long:\n    image: busybox:1\n    volumes:\n    - type: bind\n      source: ./extra/b.conf\n      target: /b\n"))
+    out = tmp_path / "out"
+    r = _run_script(repo, env, tmp_path, "--version", "1.0.0", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    b = out / "adsiem-bundle-1.0.0"
+    for rel in ("db/init.sql", "redis/start.sh", "scripts/backup.sh", "scripts/update-geoip.sh",
+                "postgres/pg_hba.conf", "nginx/nginx.prod.conf", "searxng", "extra/a.conf", "extra/b.conf"):
+        assert (b / rel).exists(), rel
+    verify_manifest(b)
+
+
+@needs_sh
+def test_build_bundle_refuses_a_missing_bind_mount_source(tmp_path):
+    repo, env, _ = _sandbox(tmp_path)
+    prod = repo / "docker-compose.prod.yml"
+    prod.write_text(prod.read_text() + "  zz:\n    image: busybox:1\n    volumes:\n    - ./nope/file:/x:ro\n")
+    r = _run_script(repo, env, tmp_path, "--version", "1.0.0", "--out", str(tmp_path / "out"))
+    assert r.returncode == 2
+    assert "nope/file" in r.stderr
+
+
+@needs_sh
+@pytest.mark.parametrize("bad", ["../x", "a/b", "", "a b"])
+def test_build_bundle_refuses_a_bad_version_and_removes_nothing(tmp_path, bad):
+    repo, env, calls = _sandbox(tmp_path)
+    out = tmp_path / "out"
+    keep = out / "x"
+    keep.mkdir(parents=True)
+    (keep / "keep").write_text("k")
+    r = _run_script(repo, env, tmp_path, "--version", bad, "--out", str(out))
+    assert r.returncode != 0
+    assert (keep / "keep").exists() and not calls.exists()
+
+
+@needs_sh
+def test_build_bundle_refuses_an_empty_out(tmp_path):
+    repo, env, calls = _sandbox(tmp_path)
+    r = _run_script(repo, env, tmp_path, "--version", "1.0.0", "--out", "")
+    assert r.returncode != 0 and not calls.exists()
+
+
+@needs_sh
+def test_build_bundle_without_installer_dockerfile_exits_2(tmp_path):
+    repo, env, calls = _sandbox(tmp_path)
+    (repo / "installer" / "Dockerfile").unlink()
+    r = _run_script(repo, env, tmp_path, "--version", "1.0.0", "--out", str(tmp_path / "out"))
+    assert r.returncode == 2 and not calls.exists()
+
+
+@needs_sh
+def test_failed_docker_save_leaves_no_manifest(tmp_path):
+    repo, env, calls = _sandbox(tmp_path)
+    stub = Path(env["PATH"].split(os.pathsep)[0]) if False else tmp_path / "bin" / "docker"
+    stub.write_text('#!/bin/sh\nif [ "$1" = save ]; then exit 1; fi\nexit 0\n')
+    out = tmp_path / "out"
+    r = _run_script(repo, env, tmp_path, "--version", "1.0.0", "--out", str(out))
+    assert r.returncode != 0
+    assert not (out / "adsiem-bundle-1.0.0" / "manifest.json").exists()
+
+
+def test_path_resolving_outside_is_refused_without_hashing(tmp_path, monkeypatch):
+    """Portable M1 check (real symlinks are unavailable on some hosts)."""
+    from adsiem_installer import bundle as bmod
+    b = _make_bundle(tmp_path / "b")
+    m = json.loads((b / "manifest.json").read_text())
+    m["files"].append({"path": "link/secret", "sha256": "0" * 64, "size": 1})
+    (b / "manifest.json").write_text(json.dumps(m))
+    real = Path.resolve
+    monkeypatch.setattr(Path, "resolve",
+                        lambda self, *a, **k: tmp_path / "outside" / "secret" if "link" in self.parts else real(self, *a, **k))
+    hashed = []
+    real_sha = bmod._sha256
+    monkeypatch.setattr(bmod, "_sha256", lambda p: hashed.append(p) or real_sha(p))
+    with pytest.raises(BundleError, match="outside"):
+        verify_manifest(b)
+    assert not any("link" in Path(p).parts for p in hashed)

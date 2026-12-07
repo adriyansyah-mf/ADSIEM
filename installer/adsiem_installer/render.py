@@ -92,6 +92,14 @@ def _compose_for(inv: Inventory, node: Node, optional: Iterable[str]) -> dict:
     return project
 
 
+def _use_bundle_images(project: dict, tag: str) -> None:
+    """Offline bundle: build-only services run the image the bundle loaded, never a build."""
+    for name, svc in project["services"].items():
+        if "build" in svc:
+            del svc["build"]
+            svc["image"] = f"adsiem-{name}:{tag}"
+
+
 def _env_for(inv: Inventory, node: Node, vault: Path, compose: dict) -> str:
     lines = [
         "# Rendered by adsiem installer. Secret values are filled in by the secrets step.",
@@ -129,11 +137,13 @@ def render(
     out: Path,
     *,
     optional: Iterable[str] = (),
+    bundle_tag: str | None = None,
 ) -> dict[str, Path]:
     """Write ``<out>/<node>/docker-compose.yml`` and ``.env`` for every node.
 
     ``optional`` names the opt-in app services (searxng, 9router) to include on
-    app nodes; both are off by default.
+    app nodes; both are off by default. ``bundle_tag`` (set when installing from an
+    offline bundle) swaps every ``build:`` for the bundle's adsiem-<service>:<tag> image.
     """
     errors = validate(inv)
     if errors:
@@ -148,6 +158,8 @@ def render(
         d = Path(out) / node.name
         d.mkdir(parents=True, exist_ok=True)
         compose = _compose_for(inv, node, optional)
+        if bundle_tag:
+            _use_bundle_images(compose, bundle_tag)
         (d / "docker-compose.yml").write_text(
             yaml.safe_dump(compose, sort_keys=False, width=1000), encoding="utf-8"
         )

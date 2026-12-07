@@ -25,6 +25,13 @@ if [ -z "$VERSION" ]; then
   echo "build-bundle: no version: pass --version or add a top-level VERSION file" >&2
   exit 2
 fi
+case "$VERSION" in
+  *[!A-Za-z0-9._-]*) echo "build-bundle: version must match [A-Za-z0-9._-]+" >&2; exit 2 ;;
+esac
+if [ -z "$OUT" ]; then
+  echo "build-bundle: --out must not be empty" >&2
+  exit 2
+fi
 if [ ! -f "$ROOT/installer/Dockerfile" ]; then
   echo "build-bundle: installer/Dockerfile not found" >&2
   exit 2
@@ -33,10 +40,8 @@ PY=python3
 "$PY" -c '' >/dev/null 2>&1 || PY=python
 
 DEST="$OUT/adsiem-bundle-$VERSION"
-rm -rf "$DEST"
-mkdir -p "$DEST/images"
 
-# Lines: "image<TAB>ref" or "build<TAB>tag<TAB>context<TAB>dockerfile" (build-only services).
+# Lines: "mount<TAB>path" (host-side bind-mount source), "image<TAB>ref" or "build<TAB>tag<TAB>context<TAB>dockerfile" (build-only services).
 PLAN=$(ROOT="$ROOT" VERSION="$VERSION" "$PY" - <<'PYEOF'
 import os, sys, yaml
 sys.stdout.reconfigure(newline="\n")
@@ -56,12 +61,56 @@ for f in files:
             b = svc["build"]
             ctx, df = (b, "Dockerfile") if isinstance(b, str) else (b.get("context", "."), b.get("dockerfile", "Dockerfile"))
             builds[name] = (f"adsiem-{name}:{ver}", ctx, df)
+mounts = []
+def add_mount(src):
+    if isinstance(src, str) and (src.startswith("./") or src.startswith("../")):
+        src = os.path.normpath(src).replace(os.sep, "/")
+        if src not in mounts:
+            mounts.append(src)
+for f in files:
+    p = os.path.join(root, f)
+    if not os.path.exists(p):
+        continue
+    for svc in ((yaml.safe_load(open(p)) or {}).get("services") or {}).values():
+        for v in svc.get("volumes") or []:
+            if isinstance(v, str):
+                if ":" in v:
+                    add_mount(v.split(":")[0])
+            elif isinstance(v, dict) and v.get("type") == "bind":
+                add_mount(v.get("source"))
+for m in mounts:
+    print(f"mount\t{m}")
 for i in images:
     print(f"image\t{i}")
 for t, c, d in builds.values():
     print(f"build\t{t}\t{c}\t{d}")
 PYEOF
 )
+
+# Bind-mount sources must exist in the repo. The three below are created at run time on the
+# host (GeoIP database, TLS certs, ACME webroot), so the bundle ships them empty.
+RUNTIME_DIRS="mmdb nginx/certs nginx/acme"
+MOUNTS=""
+TAB=$(printf '	')
+while IFS="$TAB" read -r kind a b c; do
+  [ "$kind" = mount ] || continue
+  case "$a" in
+    ..|../*|/*) echo "build-bundle: bind mount source outside the repo: $a" >&2; exit 2 ;;
+  esac
+  case " $RUNTIME_DIRS " in
+    *" $a "*) MOUNTS="$MOUNTS $a"; continue ;;
+  esac
+  if [ ! -e "$ROOT/$a" ]; then
+    echo "build-bundle: bind mount source not found in the repo: $a" >&2
+    exit 2
+  fi
+  MOUNTS="$MOUNTS $a"
+done <<EOF3
+$PLAN
+EOF3
+
+rm -rf "$DEST"
+mkdir -p "$DEST/images"
 
 TAGS=""
 TAB=$(printf '\t')
@@ -87,6 +136,15 @@ docker save -o "$DEST/images/images.tar" $TAGS
 cp -R "$ROOT/compose" "$DEST/compose"
 cp -R "$ROOT/rules" "$DEST/rules"
 cp -R "$ROOT/decoders" "$DEST/decoders"
+for m in $MOUNTS; do
+  [ -e "$DEST/$m" ] && continue
+  if [ -e "$ROOT/$m" ]; then
+    mkdir -p "$DEST/$(dirname "$m")"
+    cp -R "$ROOT/$m" "$DEST/$m"
+  else
+    mkdir -p "$DEST/$m"
+  fi
+done
 
 DEST="$DEST" VERSION="$VERSION" "$PY" - <<'PYEOF'
 import hashlib, json, os
