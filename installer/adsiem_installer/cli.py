@@ -98,6 +98,12 @@ def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None)
     inv = _load_valid(args.inventory)
     if name == "upgrade" and inv.topology != "scale":
         raise ValueError("upgrade needs topology scale")
+    if name == "install" and limit is None:
+        if inv.topology == "single":
+            raise ValueError("install is not for single; use docker compose -f docker-compose.yml "
+                             "-f docker-compose.prod.yml up -d")
+        if not getattr(args, "bundle", None):
+            raise ValueError("install needs --bundle <dir>")
     extra = {"inventory_file": str(Path(args.inventory).resolve()),
              "vault_dir": str(Path(args.vault).resolve())}
     tag = None

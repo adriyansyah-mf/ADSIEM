@@ -36,3 +36,8 @@ go.work.sum
 .playwright-mcp/
 # docker-compose backup service output (BACKUP_DIR)
 /backups/
+
+# Installer state (secrets, inventory, bundles)
+/vault/
+/inventory.yml
+/dist/

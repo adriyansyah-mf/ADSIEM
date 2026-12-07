@@ -37,3 +37,4 @@
     chdir: "{{ project_dir }}"
   loop: [es-users, minio-keys]
   changed_when: true
+  no_log: true  # minio-keys must never echo the service account keys into Ansible output

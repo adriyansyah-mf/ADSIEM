@@ -142,7 +142,7 @@ services:
         mc mb --ignore-existing adsiem/$$ARCHIVE_BUCKET;
         mc admin user svcacct info adsiem "$$ARCHIVE_S3_ACCESS_KEY" >/dev/null 2>&1
         || mc admin user svcacct add --access-key "$$ARCHIVE_S3_ACCESS_KEY"
-        --secret-key "$$ARCHIVE_S3_SECRET_KEY" adsiem "$$MINIO_ROOT_USER"
+        --secret-key "$$ARCHIVE_S3_SECRET_KEY" adsiem "$$MINIO_ROOT_USER" >/dev/null
     environment:
       DATA_HOST: ${DATA_HOST:?DATA_HOST is unset}
       ARCHIVE_BUCKET: adsiem-archive

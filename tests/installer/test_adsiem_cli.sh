@@ -23,10 +23,14 @@ W="$T/work"
 PRE="run --rm -v $W:/work -v /var/run/docker.sock:/var/run/docker.sock -w /work adsiem-installer:1.2.3"
 export ADSIEM_VERSION=1.2.3
 
-for sub in preflight install status; do
+for sub in preflight status; do
   rc=$(run "$ADSIEM" $sub); check "$sub rc" 0 "$rc"
   check "$sub argv" "$PRE $sub" "$(cat "$T/calls")"
 done
+rc=$(run "$ADSIEM" install); check "install without bundle" 2 "$rc"
+mkdir -p "$W/b0"
+rc=$(run "$ADSIEM" install --bundle b0); check "install bundle rc" 0 "$rc"
+check "install bundle argv" "$PRE install --bundle b0" "$(cat "$T/calls")"
 rc=$(run "$ADSIEM" add-node node2 192.0.2.21); check "add-node rc" 0 "$rc"
 check "add-node argv" "$PRE add-node node2 192.0.2.21" "$(cat "$T/calls")"
 rc=$(run "$ADSIEM" add-node node2); check "add-node missing arg" 2 "$rc"

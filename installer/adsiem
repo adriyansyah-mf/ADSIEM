@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ADSIEM installer entrypoint: dispatch to the installer image; `init` prompts on the host.
-# Usage: adsiem init | preflight | install | status | add-node <name> <address> [--bundle <dir>] | upgrade <bundle-dir> [--restart-data]
+# Usage: adsiem init | preflight | install --bundle <dir> | status | add-node <name> <address> [--bundle <dir>] | upgrade <bundle-dir> [--restart-data]
 # Runs in the current directory: inventory.yml and vault/ live there (mounted at /work).
 set -euo pipefail
 
@@ -14,7 +14,7 @@ fi
 [ -n "$version" ] || die "no version: set ADSIEM_VERSION or put a VERSION file next to this script"
 
 cmd=${1:-}
-[ -n "$cmd" ] || die "usage: adsiem init|preflight|install|status|add-node <name> <address>|upgrade <bundle-dir>"
+[ -n "$cmd" ] || die "usage: adsiem init|preflight|install --bundle <dir>|status|add-node <name> <address>|upgrade <bundle-dir>"
 shift
 
 container() {
@@ -70,7 +70,10 @@ init() {
 
 case "$cmd" in
   init) init ;;
-  preflight|install|status) container "$cmd" "$@" ;;
+  install)
+    [ $# -eq 2 ] && [ "$1" = "--bundle" ] && [ -n "$2" ] || die "install needs --bundle <dir>"
+    container install "$@" ;;
+  preflight|status) container "$cmd" "$@" ;;
   add-node)
     usage="usage: adsiem add-node <name> <address> [--bundle <dir>]"
     [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = "--bundle" ] && [ -n "$4" ]; } || die "$usage"

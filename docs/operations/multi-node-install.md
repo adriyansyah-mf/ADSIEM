@@ -78,6 +78,17 @@ Get the image before the first command, either from a bundle:
 docker load -i <bundle-dir>/images/images.tar
 ```
 
+Before you run `docker load`, check the tarball against the manifest:
+
+```bash
+sha256sum <bundle-dir>/images/images.tar
+grep -A3 '"images/images.tar"' <bundle-dir>/manifest.json   # the "sha256" value must match
+```
+
+The manifest is unsigned: it catches corruption, not tampering, because anyone who
+can change the bundle can change the manifest too. Take the bundle from a source you
+trust.
+
 or by building it from the repo root:
 
 ```bash
@@ -93,9 +104,9 @@ wrapper checks this for `add-node` only; for `install` and `upgrade` it is on yo
 |---------|--------------|
 | `installer/adsiem init` | Asks for topology, SSH user and nodes, writes `inventory.yml`, and creates `vault/` (secrets, private CA, one TLS certificate per node). Refuses to overwrite an existing `inventory.yml`. |
 | `installer/adsiem preflight` | Checks every node, see below. Makes no persistent changes. |
-| `installer/adsiem install [--bundle <dir>]` | Preflight, render, data node, app nodes, status. With `--bundle` the images are loaded from the verified bundle instead of pulled. |
+| `installer/adsiem install --bundle <dir>` | Scale only. Preflight, render, data node, app nodes, status, with the images loaded from the verified bundle. `install needs --bundle <dir>`: without it, it refuses. It also refuses `single`; a single server is not installed with the installer (see the top of this page). |
 | `installer/adsiem status` | Per-service state and health on every node, and the dashboard address. |
-| `installer/adsiem add-node <name> <address> [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install`. |
+| `installer/adsiem add-node <name> <address> [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install --bundle <dir>`. |
 | `installer/adsiem upgrade <bundle-dir> [--restart-data]` | Rolling upgrade from a verified bundle (scale only). See below. |
 
 The installer image also has `validate` (inventory rules only), `render` and
@@ -170,6 +181,8 @@ from then on `add-node` requires `--bundle`, so every node runs the same build.
   private and back it up; losing the CA key means reissuing every node certificate.
 - Rendered output (compose and `.env` per node) holds secrets; it is written to a
   scratch directory on the controller and cleared at the start of each run.
+- Redis has a password only, with no TLS (`rediss` is not wired): app-to-Redis traffic
+  is not encrypted. Keep the data network private.
 - Agents reach the dashboard and ingest endpoints over HTTPS on an app node, as in single.
 
 ## Known limits
@@ -181,6 +194,10 @@ from then on `add-node` requires `--bundle`, so every node runs the same build.
 - App code does not yet use the ES CA or credentials. This is an open blocker: until it
   is fixed, a scale install with Elasticsearch authentication on will not have the app
   talking to Elasticsearch correctly.
+- `backup-upload` does not run on scale app nodes (its profile is `s3-backup`), so no
+  backup dumps reach MinIO on scale.
+- The MinIO service account the app uses inherits the root policy (no narrower policy).
+- The Elasticsearch client role covers the index pattern `*`.
 - Migrations run from server-api startup (first app node during upgrade); there is no
   separate migration step.
 - Upgrade does not redeploy data-node config or the rendered compose (see Upgrade).

@@ -18,6 +18,9 @@ def write_inv(tmp_path, data):
     return p
 
 
+SCALE = {"topology": "scale", "nodes": [
+    {"name": "node1", "address": "192.0.2.10", "roles": ["data"]},
+    {"name": "node2", "address": "192.0.2.11", "roles": ["app"]}]}
 GOOD = {"topology": "single", "nodes": [{"name": "node1", "address": "192.0.2.10"}]}
 
 
@@ -135,7 +138,7 @@ def _bundle(tmp_path, tamper=False):
 def test_install_bundle_tampered_refuses_before_ansible(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
-    inv = write_inv(tmp_path, GOOD)
+    inv = write_inv(tmp_path, SCALE)
     rc = cli_mod.main(["install", "--inventory", str(inv), "--vault", str(tmp_path / "v"),
                        "--bundle", str(_bundle(tmp_path, tamper=True))])
     assert rc == 1 and not calls
@@ -144,7 +147,7 @@ def test_install_bundle_tampered_refuses_before_ansible(tmp_path, monkeypatch):
 def test_install_bundle_passes_tag(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a[0]) or 0)
-    inv = write_inv(tmp_path, GOOD)
+    inv = write_inv(tmp_path, SCALE)
     rc = cli_mod.main(["install", "--inventory", str(inv), "--vault", str(tmp_path / "v"),
                        "--bundle", str(_bundle(tmp_path))])
     assert rc == 0
@@ -163,3 +166,44 @@ def test_render_refuses_nonempty_out(tmp_path):
 
 def test_site_clears_render_dir():
     assert "state: absent" in (ROOT / "installer" / "ansible" / "site.yml").read_text()
+
+
+# ---- final review ----
+def test_install_requires_bundle(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
+    inv = write_inv(tmp_path, SCALE)
+    rc = cli_mod.main(["install", "--inventory", str(inv), "--vault", str(tmp_path / "v")])
+    assert rc == 1 and not calls
+    assert "install needs --bundle <dir>" in capsys.readouterr().err
+
+
+def test_install_refuses_single(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
+    inv = write_inv(tmp_path, GOOD)
+    rc = cli_mod.main(["install", "--inventory", str(inv), "--vault", str(tmp_path / "v"),
+                       "--bundle", str(_bundle(tmp_path))])
+    assert rc == 1 and not calls
+    assert ("install is not for single; use docker compose -f docker-compose.yml "
+            "-f docker-compose.prod.yml up -d") in capsys.readouterr().err
+
+
+def test_gitignore_has_installer_state():
+    lines = (ROOT / ".gitignore").read_text().splitlines()
+    for entry in ("/vault/", "/inventory.yml", "/dist/"):
+        assert entry in lines
+
+
+def test_minio_keys_never_prints_keys():
+    t = (ROOT / "compose" / "role-data.yml").read_text()
+    assert 'adsiem "$$MINIO_ROOT_USER" >/dev/null' in t
+    task = (ROOT / "installer" / "ansible" / "roles" / "data" / "tasks" / "main.yml").read_text()
+    assert "no_log:" in task.split("one-shot setup jobs")[1]
+
+
+def test_doc_final_review_items():
+    d = (ROOT / "docs" / "operations" / "multi-node-install.md").read_text()
+    for needle in ("sha256sum", "unsigned", "Redis", "no TLS", "s3-backup", "root policy",
+                   "index pattern", "install needs --bundle"):
+        assert needle in d, needle
