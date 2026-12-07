@@ -27,7 +27,7 @@
       changed_when: false
       until: >-
         ps.stdout | trim != '' and
-        (ps.stdout.splitlines() | map('from_json') | map(attribute='Health', default='') | list) == ['healthy']
+        (ps.stdout.splitlines() | map('from_json') | map(attribute='Health', default='') | list | unique | list) == ['healthy']
       retries: 60
       delay: 5
 

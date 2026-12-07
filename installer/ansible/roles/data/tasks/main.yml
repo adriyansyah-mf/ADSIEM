@@ -1,0 +1,39 @@
+---
+- name: Node paths
+  ansible.builtin.set_fact:
+    project_dir: /opt/adsiem
+    tls_dir: /etc/adsiem/tls
+    stores: [postgres, redis, elasticsearch, minio]
+
+- name: Deploy project, secrets env and CA
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/deploy.yml"
+
+- name: Copy node certificate
+  ansible.builtin.copy:
+    src: "{{ vault_dir }}/nodes/{{ node_name }}/tls.crt"
+    dest: "{{ tls_dir }}/tls.crt"
+    mode: "0644"
+
+# One file, three readers: Elasticsearch runs as uid 1000 and refuses nothing here but needs
+# to read it; postgres and minio read it as root (their wrapper / root user), which ignores mode.
+- name: Copy Elasticsearch tls.key (uid 1000, mode 0400)
+  ansible.builtin.copy:
+    src: "{{ vault_dir }}/nodes/{{ node_name }}/tls.key"
+    dest: "{{ tls_dir }}/tls.key"
+    owner: "1000"
+    group: "0"
+    mode: "0400"
+  no_log: true
+
+- name: Start each data store and wait for health
+  ansible.builtin.include_tasks: store.yml
+  loop: "{{ stores }}"
+  loop_control: {loop_var: store}
+
+# One-shot jobs: run in the foreground and fail the play on a non-zero exit.
+- name: Run the one-shot setup jobs (es-users, minio-keys) and require exit 0
+  ansible.builtin.command:
+    cmd: "docker compose run --rm {{ item }}"
+    chdir: "{{ project_dir }}"
+  loop: [es-users, minio-keys]
+  changed_when: true

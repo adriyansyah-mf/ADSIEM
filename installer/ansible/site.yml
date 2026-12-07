@@ -3,6 +3,7 @@
 #   inventory_file  path to the ADSIEM inventory yaml (topology, nodes)
 #   vault_dir       controller path of the vault (secrets.env, ca.crt, nodes/<name>/tls.*)
 #   bundle_dir      controller path of the verified bundle (offline install)
+#   render_dir      controller scratch dir for rendered output (default /tmp/adsiem-render)
 #   bundle_tag      bundle version tag; reaches render() as --bundle-tag
 # Ansible groups: data, app (one host per node, vars: node_name, ansible_host).
 - name: Preflight
@@ -34,6 +35,7 @@
 
 - name: App nodes
   hosts: app
+  any_errors_fatal: true
   become: true
   gather_facts: false
   roles:

@@ -127,7 +127,7 @@ done <<EOF2
 $PLAN
 EOF2
 
-docker build -t "adsiem-installer:$VERSION" -f "$ROOT/installer/Dockerfile" "$ROOT/installer"
+docker build -t "adsiem-installer:$VERSION" -f "$ROOT/installer/Dockerfile" "$ROOT"
 TAGS="$TAGS adsiem-installer:$VERSION"
 
 # shellcheck disable=SC2086

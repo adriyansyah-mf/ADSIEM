@@ -11,7 +11,7 @@ node_modules/
 # Env and local data
 .env
 .superpowers/
-data/
+/data/
 ad-agentic-dashboard.html
 .codex
 prompt.md

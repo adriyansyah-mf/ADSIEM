@@ -10,6 +10,12 @@
   changed_when: true
   when: bundle_dir is defined
 
+- name: Docker starts at boot and is running
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+
 - name: Copy the image tarball
   ansible.builtin.copy:
     src: "{{ bundle_dir }}/images/images.tar"

@@ -89,3 +89,50 @@ def test_dockerfile():
     assert "ARG ADSIEM_VERSION" in d
     assert 'ENTRYPOINT ["python", "-m", "adsiem_installer.cli"]' in d
     assert "ansible-core==" in (ANS.parent / "requirements.txt").read_text(encoding="utf-8")
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def test_data_role_not_ignored_and_tracked():
+    r = subprocess.run(["git", "check-ignore", "-v", "installer/ansible/roles/data/tasks/main.yml"],
+                       cwd=REPO, capture_output=True, text=True)
+    assert r.stdout.strip() == "", r.stdout
+    assert re.search(r"^/data/$", (REPO / ".gitignore").read_text(), re.M)
+
+
+def test_waits_use_unique_health():
+    for p in (("roles", "data", "tasks", "store.yml"), ("roles", "app", "tasks", "main.yml")):
+        assert "unique | list) == ['healthy']" in _text(*p)
+
+
+def test_compose_221_required():
+    assert "version('2.21', '<')" in _text("roles", "preflight", "tasks", "main.yml")
+
+
+def test_oneshots_checked():
+    t = _text("roles", "data", "tasks", "main.yml")
+    assert "docker compose run --rm" in t and "es-users" in t and "minio-keys" in t
+
+
+def test_docker_enabled_at_boot():
+    t = _text("tasks", "deploy.yml")
+    assert "name: docker" in t and "enabled: true" in t and t.index("enabled: true") < t.index("docker load")
+
+
+def test_probe_uses_used_ports_and_ansible_port():
+    t = _text("roles", "preflight", "tasks", "main.yml")
+    assert "[5432, 6379, 9200, 9000]" in t and "[80, 443]" in t and "ansible_port" in t
+    assert "failed_when: false" in t  # ICMP is a warning only
+
+
+def test_dockerfile_copies_compose_and_context_is_root():
+    d = (ANS.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY compose /compose" in d and "COPY installer/adsiem_installer" in d
+    b = (REPO / "scripts" / "build-bundle.sh").read_text(encoding="utf-8")
+    assert '"$ROOT"\n' in b.split("docker build -t \"adsiem-installer")[1].split("\n")[0] + "\n"
+
+
+def test_render_dir_default_and_fatal_app_play():
+    assert "render_dir" in (ANS / "group_vars" / "all.yml").read_text()
+    assert "any_errors_fatal: true" in _text("site.yml")
