@@ -7,12 +7,12 @@ from adsiem_installer.inventory import Inventory, Node, validate
 from adsiem_installer.render import render
 
 GOLDEN = Path(__file__).parent / "golden" / "single-services.yml"
-DATA_SET = {"postgres", "redis", "elasticsearch", "minio"}
+DATA_SET = {"postgres", "redis", "elasticsearch", "minio", "es-users", "minio-keys"}
 APP_SET = {
     "nginx", "dashboard", "server-api", "worker", "syslog-receiver",
     "netflow-collector", "geoip-init", "package-builder", "backup-upload",
 }
-ONE_SHOT = {"geoip-init", "package-builder"}  # restart "no": others wait on service_completed_successfully
+ONE_SHOT = {"geoip-init", "package-builder", "es-users", "minio-keys"}  # restart "no": others wait on service_completed_successfully
 
 
 def single_inv():
@@ -119,7 +119,7 @@ def test_scale_env_uses_data_node_address(tmp_path):
         env = env_file(out[name])
         assert env["DATABASE_HOSTS"] == "192.0.2.10:5432"
         assert env["REDIS_URL"].startswith("redis://192.0.2.10:6379")
-        assert env["ELASTICSEARCH_HOSTS"] == "http://192.0.2.10:9200"
+        assert env["ELASTICSEARCH_HOSTS"] == "https://192.0.2.10:9200"
         assert env["ARCHIVE_STORE"] == "s3"
         assert "192.0.2.10" in env["ARCHIVE_S3_ENDPOINT"]
     assert env_file(out["node1"])["ARCHIVE_STORE"] == "s3"

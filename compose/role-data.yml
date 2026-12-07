@@ -1,34 +1,157 @@
 # scale, data role: the stores the app nodes connect to. Ports are published
-# because the app services live on other hosts.
+# because the app services live on other hosts. Every store needs a secret and
+# TLS here. Secret references use ${VAR:?msg} with no default, so an unfilled .env
+# stops `docker compose up` instead of starting with a guessable password.
+#
+# Mounts (appended to the base mounts): ${ADSIEM_TLS_DIR} is this node's vault
+# directory (tls.crt, tls.key), ${ADSIEM_CA_FILE} the private CA certificate.
 x-adsiem:
-  services: [postgres, redis, elasticsearch, minio]
+  services: [postgres, redis, elasticsearch, es-users, minio, minio-keys]
 services:
   postgres:
+    # Copy the key to a postgres-owned 0600 file first: the server refuses a
+    # key that is group/world readable or owned by another user.
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /run/pg-tls
+        && install -m 0600 -o postgres -g postgres /tls-src/tls.key /run/pg-tls/tls.key
+        && install -m 0644 -o postgres -g postgres /tls-src/tls.crt /run/pg-tls/tls.crt
+        && install -m 0644 -o postgres -g postgres /tls-src/ca.crt /run/pg-tls/ca.crt
+        && exec docker-entrypoint.sh postgres
+        -c ssl=on
+        -c ssl_cert_file=/run/pg-tls/tls.crt
+        -c ssl_key_file=/run/pg-tls/tls.key
+        -c ssl_ca_file=/run/pg-tls/ca.crt
+        -c hba_file=/etc/postgresql/pg_hba.conf
+        -c password_encryption=scram-sha-256
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty; run the secrets step}
+    volumes:
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.crt:/tls-src/tls.crt:ro
+      - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.key:/tls-src/tls.key:ro
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/tls-src/ca.crt:ro
     ports:
       - "5432:5432"
   redis:
+    command:
+      - sh
+      - -c
+      - exec sh /usr/local/bin/redis-start.sh --requirepass "$$REDIS_PASSWORD"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is empty; run the secrets step}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is empty; run the secrets step}
     ports:
       - "6379:6379"
   elasticsearch:
+    environment:
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.key: /usr/share/elasticsearch/config/certs/tls.key
+      xpack.security.http.ssl.certificate: /usr/share/elasticsearch/config/certs/tls.crt
+      xpack.security.http.ssl.certificate_authorities: /usr/share/elasticsearch/config/certs/ca.crt
+      xpack.security.transport.ssl.enabled: "true"
+      xpack.security.transport.ssl.verification_mode: certificate
+      xpack.security.transport.ssl.key: /usr/share/elasticsearch/config/certs/tls.key
+      xpack.security.transport.ssl.certificate: /usr/share/elasticsearch/config/certs/tls.crt
+      xpack.security.transport.ssl.certificate_authorities: /usr/share/elasticsearch/config/certs/ca.crt
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?ELASTIC_PASSWORD is empty; run the secrets step}
+      ADSIEM_NODE: ${ADSIEM_NODE:?ADSIEM_NODE is unset}
+    volumes:
+      - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.crt:/usr/share/elasticsearch/config/certs/tls.crt:ro
+      - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.key:/usr/share/elasticsearch/config/certs/tls.key:ro
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/usr/share/elasticsearch/config/certs/ca.crt:ro
+    healthcheck:
+      # the certificate names the node, not localhost: resolve the node name locally
+      test:
+        - CMD-SHELL
+        - >-
+          curl -sf --cacert /usr/share/elasticsearch/config/certs/ca.crt
+          --resolve "$$ADSIEM_NODE:9200:127.0.0.1" -u "elastic:$$ELASTIC_PASSWORD"
+          "https://$$ADSIEM_NODE:9200/_cluster/health" || exit 1
     ports:
       - "9200:9200"
+  # One-shot: the per-client Elasticsearch accounts (server-api, worker). The
+  # elastic superuser is used only here, never by an app.
+  es-users:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        set -e;
+        c="curl -sf --cacert /certs/ca.crt --connect-to $$ADSIEM_NODE:9200:elasticsearch:9200 -u elastic:$$ELASTIC_PASSWORD -H Content-Type:application/json";
+        $$c -X PUT "https://$$ADSIEM_NODE:9200/_security/role/adsiem_client"
+        -d '{"cluster":["monitor","manage_index_templates"],"indices":[{"names":["*"],"privileges":["read","write","create_index","view_index_metadata"]}]}';
+        $$c -X PUT "https://$$ADSIEM_NODE:9200/_security/user/server-api"
+        -d "{\"password\":\"$$ES_SERVER_API_PASSWORD\",\"roles\":[\"adsiem_client\"]}";
+        $$c -X PUT "https://$$ADSIEM_NODE:9200/_security/user/worker"
+        -d "{\"password\":\"$$ES_WORKER_PASSWORD\",\"roles\":[\"adsiem_client\"]}"
+    environment:
+      ADSIEM_NODE: ${ADSIEM_NODE:?ADSIEM_NODE is unset}
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?ELASTIC_PASSWORD is empty; run the secrets step}
+      ES_SERVER_API_PASSWORD: ${ES_SERVER_API_PASSWORD:?ES_SERVER_API_PASSWORD is empty; run the secrets step}
+      ES_WORKER_PASSWORD: ${ES_WORKER_PASSWORD:?ES_WORKER_PASSWORD is empty; run the secrets step}
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/certs/ca.crt:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - siem-net
   minio:
     image: minio/minio:RELEASE.2024-10-13T13-34-11Z
     restart: unless-stopped
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is empty; run the secrets step}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is empty; run the secrets step}
+      MINIO_SERVER_URL: https://${DATA_HOST:?DATA_HOST is unset}:9000
     volumes:
       - minio_data:/data
+      - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.crt:/root/.minio/certs/public.crt:ro
+      - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.key:/root/.minio/certs/private.key:ro
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/root/.minio/certs/CAs/ca.crt:ro
     ports:
       - "9000:9000"
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "mc", "--insecure", "ready", "local"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 10s
+    networks:
+      - siem-net
+  # One-shot: the archive bucket and the access key the app nodes use, so apps
+  # never hold the MinIO root credentials.
+  minio-keys:
+    image: minio/mc:RELEASE.2024-10-08T09-37-26Z
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        set -e;
+        mc alias set adsiem "https://$$DATA_HOST:9000" "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD";
+        mc mb --ignore-existing adsiem/$$ARCHIVE_BUCKET;
+        mc admin user svcacct info adsiem "$$ARCHIVE_S3_ACCESS_KEY" >/dev/null 2>&1
+        || mc admin user svcacct add --access-key "$$ARCHIVE_S3_ACCESS_KEY"
+        --secret-key "$$ARCHIVE_S3_SECRET_KEY" adsiem "$$MINIO_ROOT_USER"
+    environment:
+      DATA_HOST: ${DATA_HOST:?DATA_HOST is unset}
+      ARCHIVE_BUCKET: adsiem-archive
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is empty; run the secrets step}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is empty; run the secrets step}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:?ARCHIVE_S3_ACCESS_KEY is empty; run the secrets step}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:?ARCHIVE_S3_SECRET_KEY is empty; run the secrets step}
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/root/.mc/certs/CAs/ca.crt:ro
+    depends_on:
+      minio:
+        condition: service_healthy
     networks:
       - siem-net
 volumes:

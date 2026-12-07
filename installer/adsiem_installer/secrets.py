@@ -30,6 +30,11 @@ SECRET_NAMES = (
     "ARCHIVE_S3_SECRET_KEY",
     "JWT_SECRET",
     "AGENT_ENROLLMENT_TOKEN",
+    # opt-in app services (searxng, 9router): no shipped default is allowed on scale
+    "SEARXNG_SECRET",
+    "NINEROUTER_JWT_SECRET",
+    "NINEROUTER_INITIAL_PASSWORD",
+    "NINEROUTER_API_KEY_SECRET",
 )
 _CA_DAYS = 3650
 _NODE_DAYS = 825

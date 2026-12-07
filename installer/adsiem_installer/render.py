@@ -17,6 +17,7 @@ from typing import Iterable
 import yaml
 
 from .inventory import Inventory, Node, validate
+from .secrets import SECRET_NAMES
 
 COMPOSE_DIR = Path(__file__).resolve().parents[2] / "compose"
 OPTIONAL_APP_SERVICES = ("searxng", "9router")
@@ -26,14 +27,17 @@ META_KEY = "x-adsiem"
 
 
 def _merge(base: dict, over: dict) -> dict:
-    """Deep merge; dicts merge, anything else (lists included) is replaced.
-    A None in the overlay deletes the key."""
+    """Deep merge; dicts merge, anything else is replaced, except that lists under a
+    ``volumes`` key are appended (so an overlay adds a mount without restating the
+    base mounts). A None in the overlay deletes the key."""
     out = copy.deepcopy(base)
     for key, val in over.items():
         if val is None:
             out.pop(key, None)
         elif isinstance(val, dict) and isinstance(out.get(key), dict):
             out[key] = _merge(out[key], val)
+        elif key == "volumes" and isinstance(val, list) and isinstance(out.get(key), list):
+            out[key] = out[key] + [v for v in copy.deepcopy(val) if v not in out[key]]
         else:
             out[key] = copy.deepcopy(val)
     return out
@@ -100,19 +104,20 @@ def _env_for(inv: Inventory, node: Node, vault: Path) -> str:
             f"DATABASE_HOSTS={data}:{PG_PORT}",
             f"DATABASE_HOST={data}",
             f"REDIS_URL=redis://{data}:{REDIS_PORT}/0",
-            f"ELASTICSEARCH_URL=http://{data}:{ES_PORT}",
-            f"ELASTICSEARCH_HOSTS=http://{data}:{ES_PORT}",
+            f"DATA_HOST={data}",
+            f"ELASTICSEARCH_URL=https://{data}:{ES_PORT}",
+            f"ELASTICSEARCH_HOSTS=https://{data}:{ES_PORT}",
             "ARCHIVE_STORE=s3",
             "ARCHIVE_BACKEND=s3",
-            f"ARCHIVE_S3_ENDPOINT=http://{data}:{S3_PORT}",
+            f"ARCHIVE_S3_ENDPOINT=https://{data}:{S3_PORT}",
             f"ARCHIVE_S3_BUCKET={ARCHIVE_BUCKET}",
             "ARCHIVE_S3_ACCESS_KEY=",
             "ARCHIVE_S3_SECRET_KEY=",
-            "POSTGRES_PASSWORD=",
-            "JWT_SECRET=",
+            f"ADSIEM_TLS_DIR={(vault / 'nodes' / node.name).as_posix()}",
+            f"ADSIEM_CA_FILE={(vault / 'ca' / 'ca.crt').as_posix()}",
         ]
-        if "data" in node.roles:
-            lines += ["MINIO_ROOT_USER=", "MINIO_ROOT_PASSWORD="]
+        # Empty placeholders; the secrets step fills them from the vault.
+        lines += [f"{n}=" for n in SECRET_NAMES if n not in ("ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY")]
     return "\n".join(lines) + "\n"
 
 
