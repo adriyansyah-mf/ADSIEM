@@ -44,7 +44,7 @@ def test_migrations_only_on_first_app_node_before_restart():
 
 def test_data_play_conditional_on_image_change():
     t = UP.read_text()
-    assert re.search(r"when: data_images_changed", t)
+    assert "data_images_changed | bool" in t
     assert t.index("Data node") < t.index("App nodes")
     names = [p["name"].lower() for p in plays()]
     assert [n for n in names if "data" in n or "app" in n][:2] == [
@@ -70,10 +70,54 @@ def test_upgrade_verifies_bundle_before_runner(tmp_path, monkeypatch):
 def test_upgrade_runs_upgrade_playbook_with_tag(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a[0]) or 0)
-    inv = write_inv(tmp_path, GOOD)
+    inv = _scale_inv(tmp_path)
     rc = cli_mod.main(["upgrade", str(_bundle(tmp_path)),
                        "--inventory", str(inv), "--vault", str(tmp_path / "v")])
     assert rc == 0
     argv = calls[0]
     assert argv[-1].endswith("upgrade.yml")
     assert json.loads(argv[argv.index("-e") + 1])["bundle_tag"] == "1.2.3"
+
+
+# ---- review round 1 ----
+def _scale_inv(tmp_path):
+    return write_inv(tmp_path, {"topology": "scale", "nodes": [
+        {"name": "node1", "address": "192.0.2.10", "roles": ["data"]},
+        {"name": "node2", "address": "192.0.2.11", "roles": ["app"]}]})
+
+
+def test_data_restart_requires_restart_data_var():
+    t = UP.read_text()
+    assert re.search(r"when: \(?restart_data \| default\(false\) \| bool\)? and data_images_changed \| bool", t) \
+        or re.search(r"restart_data \| default\(false\) \| bool", t)
+    assert "data stores not restarted; use --restart-data to apply store image changes" in t
+
+
+def test_upgrade_default_does_not_pass_restart_data(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a[0]) or 0)
+    inv = _scale_inv(tmp_path)
+    assert cli_mod.main(["upgrade", str(_bundle(tmp_path)), "--inventory", str(inv),
+                         "--vault", str(tmp_path / "v")]) == 0
+    extra = json.loads(calls[0][calls[0].index("-e") + 1])
+    assert extra.get("restart_data") is not True
+
+
+def test_upgrade_flag_passes_restart_data(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a[0]) or 0)
+    inv = _scale_inv(tmp_path)
+    assert cli_mod.main(["upgrade", str(_bundle(tmp_path)), "--restart-data", "--inventory", str(inv),
+                         "--vault", str(tmp_path / "v")]) == 0
+    extra = json.loads(calls[0][calls[0].index("-e") + 1])
+    assert extra["restart_data"] is True
+
+
+def test_upgrade_refuses_single(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
+    inv = write_inv(tmp_path, GOOD)
+    rc = cli_mod.main(["upgrade", str(_bundle(tmp_path)), "--inventory", str(inv),
+                       "--vault", str(tmp_path / "v")])
+    assert rc == 1 and not calls
+    assert "upgrade needs topology scale" in capsys.readouterr().err

@@ -34,6 +34,7 @@ class Inventory:
     ssh_user: str | None = None
     ssh_key: str | None = None
     storage: dict = field(default_factory=dict)
+    bundle_tag: str | None = None
     warnings: list[str] = field(default_factory=list)
     load_errors: list[str] = field(default_factory=list)
 
@@ -88,6 +89,7 @@ def load_inventory(path: str) -> Inventory:
         ssh_user=raw.get("ssh_user"),
         ssh_key=raw.get("ssh_key"),
         storage=raw.get("storage") or {},
+        bundle_tag=None if raw.get("bundle_tag") is None else str(raw["bundle_tag"]),
         warnings=warnings,
         load_errors=load_errors,
     )
@@ -165,7 +167,7 @@ def add_app_node(inv: Inventory, name: str, address: str,
         topology=inv.topology,
         nodes=[*inv.nodes, Node(name=name, address=address, roles=frozenset({"app"}))],
         domain=inv.domain, vip=inv.vip, ssh_user=inv.ssh_user, ssh_key=inv.ssh_key,
-        storage=dict(inv.storage), warnings=list(inv.warnings), load_errors=list(inv.load_errors),
+        storage=dict(inv.storage), bundle_tag=inv.bundle_tag, warnings=list(inv.warnings), load_errors=list(inv.load_errors),
     )
     errors = validate(new)
     if errors:

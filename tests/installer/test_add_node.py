@@ -97,3 +97,86 @@ def test_cli_add_node_limits_playbook_to_new_host(tmp_path, monkeypatch):
     assert argv[argv.index("--limit") + 1] == "node3,localhost"
     assert argv[-1].endswith("site.yml")
     assert "node3" in p.read_text()
+
+
+# ---- review round 1 ----
+import json
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+from test_cli import _bundle
+
+
+def _scale_file(tmp_path, **extra):
+    p = tmp_path / "inventory.yml"
+    p.write_text(yaml.safe_dump({"topology": "scale", **extra, "nodes": [
+        {"name": "node1", "address": "192.0.2.10", "roles": ["data"]},
+        {"name": "node2", "address": "192.0.2.11", "roles": ["app"]}]}))
+    return p
+
+
+def test_add_node_requires_bundle_when_cluster_installed_from_bundle(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
+    p = _scale_file(tmp_path, bundle_tag="1.2.3")
+    rc = cli_mod.main(["add-node", "node3", "192.0.2.12", "--inventory", str(p),
+                       "--vault", str(tmp_path / "v")])
+    assert rc == 1 and not calls and "node3" not in p.read_text()
+
+
+def test_add_node_requires_bundle_message(tmp_path, capsys):
+    p = _scale_file(tmp_path, bundle_tag="1.2.3")
+    cli_mod.main(["add-node", "node3", "192.0.2.12", "--inventory", str(p), "--vault", str(tmp_path / "v")])
+    assert "add-node needs --bundle <dir> (this cluster was installed from bundle 1.2.3)" in capsys.readouterr().err
+
+
+def test_add_node_with_bundle_passes_it_to_playbook(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a[0]) or 0)
+    p = _scale_file(tmp_path, bundle_tag="1.2.3")
+    rc = cli_mod.main(["add-node", "node3", "192.0.2.12", "--inventory", str(p),
+                       "--vault", str(tmp_path / "v"), "--bundle", str(_bundle(tmp_path))])
+    assert rc == 0
+    argv = calls[0]
+    assert json.loads(argv[argv.index("-e") + 1])["bundle_tag"] == "1.2.3"
+
+
+def test_add_node_tampered_bundle_records_nothing(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: calls.append(a) or 0)
+    p = _scale_file(tmp_path, bundle_tag="1.2.3")
+    rc = cli_mod.main(["add-node", "node3", "192.0.2.12", "--inventory", str(p),
+                       "--vault", str(tmp_path / "v"), "--bundle", str(_bundle(tmp_path, tamper=True))])
+    assert rc == 1 and not calls and "node3" not in p.read_text()
+    assert not (tmp_path / "v" / "nodes" / "node3").exists()
+
+
+def test_add_node_failure_prints_recovery(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: 4)
+    p = _scale_file(tmp_path)
+    rc = cli_mod.main(["add-node", "node3", "192.0.2.12", "--inventory", str(p),
+                       "--vault", str(tmp_path / "v")])
+    err = capsys.readouterr().err
+    assert rc == 4
+    assert "node node3 is recorded in inventory.yml; finish with: ./adsiem install" in err
+    assert "--bundle" not in err
+
+
+def test_add_node_failure_recovery_mentions_bundle(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: 4)
+    p = _scale_file(tmp_path, bundle_tag="1.2.3")
+    b = _bundle(tmp_path)
+    rc = cli_mod.main(["add-node", "node3", "192.0.2.12", "--inventory", str(p),
+                       "--vault", str(tmp_path / "v"), "--bundle", str(b)])
+    assert rc == 4
+    assert "finish with: ./adsiem install --bundle <dir>" in capsys.readouterr().err
+
+
+def test_install_with_bundle_records_tag(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_mod.subprocess, "call", lambda *a, **k: 0)
+    p = _scale_file(tmp_path)
+    rc = cli_mod.main(["install", "--inventory", str(p), "--vault", str(tmp_path / "v"),
+                       "--bundle", str(_bundle(tmp_path))])
+    assert rc == 0
+    assert yaml.safe_load(p.read_text())["bundle_tag"] == "1.2.3"

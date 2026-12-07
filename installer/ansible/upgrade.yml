@@ -2,8 +2,9 @@
 # Rolling upgrade (scale; also works for single). Run by `adsiem upgrade <bundle-dir>` after the
 # CLI has verified the bundle. Extra vars as for site.yml, bundle_dir and bundle_tag always set.
 #   1. render on the controller
-#   2. data node: images are loaded only. The stores are restarted (one at a time) only if an
-#      image id changed; otherwise the data node is never restarted.
+#   2. data node: images are loaded only. The stores are recreated (one at a time) only when an
+#      image id changed AND the operator passed --restart-data (restart_data=true). Upgrade does
+#      not redeploy the data node's config or rendered compose; it only loads images.
 #   3. app nodes one at a time (serial: 1). Each waits for all its services to be healthy before
 #      the next host starts. The first app node starts server-api first, which applies the
 #      schema migrations once (server-api holds a pg advisory lock at startup) before the
@@ -75,7 +76,12 @@
       ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/data/tasks/store.yml"
       loop: "{{ stores }}"
       loop_control: {loop_var: store}
-      when: data_images_changed | bool
+      when: (restart_data | default(false) | bool) and (data_images_changed | bool)
+
+    - name: Say that the data stores were left alone
+      ansible.builtin.debug:
+        msg: "data stores not restarted; use --restart-data to apply store image changes"
+      when: (data_images_changed | bool) and not (restart_data | default(false) | bool)
 
 - name: App nodes
   hosts: app

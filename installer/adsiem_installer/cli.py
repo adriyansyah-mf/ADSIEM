@@ -54,37 +54,18 @@ def _ansible_inventory(inv: Inventory) -> dict:
     return {"all": {"hosts": hosts, "children": {k: v for k, v in groups.items() if v["hosts"]}}}
 
 
-def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None) -> int:
-    inv = _load_valid(args.inventory)
-    extra = {"inventory_file": str(Path(args.inventory).resolve()),
-             "vault_dir": str(Path(args.vault).resolve())}
-    if getattr(args, "bundle", None):
-        bundle = Path(args.bundle)
-        verify_manifest(bundle)
-        tag = str(json.loads((bundle / "manifest.json").read_text()).get("version", ""))
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
-            raise BundleError("bundle manifest has no valid version")
-        extra["bundle_dir"] = str(bundle.resolve())
-        extra["bundle_tag"] = tag
-    with tempfile.TemporaryDirectory() as tmp:
-        hosts = Path(tmp) / "hosts.yml"
-        hosts.write_text(yaml.safe_dump(_ansible_inventory(inv)), encoding="utf-8")
-        argv = ["ansible-playbook", "-i", str(hosts), "-e", json.dumps(extra),
-                str(ANSIBLE_DIR / PLAYBOOKS[name])]
-        if limit:
-            argv[1:1] = ["--limit", limit]
-        if os.environ.get("ADSIEM_ASK_BECOME"):
-            argv.insert(1, "--ask-become-pass")
-        env = {**os.environ, "PYTHONPATH": str(ANSIBLE_DIR.parent)}
-        return subprocess.call(argv, cwd=ANSIBLE_DIR, env=env)
+def _verified_bundle(path: str) -> tuple[Path, str]:
+    """Verify the bundle manifest and return (dir, version tag)."""
+    bundle = Path(path)
+    verify_manifest(bundle)
+    tag = str(json.loads((bundle / "manifest.json").read_text()).get("version", ""))
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+        raise BundleError("bundle manifest has no valid version")
+    return bundle, tag
 
 
-def write_node(path: str, name: str, address: str, roles=("app",)) -> Inventory:
-    """Add an app node to the inventory file atomically (temp file in the same dir, then rename)."""
-    inv = add_app_node(_load_valid(path), name, address, roles)
-    with open(path, encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh)
-    raw["nodes"] = [*raw["nodes"], {"name": name, "address": address, "roles": ["app"]}]
+def _atomic_write_yaml(path: str, raw: dict) -> None:
+    """Write YAML to a temp file in the same dir, then rename over path."""
     target = Path(path)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
@@ -103,6 +84,52 @@ def write_node(path: str, name: str, address: str, roles=("app",)) -> Inventory:
         except OSError:
             pass
         raise
+
+
+def _record_bundle_tag(path: str, tag: str) -> None:
+    with open(path, encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    if raw.get("bundle_tag") != tag:
+        raw["bundle_tag"] = tag
+        _atomic_write_yaml(path, raw)
+
+
+def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None) -> int:
+    inv = _load_valid(args.inventory)
+    if name == "upgrade" and inv.topology != "scale":
+        raise ValueError("upgrade needs topology scale")
+    extra = {"inventory_file": str(Path(args.inventory).resolve()),
+             "vault_dir": str(Path(args.vault).resolve())}
+    tag = None
+    if getattr(args, "bundle", None):
+        bundle, tag = _verified_bundle(args.bundle)
+        extra["bundle_dir"] = str(bundle.resolve())
+        extra["bundle_tag"] = tag
+    if getattr(args, "restart_data", False):
+        extra["restart_data"] = True
+    with tempfile.TemporaryDirectory() as tmp:
+        hosts = Path(tmp) / "hosts.yml"
+        hosts.write_text(yaml.safe_dump(_ansible_inventory(inv)), encoding="utf-8")
+        argv = ["ansible-playbook", "-i", str(hosts), "-e", json.dumps(extra),
+                str(ANSIBLE_DIR / PLAYBOOKS[name])]
+        if limit:
+            argv[1:1] = ["--limit", limit]
+        if os.environ.get("ADSIEM_ASK_BECOME"):
+            argv.insert(1, "--ask-become-pass")
+        env = {**os.environ, "PYTHONPATH": str(ANSIBLE_DIR.parent)}
+        rc = subprocess.call(argv, cwd=ANSIBLE_DIR, env=env)
+    if rc == 0 and tag and name in ("install", "upgrade") and limit is None:
+        _record_bundle_tag(args.inventory, tag)
+    return rc
+
+
+def write_node(path: str, name: str, address: str, roles=("app",)) -> Inventory:
+    """Add an app node to the inventory file atomically (temp file in the same dir, then rename)."""
+    inv = add_app_node(_load_valid(path), name, address, roles)
+    with open(path, encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh)
+    raw["nodes"] = [*raw["nodes"], {"name": name, "address": address, "roles": ["app"]}]
+    _atomic_write_yaml(path, raw)
     return inv
 
 
@@ -131,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
             sp.add_argument("--bundle")
         if name == "upgrade":
             sp.add_argument("bundle")
+            sp.add_argument("--restart-data", action="store_true",
+                            help="also recreate data stores whose image changed")
     sp = sub.add_parser("add-node")
     common(sp)
     sp.add_argument("name")
@@ -146,11 +175,21 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "add-node":
             current = _load_valid(args.inventory)
-            # Validate and create only the new node's cert (CA and secrets are never rewritten)
-            # before touching the inventory file.
-            ensure_vault(Path(args.vault), add_app_node(current, args.name, args.address, (args.role,)))
-            write_node(args.inventory, args.name, args.address, (args.role,))
-            return _run_playbook("install", args, limit=f"{args.name},localhost")
+            roles = (args.role,)
+            new = add_app_node(current, args.name, args.address, roles)
+            if current.bundle_tag and not args.bundle:
+                raise ValueError(f"add-node needs --bundle <dir> (this cluster was installed from bundle {current.bundle_tag})")
+            if args.bundle:
+                _verified_bundle(args.bundle)  # before anything is recorded
+            # Create only the new node's cert (CA and secrets are never rewritten).
+            ensure_vault(Path(args.vault), new)
+            write_node(args.inventory, args.name, args.address, roles)
+            rc = _run_playbook("install", args, limit=f"{args.name},localhost")
+            if rc != 0:
+                hint = " --bundle <dir>" if (args.bundle or current.bundle_tag) else ""
+                print(f"adsiem: node {args.name} is recorded in inventory.yml; "
+                      f"finish with: ./adsiem install{hint}", file=sys.stderr)
+            return rc
         if args.cmd == "validate":
             _load_valid(args.inventory)
             return 0
