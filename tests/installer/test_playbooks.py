@@ -143,3 +143,11 @@ def test_minio_is_skipped_when_the_customer_has_its_own_s3():
         t = _text(*rel)
         assert "archive_s3_external" in t, rel
     assert "ca/ca.crt" in _text("tasks", "deploy.yml")  # where the vault really keeps the CA
+
+
+def test_ntp_check_accepts_chrony():
+    # Hosts running chrony (common on Ubuntu) report synced through `chronyc`,
+    # not through timedatectl's NTPSynchronized (which only knows systemd-timesyncd).
+    t = _text("roles", "preflight", "tasks", "main.yml")
+    assert "chronyc tracking" in t
+    assert "Leap status" in t

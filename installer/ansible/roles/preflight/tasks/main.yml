@@ -46,15 +46,22 @@
     fail_msg: "vm.max_map_count is {{ map_count.stdout }}; run: sysctl -w vm.max_map_count=262144"
   when: "'data' in group_names"
 
-- name: Time sync (NTP)
+- name: Time sync (NTP, systemd-timesyncd)
   ansible.builtin.command: timedatectl show -p NTPSynchronized --value
   register: ntp
   changed_when: false
+  failed_when: false
 
-- name: Clock is NTP synchronized
+- name: Time sync (NTP, chrony)
+  ansible.builtin.shell: "chronyc tracking 2>/dev/null | grep -m1 'Leap status' | awk -F': ' '{print $2}'"
+  register: chrony
+  changed_when: false
+  failed_when: false
+
+- name: Clock is NTP synchronized (timesyncd or chrony)
   ansible.builtin.assert:
-    that: ntp.stdout | trim == 'yes'
-    fail_msg: "NTP is not synchronized on {{ inventory_hostname }}"
+    that: (ntp.stdout | trim == 'yes') or (chrony.stdout | trim == 'Normal')
+    fail_msg: "NTP is not synchronized on {{ inventory_hostname }} (install systemd-timesyncd or chrony and wait for sync)"
 
 - name: Is this a re-run (project already deployed)
   ansible.builtin.stat: {path: /opt/adsiem/docker-compose.yml}
