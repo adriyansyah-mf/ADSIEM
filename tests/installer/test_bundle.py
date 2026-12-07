@@ -203,6 +203,20 @@ def test_build_bundle_saves_every_compose_image_and_writes_a_valid_manifest(tmp_
     assert (bundle / "decoders" / "x.yaml").is_file()
 
 
+@needs_sh
+def test_build_bundle_builds_and_pulls_only_images_never_bind_mount_paths(tmp_path):
+    repo, env, calls = _sandbox(tmp_path)
+    r = subprocess.run([SH, str(repo / "scripts" / "build-bundle.sh"), "--version", "9.9.9", "--out", str(tmp_path / "out")],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    builds = [ln for ln in calls.read_text().splitlines() if ln.startswith("build ")]
+    assert builds
+    for ln in builds:
+        assert "-t adsiem-" in ln, f"docker build for a non-image entry: {ln}"
+    pulls = [ln.split()[1] for ln in calls.read_text().splitlines() if ln.startswith("pull ")]
+    assert all(":" in ref or "/" in ref for ref in pulls)
+
+
 def _run_script(repo, env, tmp_path, *args):
     return subprocess.run([SH, str(repo / "scripts" / "build-bundle.sh"), *args],
                           env=env, capture_output=True, text=True)

@@ -122,6 +122,7 @@ TAGS=""
 TAB=$(printf '\t')
 while IFS="$TAB" read -r kind a b c; do
   [ -n "$kind" ] || continue
+  [ "$kind" = mount ] && continue
   if [ "$kind" = image ]; then
     docker pull "$a" </dev/null
     TAGS="$TAGS $a"
