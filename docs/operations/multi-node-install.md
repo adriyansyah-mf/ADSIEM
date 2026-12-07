@@ -75,13 +75,45 @@ nodes:
 | `nodes[].name` | `[a-z0-9][a-z0-9-]*`, unique |
 | `nodes[].address` | IP or hostname that the other nodes and the controller can reach |
 | `nodes[].roles` | `data`, `app`; single requires both (default when omitted); scale requires at least one |
+| `nodes[].ssh_port` | optional SSH port of that node, 1-65535; default 22 (or your `~/.ssh/config`) |
 | `ssh_user` | `[a-z0-9][a-z0-9-]*`; `init` defaults it to `adsiem`; needs sudo on the nodes |
 | `ssh_key` | optional path to a private key |
 | `domain` | optional; parsed and validated but not used by `status` yet |
 | `bundle_tag` | written by the installer when you install from a bundle; do not edit |
+| `ports` | optional, scale only: `http` and `https`, the host ports nginx publishes on every app node (default 80 and 443, see below) |
 | `archive.s3` | optional, scale only: archive to your own S3 instead of the bundled MinIO (see below) |
 | `storage` | accepted but not used in this release |
 | `vip` | ignored in this release |
+
+### Non-standard ports (optional)
+
+When a node's SSH listens on another port, or ports 80 and 443 on the app nodes are
+already taken, set them in the inventory:
+
+```yaml
+nodes:
+  - name: 'data1'
+    address: '192.0.2.10'
+    roles: [data]
+    ssh_port: 2201
+  - name: 'app1'
+    address: '192.0.2.11'
+    roles: [app]
+    ssh_port: 2202
+ports:
+  http: 8080
+  https: 8443
+```
+
+- `ssh_port` becomes that node's Ansible port; preflight also uses it for the
+  node-to-node SSH reachability check. `add-node` takes `--ssh-port <port>`.
+- `ports` changes only the host side of nginx on every app node (inside the
+  container it still listens on 80 and 443), and preflight checks those ports
+  instead of 80 and 443. With an `https` port other than 443, nginx starts from a
+  copy of `nginx.prod.conf` whose HTTP to HTTPS redirect names that port. Agents and
+  browsers then use `https://<app node or DNS name>:<https port>`; open that port in
+  the node's firewall.
+- The data ports (5432, 6379, 9200, 9000) are fixed in this release.
 
 ### Archive to your own S3 (optional)
 
@@ -153,7 +185,7 @@ wrapper checks this for `add-node` only; for `install` and `upgrade` it is on yo
 | `installer/adsiem preflight` | Checks every node, see below. Makes no persistent changes. |
 | `installer/adsiem install --bundle <dir>` | Scale only. Preflight, render, data node, app nodes, status, with the images loaded from the verified bundle. `install needs --bundle <dir>`: without it, it refuses. It also refuses `single`; a single server is not installed with the installer (see the top of this page). |
 | `installer/adsiem status` | Per-service state and health on every node, and the dashboard address. |
-| `installer/adsiem add-node <name> <address> [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install --bundle <dir>`. |
+| `installer/adsiem add-node <name> <address> [--ssh-port <port>] [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install --bundle <dir>`. |
 | `installer/adsiem upgrade <bundle-dir> [--restart-data]` | Rolling upgrade from a verified bundle (scale only). See below. |
 
 The installer image also has `validate` (inventory rules only), `render` and
@@ -170,13 +202,14 @@ sudo password.
 - Docker installed, and Docker Compose 2.21 or later.
 - `vm.max_map_count` at least 262144 on data nodes.
 - Clock synchronised (NTP).
-- App ports 80 and 443, and data ports 5432, 6379, 9200 and 9000, are free on the
+- App ports (`ports.http` and `ports.https`, default 80 and 443), and data ports 5432, 6379, 9200 and 9000, are free on the
   nodes that will use them. These checks are skipped on a re-run (project already
   deployed on the node).
 - Every node can reach the SSH port of every other node. ICMP between nodes is a
   warning only.
 - Port probes: each node starts temporary listeners (up to 40 s) on the ports it will
-  use (data 5432, 6379, 9200, 9000; app 80, 443), and every other node probes them.
+  use (data 5432, 6379, 9200, 9000; app `ports.http` and `ports.https`), and every
+  other node probes them.
 
 ### Upgrade
 

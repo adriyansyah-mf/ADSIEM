@@ -11,6 +11,7 @@ import yaml
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ROLES = frozenset({"data", "app"})
 SUPPORTED_TOPOLOGIES = ("single", "scale")
+DEFAULT_PORTS = {"http": 80, "https": 443}
 
 _HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -23,6 +24,7 @@ class Node:
     name: str
     address: str
     roles: frozenset[str]
+    ssh_port: int | None = None  # None: the SSH default (22 or ssh_config)
 
 
 @dataclass
@@ -36,7 +38,10 @@ class Inventory:
     storage: dict = field(default_factory=dict)
     # optional (scale): archive to the customer's own S3 instead of the bundled MinIO
     archive_s3: dict = field(default_factory=dict)
+    # web ports published by nginx on every app node (scale); default 80 and 443
+    ports: dict = field(default_factory=lambda: dict(DEFAULT_PORTS))
     bundle_tag: str | None = None
+    explicit_ports: bool = False  # the inventory has a ports: block
     warnings: list[str] = field(default_factory=list)
     load_errors: list[str] = field(default_factory=list)
 
@@ -75,6 +80,7 @@ def load_inventory(path: str) -> Inventory:
                 name="" if name is None else str(name),
                 address="" if address is None else str(address),
                 roles=frozenset(str(r) for r in roles),
+                ssh_port=item.get("ssh_port"),
             )
         )
 
@@ -85,6 +91,13 @@ def load_inventory(path: str) -> Inventory:
     if archive_s3 is not None and not isinstance(archive_s3, dict):
         load_errors.append("archive.s3 must be a mapping")
         archive_s3 = None
+
+    raw_ports = raw.get("ports")
+    ports = dict(DEFAULT_PORTS)
+    if raw_ports is not None and not isinstance(raw_ports, dict):
+        load_errors.append("ports must be a mapping")
+    elif raw_ports:
+        ports.update(raw_ports)
 
     warnings = []
     vip = raw.get("vip")
@@ -100,6 +113,8 @@ def load_inventory(path: str) -> Inventory:
         ssh_key=raw.get("ssh_key"),
         storage=raw.get("storage") or {},
         archive_s3=archive_s3 or {},
+        ports=ports,
+        explicit_ports=bool(raw_ports),
         bundle_tag=None if raw.get("bundle_tag") is None else str(raw["bundle_tag"]),
         warnings=warnings,
         load_errors=load_errors,
@@ -117,6 +132,25 @@ def _valid_address(address: str) -> bool:
     if re.fullmatch(r"[0-9.]+", address):  # looks like an IPv4, but is not valid
         return False
     return bool(_HOSTNAME_RE.fullmatch(address))
+
+
+def _valid_port(val) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and 1 <= val <= 65535
+
+
+def _validate_ports(inv: Inventory) -> list[str]:
+    if not inv.explicit_ports:
+        return []
+    if inv.topology != "scale":
+        return ["ports is only for topology scale (single is started with docker compose directly)"]
+    errors = [f"ports: unknown key {k!r} (expected http, https)"
+              for k in sorted(set(inv.ports) - set(DEFAULT_PORTS), key=str)]
+    for key in DEFAULT_PORTS:
+        if not _valid_port(inv.ports.get(key)):
+            errors.append(f"ports.{key} must be a port number 1-65535")
+    if not errors and inv.ports["http"] == inv.ports["https"]:
+        errors.append("ports.http and ports.https must differ")
+    return errors
 
 
 S3_KEYS = frozenset({"endpoint", "bucket", "region", "prefix", "ca_file"})
@@ -165,6 +199,8 @@ def validate(inv: Inventory) -> list[str]:
         elif not NAME_RE.fullmatch(n.name):
             errors.append(f"node name {n.name!r} must match [a-z0-9][a-z0-9-]*")
         seen.add(n.name)
+        if n.ssh_port is not None and not _valid_port(n.ssh_port):
+            errors.append(f"node {label}: ssh_port must be a port number 1-65535")
         if not _valid_address(n.address):
             errors.append(f"node {label}: address {n.address!r} is not an IP or hostname")
         unknown = n.roles - ROLES
@@ -185,11 +221,12 @@ def validate(inv: Inventory) -> list[str]:
             errors.append("topology scale needs exactly one data node")
         if not app:
             errors.append("topology scale needs at least one app node")
-    return errors + _validate_archive_s3(inv)
+    return errors + _validate_ports(inv) + _validate_archive_s3(inv)
 
 
 def add_app_node(inv: Inventory, name: str, address: str,
-                 roles: tuple[str, ...] | frozenset[str] = ("app",)) -> Inventory:
+                 roles: tuple[str, ...] | frozenset[str] = ("app",),
+                 ssh_port: int | None = None) -> Inventory:
     """Return a copy of a scale inventory with one more app node. Never mutates inv."""
     if inv.topology != "scale":
         raise ValueError("add-node needs topology scale")
@@ -199,9 +236,10 @@ def add_app_node(inv: Inventory, name: str, address: str,
         raise ValueError(f"duplicate node name {name}")
     new = Inventory(
         topology=inv.topology,
-        nodes=[*inv.nodes, Node(name=name, address=address, roles=frozenset({"app"}))],
+        nodes=[*inv.nodes, Node(name=name, address=address, roles=frozenset({"app"}), ssh_port=ssh_port)],
         domain=inv.domain, vip=inv.vip, ssh_user=inv.ssh_user, ssh_key=inv.ssh_key,
-        storage=dict(inv.storage), archive_s3=dict(inv.archive_s3), bundle_tag=inv.bundle_tag, warnings=list(inv.warnings), load_errors=list(inv.load_errors),
+        storage=dict(inv.storage), archive_s3=dict(inv.archive_s3), ports=dict(inv.ports),
+        explicit_ports=inv.explicit_ports, bundle_tag=inv.bundle_tag, warnings=list(inv.warnings), load_errors=list(inv.load_errors),
     )
     errors = validate(new)
     if errors:

@@ -60,12 +60,13 @@
   ansible.builtin.stat: {path: /opt/adsiem/docker-compose.yml}
   register: deployed
 
-- name: App ports are free (443 and 80)
+# app_ports: the inventory's ports.http and ports.https (default 80 and 443)
+- name: App ports are free (ports.http and ports.https)
   ansible.builtin.wait_for:
     port: "{{ item }}"
     state: stopped
     timeout: 2
-  loop: [80, 443]
+  loop: "{{ app_ports | default([80, 443]) }}"
   when: "'app' in group_names and not deployed.stat.exists"
 
 - name: Data ports are free (5432, 6379, 9200, 9000)
@@ -91,14 +92,14 @@
   loop: "{{ groups['all'] | difference([inventory_hostname]) }}"
 
 # Used ports: a temporary listener on each data port of the data node, probed from the
-# app nodes; a listener on 80 and 443 of the app nodes, probed from the data node.
+# app nodes; a listener on the app ports of the app nodes, probed from the data node.
 - name: Start temporary listeners on the ports this node will use
   ansible.builtin.shell: |
     for p in {{ used_ports | join(' ') }}; do
       nohup timeout 40 python3 -c "import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',int(sys.argv[1])));s.listen(5);[s.accept() for _ in range(1000)]" $p >/dev/null 2>&1 &
     done
   vars:
-    used_ports: "{{ ([5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000])) if 'data' in group_names else [80, 443] }}"
+    used_ports: "{{ ([5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000])) if 'data' in group_names else app_ports | default([80, 443]) }}"
   when: not deployed.stat.exists
   changed_when: false
 
@@ -110,5 +111,5 @@
   loop: "{{ probe_pairs }}"
   vars:
     probe_pairs: >-
-      {% set out = [] %}{% for h in groups['all'] | difference([inventory_hostname]) %}{% for p in (([5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000])) if h in groups['data'] else [80, 443]) %}{% set _ = out.append([h, p]) %}{% endfor %}{% endfor %}{{ out }}
+      {% set out = [] %}{% for h in groups['all'] | difference([inventory_hostname]) %}{% for p in (([5432, 6379, 9200] + ([] if archive_s3_external | default(false) else [9000])) if h in groups['data'] else app_ports | default([80, 443])) %}{% set _ = out.append([h, p]) %}{% endfor %}{% endfor %}{{ out }}
   when: not deployed.stat.exists

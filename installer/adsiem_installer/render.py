@@ -27,6 +27,10 @@ NODE_TLS_DIR = "/etc/adsiem/tls"
 META_KEY = "x-adsiem"
 BUNDLED_S3_SERVICES = ("minio", "minio-keys")
 EXTERNAL_S3_CA = "archive-s3-ca.crt"  # the customer's CA, a vault file copied next to ca.crt
+# nginx.prod.conf sends plain HTTP to HTTPS on the default port; with another https port
+# the app node starts nginx from a copy whose redirect names that port.
+HTTPS_REDIRECT = "return 301 https://$host$request_uri;"
+NGINX_CONF, NGINX_PORT_CONF = "/etc/nginx/nginx.conf", "/etc/nginx/nginx.adsiem.conf"
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -85,6 +89,8 @@ def _compose_for(inv: Inventory, node: Node, optional: Iterable[str]) -> dict:
     project["services"] = services
     if inv.archive_s3 and "app" in node.roles:
         _use_external_s3_ca(services, inv.archive_s3)
+    if inv.topology == "scale" and "nginx" in services:
+        _publish_web_ports(services["nginx"], inv.ports)
 
     def used(vol: str) -> bool:
         return any(
@@ -111,6 +117,18 @@ def _use_external_s3_ca(services: dict, cfg: dict) -> None:
                 f"${{ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}}/{EXTERNAL_S3_CA}:/tls/{EXTERNAL_S3_CA}:ro")
         else:
             del env["ARCHIVE_S3_CA_BUNDLE"]
+
+
+def _publish_web_ports(nginx: dict, ports: dict) -> None:
+    """Publish nginx's 80 and 443 on the inventory's host ports (default 80 and 443)."""
+    http, https = ports["http"], ports["https"]
+    nginx["ports"] = [f"{http}:80", f"{https}:443"]
+    if https == 443:
+        return
+    redirect = HTTPS_REDIRECT.replace("$host", f"$host:{https}")
+    script = (f"sed 's#{HTTPS_REDIRECT}#{redirect}#' {NGINX_CONF} > {NGINX_PORT_CONF}"
+              f" && exec nginx -c {NGINX_PORT_CONF} -g 'daemon off;'")
+    nginx["command"] = ["sh", "-c", script.replace("$", "$$")]
 
 
 def _use_bundle_images(project: dict, tag: str) -> None:
