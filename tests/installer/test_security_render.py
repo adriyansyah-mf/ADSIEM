@@ -136,10 +136,6 @@ def test_scale_env_points_clients_at_tls(tmp_path):
         assert env["ELASTICSEARCH_URL"].startswith("https://")
         assert env["ARCHIVE_S3_ENDPOINT"].startswith("https://")
         assert env["DATA_HOST"] == "192.0.2.10"
-    for name in ("node1", "node2"):
-        env = env_file(out[name])
-        assert env["ADSIEM_TLS_DIR"].endswith(f"/nodes/{name}")
-        assert env["ADSIEM_CA_FILE"].endswith("/ca/ca.crt")
 
 
 def test_scale_has_no_literal_password(tmp_path):
@@ -186,3 +182,39 @@ def test_every_secret_name_is_referenced_by_scale(tmp_path):
     text = "".join(text_of(d) for d in out.values())
     for name in set(SECRET_NAMES) - UNUSED_IN_1C:
         assert f"${{{name}:?" in text, name
+
+
+def test_minio_healthcheck_uses_https_without_literal_secret(tmp_path):
+    minio = services(scale(tmp_path)["node1"])["minio"]
+    hc = flat(minio["healthcheck"])
+    assert "http://" not in hc
+    env = flat(minio["environment"])
+    assert "MC_HOST_local" in env and "https://" in minio["environment"]["MC_HOST_local"]
+    assert "${MINIO_ROOT_PASSWORD:?" in minio["environment"]["MC_HOST_local"]
+    assert "--insecure" in hc
+
+
+def test_env_carries_node_local_tls_paths_not_vault(tmp_path):
+    out = render(scale_inv(2), Path("/ctl/vault"), tmp_path / "out")
+    for d in out.values():
+        env = env_file(d)
+        assert env["ADSIEM_TLS_DIR"] == "/etc/adsiem/tls"
+        assert env["ADSIEM_CA_FILE"] == "/etc/adsiem/tls/ca.crt"
+        assert "/ctl/vault" not in (d / ".env").read_text()
+
+
+def test_env_secret_placeholders_are_per_role(tmp_path):
+    out = scale(tmp_path)
+    data = env_file(out["node1"])
+    app = env_file(out["node2"])
+    for n in ("ELASTIC_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
+              "POSTGRES_REPLICATION_PASSWORD"):
+        assert n not in app, n
+    for n in ("JWT_SECRET", "AGENT_ENROLLMENT_TOKEN"):
+        assert n not in data, n
+    assert "ELASTIC_PASSWORD" in data and "REDIS_PASSWORD" in app
+    # every secret an overlay requires has a placeholder on that node
+    for d in out.values():
+        refs = set(re.findall(r"\$\{([A-Z0-9_]+):\?", text_of(d))) & set(SECRET_NAMES)
+        assert refs <= set(env_file(d)), (d.name, refs - set(env_file(d)))
+        assert set(env_file(d)) & set(SECRET_NAMES) <= refs, d.name

@@ -5,6 +5,7 @@
 #
 # Mounts (appended to the base mounts): ${ADSIEM_TLS_DIR} is this node's vault
 # directory (tls.crt, tls.key), ${ADSIEM_CA_FILE} the private CA certificate.
+# The deploy step copies this node's vault files to /etc/adsiem/tls on the node.
 x-adsiem:
   services: [postgres, redis, elasticsearch, es-users, minio, minio-keys]
 services:
@@ -110,6 +111,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is empty; run the secrets step}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is empty; run the secrets step}
       MINIO_SERVER_URL: https://${DATA_HOST:?DATA_HOST is unset}:9000
+      # for the healthcheck's mc: https with the root credentials, via references only
+      MC_HOST_local: https://${MINIO_ROOT_USER:?MINIO_ROOT_USER is empty; run the secrets step}:${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is empty; run the secrets step}@localhost:9000
     volumes:
       - minio_data:/data
       - ${ADSIEM_TLS_DIR:?ADSIEM_TLS_DIR is unset}/tls.crt:/root/.minio/certs/public.crt:ro

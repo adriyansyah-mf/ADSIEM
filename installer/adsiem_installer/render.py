@@ -23,6 +23,7 @@ COMPOSE_DIR = Path(__file__).resolve().parents[2] / "compose"
 OPTIONAL_APP_SERVICES = ("searxng", "9router")
 PG_PORT, REDIS_PORT, ES_PORT, S3_PORT = 5432, 6379, 9200, 9000
 ARCHIVE_BUCKET = "adsiem-archive"
+NODE_TLS_DIR = "/etc/adsiem/tls"
 META_KEY = "x-adsiem"
 
 
@@ -91,7 +92,7 @@ def _compose_for(inv: Inventory, node: Node, optional: Iterable[str]) -> dict:
     return project
 
 
-def _env_for(inv: Inventory, node: Node, vault: Path) -> str:
+def _env_for(inv: Inventory, node: Node, vault: Path, compose: dict) -> str:
     lines = [
         "# Rendered by adsiem installer. Secret values are filled in by the secrets step.",
         f"ADSIEM_NODE={node.name}",
@@ -111,13 +112,14 @@ def _env_for(inv: Inventory, node: Node, vault: Path) -> str:
             "ARCHIVE_BACKEND=s3",
             f"ARCHIVE_S3_ENDPOINT=https://{data}:{S3_PORT}",
             f"ARCHIVE_S3_BUCKET={ARCHIVE_BUCKET}",
-            "ARCHIVE_S3_ACCESS_KEY=",
-            "ARCHIVE_S3_SECRET_KEY=",
-            f"ADSIEM_TLS_DIR={(vault / 'nodes' / node.name).as_posix()}",
-            f"ADSIEM_CA_FILE={(vault / 'ca' / 'ca.crt').as_posix()}",
+            # node-local: the deploy step copies this node's vault files here
+            f"ADSIEM_TLS_DIR={NODE_TLS_DIR}",
+            f"ADSIEM_CA_FILE={NODE_TLS_DIR}/ca.crt",
         ]
-        # Empty placeholders; the secrets step fills them from the vault.
-        lines += [f"{n}=" for n in SECRET_NAMES if n not in ("ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY")]
+        # Empty placeholders, only for the secrets this node's compose file requires
+        # (an app node never holds the ES superuser or MinIO root credentials).
+        text = yaml.safe_dump(compose)
+        lines += [f"{n}=" for n in SECRET_NAMES if f"${{{n}:?" in text]
     return "\n".join(lines) + "\n"
 
 
@@ -149,6 +151,6 @@ def render(
         (d / "docker-compose.yml").write_text(
             yaml.safe_dump(compose, sort_keys=False, width=1000), encoding="utf-8"
         )
-        (d / ".env").write_text(_env_for(inv, node, Path(vault)), encoding="utf-8")
+        (d / ".env").write_text(_env_for(inv, node, Path(vault), compose), encoding="utf-8")
         result[node.name] = d
     return result
