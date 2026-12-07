@@ -14,6 +14,25 @@ x-adsiem:
     - backup-upload
   optional: [searxng, 9router]
 services:
+  server-api:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:-soc}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      ELASTICSEARCH_HOSTS: ${ELASTICSEARCH_HOSTS:-}
+  worker:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:-soc}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      ELASTICSEARCH_HOSTS: ${ELASTICSEARCH_HOSTS:-}
+  syslog-receiver:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:-soc}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+  netflow-collector:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:-soc}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      ELASTICSEARCH_HOSTS: ${ELASTICSEARCH_HOSTS:-}
   9router:
     labels:
       com.centurylinklabs.watchtower.enable: null

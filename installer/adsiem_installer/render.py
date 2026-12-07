@@ -91,7 +91,6 @@ def _env_for(inv: Inventory, node: Node, vault: Path) -> str:
     lines = [
         "# Rendered by adsiem installer. Secret values are filled in by the secrets step.",
         f"ADSIEM_NODE={node.name}",
-        f"ADSIEM_VAULT_NODE_DIR={vault / node.name}",
     ]
     if inv.topology == "single":
         lines += ["ARCHIVE_STORE=local", "ARCHIVE_BACKEND=local"]
@@ -99,9 +98,10 @@ def _env_for(inv: Inventory, node: Node, vault: Path) -> str:
         data = next(n for n in inv.nodes if "data" in n.roles).address
         lines += [
             f"DATABASE_HOSTS={data}:{PG_PORT}",
+            f"DATABASE_HOST={data}",
             f"REDIS_URL=redis://{data}:{REDIS_PORT}/0",
             f"ELASTICSEARCH_URL=http://{data}:{ES_PORT}",
-            f"ELASTICSEARCH_HOSTS={data}:{ES_PORT}",
+            f"ELASTICSEARCH_HOSTS=http://{data}:{ES_PORT}",
             "ARCHIVE_STORE=s3",
             "ARCHIVE_BACKEND=s3",
             f"ARCHIVE_S3_ENDPOINT=http://{data}:{S3_PORT}",

@@ -44,9 +44,10 @@ def normalize(svc):
     for key in ("image", "build", "restart", "healthcheck", "profiles"):
         if key in svc:
             n[key] = svc[key]
-    if "environment" in svc:
-        env = svc["environment"]
-        n["environment"] = sorted(env if isinstance(env, list) else env.keys())
+    for key in ("command", "entrypoint", "deploy", "labels", "networks", "user",
+                "cap_add", "hostname", "environment"):
+        if key in svc:
+            n[key] = svc[key]
     for key in ("ports", "volumes"):
         if key in svc:
             n[key] = sorted(svc[key])
@@ -118,10 +119,31 @@ def test_scale_env_uses_data_node_address(tmp_path):
         env = env_file(out[name])
         assert env["DATABASE_HOSTS"] == "192.0.2.10:5432"
         assert env["REDIS_URL"].startswith("redis://192.0.2.10:6379")
-        assert env["ELASTICSEARCH_HOSTS"] == "192.0.2.10:9200"
+        assert env["ELASTICSEARCH_HOSTS"] == "http://192.0.2.10:9200"
         assert env["ARCHIVE_STORE"] == "s3"
         assert "192.0.2.10" in env["ARCHIVE_S3_ENDPOINT"]
     assert env_file(out["node1"])["ARCHIVE_STORE"] == "s3"
+
+
+def test_scale_app_services_receive_data_hosts(tmp_path):
+    out = render(scale_inv(), tmp_path / "vault", tmp_path / "out", optional=("searxng", "9router"))
+    svcs = services(out["node2"])
+    for name in ("server-api", "worker", "syslog-receiver", "netflow-collector"):
+        env = svcs[name]["environment"]
+        assert "${DATABASE_HOSTS" in env["DATABASE_HOSTS"], name
+        assert "@postgres" not in env["DATABASE_URL"], name
+    for name in ("server-api", "worker"):
+        assert "${ELASTICSEARCH_HOSTS" in svcs[name]["environment"]["ELASTICSEARCH_HOSTS"], name
+    import re
+    for d in out.values():
+        text = (d / "docker-compose.yml").read_text() + (d / ".env").read_text()
+        assert not re.search(r"@postgres[:/]", text), d
+
+
+def test_env_has_no_vault_path(tmp_path):
+    out = render(scale_inv(), Path("/v"), tmp_path / "out")
+    for d in out.values():
+        assert "VAULT" not in (d / ".env").read_text()
 
 
 def test_single_env_archive_local(tmp_path):
