@@ -151,3 +151,13 @@ def test_ntp_check_accepts_chrony():
     t = _text("roles", "preflight", "tasks", "main.yml")
     assert "chronyc tracking" in t
     assert "Leap status" in t
+
+
+def test_app_node_gets_its_own_nginx_certificate():
+    # nginx on an app node serves TLS from nginx/certs/cert.pem, which the bundle ships empty.
+    # The vault already holds this node's certificate; the app role must install it there.
+    t = _text("roles", "app", "tasks", "main.yml")
+    assert "{{ vault_dir }}/nodes/{{ node_name }}/{{ item.src }}" in t
+    assert "nginx/certs/{{ item.dest }}" in t
+    assert "{src: tls.crt, dest: cert.pem" in t
+    assert "{src: tls.key, dest: key.pem, mode: \"0600\"}" in t
