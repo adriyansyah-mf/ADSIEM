@@ -3,6 +3,9 @@
 **Status.** Installer 1c: built and unit-tested; not yet run end to end. Acceptance on
 three VMs is pending (Acceptance log below).
 
+A step-by-step guide in Indonesian, from bare servers to the dashboard, is in
+[install-guide.id.md](install-guide.id.md).
+
 The `installer/adsiem` installer deploys ADSIEM over SSH from one controller machine. It
 renders a compose file and `.env` per node, copies them to `/opt/adsiem` on each
 node, and starts the services with Docker Compose through Ansible. Ansible runs
@@ -259,6 +262,12 @@ from then on `add-node` requires `--bundle`, so every node runs the same build.
   next to `inventory.yml`: `vault/secrets.env`, `vault/ca/ca.key`, `vault/ca/ca.crt`
   and `vault/nodes/<name>/tls.{crt,key}`. They are never in the repo. Keep `vault/`
   private and back it up; losing the CA key means reissuing every node certificate.
+- The CA and node keys are ECDSA P-256 (Windows browsers and the JDK reject Ed25519).
+  To reissue, move the files out of `vault/` (one node's `nodes/<name>/`, or `ca/` together
+  with every `nodes/*/`) and run `install` again. When `install` copies a changed
+  certificate or CA, it restarts the services that read it (the data stores, server-api and
+  the app services), because `docker compose up -d` leaves a running container on the old
+  file. Expect a short outage while they restart.
 - Rendered output (compose and `.env` per node) holds secrets; it is written to a
   scratch directory on the controller and cleared at the start of each run.
 - Redis has a password only, with no TLS (`rediss` is not wired): app-to-Redis traffic
