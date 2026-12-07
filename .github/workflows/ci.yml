@@ -45,9 +45,10 @@ jobs:
 
       - name: Start MinIO (S3 archive backend tests)
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/minio" https://dl.min.io/server/minio/release/linux-amd64/minio
-          chmod +x "$RUNNER_TEMP/minio"
-          MINIO_ROOT_USER=ci MINIO_ROOT_PASSWORD=ci-secret-123 nohup "$RUNNER_TEMP/minio" server "$RUNNER_TEMP/minio-data" --address :9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
+          # MinIO no longer publishes binaries or images (repo archived, dl.min.io 410):
+          # build the last release from source.
+          go install github.com/minio/minio@RELEASE.2025-10-15T17-29-55Z
+          MINIO_ROOT_USER=ci MINIO_ROOT_PASSWORD=ci-secret-123 nohup "$(go env GOPATH)/bin/minio" server "$RUNNER_TEMP/minio-data" --address :9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
           for i in $(seq 1 30); do
             curl -sf localhost:9000/minio/health/live && exit 0
             sleep 1
