@@ -87,6 +87,7 @@
     src: "{{ vault_dir }}/ca/ca.crt"
     dest: "{{ tls_dir }}/ca.crt"
     mode: "0644"
+  register: ca_copy  # a replaced CA means the services that read it must restart
 
 - name: Copy the CA of the customer's S3 (archive.s3.ca_file)
   ansible.builtin.copy:

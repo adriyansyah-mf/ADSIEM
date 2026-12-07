@@ -13,6 +13,7 @@
     src: "{{ vault_dir }}/nodes/{{ node_name }}/tls.crt"
     dest: "{{ tls_dir }}/tls.crt"
     mode: "0644"
+  register: node_crt
 
 # One file, three readers: Elasticsearch runs as uid 1000 and refuses nothing here but needs
 # to read it; postgres and minio read it as root (their wrapper / root user), which ignores mode.
@@ -23,7 +24,14 @@
     owner: "1000"
     group: "0"
     mode: "0400"
+  register: node_key
   no_log: true
+
+# `docker compose up -d` leaves a running container alone when only a mounted file changed,
+# so after a certificate rotation each store is restarted explicitly (see store.yml).
+- name: Note whether the TLS files changed
+  ansible.builtin.set_fact:
+    tls_changed: "{{ ca_copy is changed or node_crt is changed or node_key is changed }}"
 
 - name: Start each data store and wait for health
   ansible.builtin.include_tasks: store.yml

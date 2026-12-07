@@ -16,7 +16,14 @@
   loop:
     - {src: tls.crt, dest: cert.pem, mode: "0644"}
     - {src: tls.key, dest: key.pem, mode: "0600"}
+  register: nginx_cert
   no_log: true
+
+# `docker compose up -d` does not restart a running container when only a mounted file
+# changed; after a CA or certificate rotation the services are restarted explicitly.
+- name: Note whether the TLS files changed
+  ansible.builtin.set_fact:
+    tls_changed: "{{ ca_copy is changed or nginx_cert is changed }}"
 
 # The repo has no separate migrate command: server-api applies its schema migrations
 # (db init plus the _migrate_* functions) at startup. To run them once, the first app node
@@ -29,6 +36,13 @@
         cmd: docker compose up -d server-api
         chdir: "{{ project_dir }}"
       changed_when: true
+
+    - name: Restart server-api so it trusts the new CA
+      ansible.builtin.command:
+        cmd: docker compose restart server-api
+        chdir: "{{ project_dir }}"
+      changed_when: true
+      when: tls_changed | bool
 
     - name: Wait for server-api to be healthy
       ansible.builtin.command:
@@ -47,3 +61,10 @@
     cmd: docker compose up -d
     chdir: "{{ project_dir }}"
   changed_when: true
+
+- name: Restart the app services so they load the new certificate and CA
+  ansible.builtin.command:
+    cmd: docker compose restart
+    chdir: "{{ project_dir }}"
+  changed_when: true
+  when: tls_changed | bool
