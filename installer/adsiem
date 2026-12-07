@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# ADSIEM installer entrypoint: dispatch to the installer image; `init` prompts on the host.
+# Usage: adsiem init | preflight | install | status | add-node <name> <address> | upgrade <bundle-dir>
+# Runs in the current directory: inventory.yml and vault/ live there (mounted at /work).
+set -euo pipefail
+
+die() { echo "adsiem: $*" >&2; exit 2; }
+
+version=${ADSIEM_VERSION:-}
+if [ -z "$version" ]; then
+  vf="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/VERSION"
+  [ -f "$vf" ] && version=$(tr -d '[:space:]' < "$vf")
+fi
+[ -n "$version" ] || die "no version: set ADSIEM_VERSION or put a VERSION file next to this script"
+
+cmd=${1:-}
+[ -n "$cmd" ] || die "usage: adsiem init|preflight|install|status|add-node <name> <address>|upgrade <bundle-dir>"
+shift
+
+container() {
+  docker run --rm -v "$PWD:/work" -v /var/run/docker.sock:/var/run/docker.sock -w /work \
+    "adsiem-installer:$version" "$@"
+}
+
+ask() { # prompt, variable name
+  local reply
+  read -r -p "$1" reply || die "no input"
+  printf -v "$2" '%s' "$reply"
+}
+
+init() {
+  [ ! -e inventory.yml ] || die "inventory.yml already exists; remove it first"
+  local topo nodes="" name addr roles more=y
+  ask "Topology (single|scale): " topo
+  case "$topo" in
+    single|scale) ;;
+    ha) die "topology 'ha' is not available in this release (use single or scale)" ;;
+    *) die "unknown topology '$topo' (expected single or scale)" ;;
+  esac
+  while [ "$more" = y ]; do
+    ask "Node name: " name
+    ask "Node address (IP or hostname): " addr
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid node name '$name'"
+    [[ "$addr" =~ ^[A-Za-z0-9.:-]+$ ]] || die "invalid address '$addr'"
+    nodes+="  - name: $name"$'\n'"    address: $addr"$'\n'
+    if [ "$topo" = scale ]; then
+      ask "Roles for $name (data, app, or data,app): " roles
+      [[ "$roles" =~ ^(data|app)(,(data|app))*$ ]] || die "roles must be data, app or data,app"
+      nodes+="    roles: [${roles//,/, }]"$'\n'
+      ask "Add another node? (y/N): " more
+      [ "$more" = y ] || more=n
+    else
+      more=n
+    fi
+  done
+  printf 'topology: %s\nnodes:\n%s' "$topo" "$nodes" > inventory.yml
+  if ! container init-vault; then
+    rm -f inventory.yml
+    exit 1
+  fi
+  echo "Wrote inventory.yml and vault/ (keep vault/ private)."
+}
+
+case "$cmd" in
+  init) init ;;
+  preflight|install|status) container "$cmd" "$@" ;;
+  add-node) [ $# -eq 2 ] || die "usage: adsiem add-node <name> <address>"; container add-node "$@" ;;
+  upgrade) [ $# -eq 1 ] || die "usage: adsiem upgrade <bundle-dir>"; container upgrade "$@" ;;
+  *) die "unknown subcommand '$cmd'" ;;
+esac

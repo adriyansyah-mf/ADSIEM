@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Runs installer/adsiem against a stub docker on PATH that records its argv.
+# Run: bash tests/installer/test_adsiem_cli.sh   (also driven by tests/installer/test_adsiem_cli_sh.py)
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+ADSIEM="$ROOT/installer/adsiem"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir "$T/bin" "$T/work"
+cat > "$T/bin/docker" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$T/calls"
+exit \${STUB_RC:-0}
+STUB
+chmod +x "$T/bin/docker"
+export PATH="$T/bin:$PATH"
+fail=0
+check() { # name expected actual
+  if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  want: $2"; echo "  got:  $3"; fail=1; fi
+}
+run() { : > "$T/calls"; (cd "$T/work" && "$@" >"$T/out" 2>"$T/err" </dev/null); echo $?; }
+W="$T/work"
+PRE="run --rm -v $W:/work -v /var/run/docker.sock:/var/run/docker.sock -w /work adsiem-installer:1.2.3"
+export ADSIEM_VERSION=1.2.3
+
+for sub in preflight install status; do
+  rc=$(run "$ADSIEM" $sub); check "$sub rc" 0 "$rc"
+  check "$sub argv" "$PRE $sub" "$(cat "$T/calls")"
+done
+rc=$(run "$ADSIEM" add-node node2 192.0.2.21); check "add-node rc" 0 "$rc"
+check "add-node argv" "$PRE add-node node2 192.0.2.21" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" add-node node2); check "add-node missing arg" 2 "$rc"
+rc=$(run "$ADSIEM" upgrade bundle); check "upgrade rc" 0 "$rc"
+check "upgrade argv" "$PRE upgrade bundle" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" upgrade); check "upgrade missing arg" 2 "$rc"
+rc=$(run "$ADSIEM" bogus); check "unknown rc" 2 "$rc"
+check "unknown no docker" "" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM"); check "no subcommand rc" 2 "$rc"
+STUB_RC=3; export STUB_RC
+rc=$(run "$ADSIEM" status); check "docker rc propagates" 3 "$rc"
+unset STUB_RC
+
+# version rules: env, then VERSION next to the script, else exit 2
+unset ADSIEM_VERSION
+rc=$(run "$ADSIEM" status); check "no version rc" 2 "$rc"
+check "no version message" 1 "$(grep -c ADSIEM_VERSION "$T/err")"
+mkdir "$T/bundle"; cp "$ADSIEM" "$T/bundle/adsiem"; echo 9.9.9 > "$T/bundle/VERSION"
+rc=$(run "$T/bundle/adsiem" status); check "VERSION file rc" 0 "$rc"
+check "VERSION file argv" "${PRE/1.2.3/9.9.9} status" "$(cat "$T/calls")"
+ADSIEM_VERSION=4.0.0 rc=$(run env ADSIEM_VERSION=4.0.0 "$T/bundle/adsiem" status)
+check "env beats VERSION" "${PRE/1.2.3/4.0.0} status" "$(cat "$T/calls")"
+
+# init: prompts on host, writes inventory.yml, then init-vault in the container
+export ADSIEM_VERSION=1.2.3
+: > "$T/calls"
+printf 'single\nnode1\n192.0.2.10\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
+check "init rc" 0 "$rc"
+check "init inventory" "topology: single" "$(head -1 "$W/inventory.yml" 2>/dev/null)"
+grep -q "name: node1" "$W/inventory.yml" && grep -q "address: 192.0.2.10" "$W/inventory.yml"; check "init node" 0 $?
+check "init argv" "$PRE init-vault" "$(tail -1 "$T/calls")"
+rm -f "$W/inventory.yml"
+printf 'ha\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
+check "init ha rc" 2 "$rc"
+grep -q "not available in this release" "$T/out"; check "init ha message" 0 $?
+[ ! -e "$W/inventory.yml" ]; check "init ha writes nothing" 0 $?
+exit $fail
