@@ -293,3 +293,17 @@ def test_path_resolving_outside_is_refused_without_hashing(tmp_path, monkeypatch
     with pytest.raises(BundleError, match="outside"):
         verify_manifest(b)
     assert not any("link" in Path(p).parts for p in hashed)
+
+
+@needs_sh
+def test_build_bundle_never_ships_runtime_cert_key_or_geoip_dirs(tmp_path):
+    repo, env, _ = _sandbox(tmp_path)
+    for rel, name in (("nginx/certs", "privkey.pem"), ("mmdb", "x.mmdb"), ("nginx/acme", "tok")):
+        (repo / rel).mkdir(parents=True, exist_ok=True)
+        (repo / rel / name).write_text("secret\n")
+    out = tmp_path / "out"
+    r = _run_script(repo, env, tmp_path, "--version", "1.0.0", "--out", str(out))
+    assert r.returncode == 0, r.stderr
+    b = out / "adsiem-bundle-1.0.0"
+    for rel in ("nginx/certs", "mmdb", "nginx/acme"):
+        assert (b / rel).is_dir() and not any((b / rel).iterdir()), rel

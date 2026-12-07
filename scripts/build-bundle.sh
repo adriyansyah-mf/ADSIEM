@@ -137,6 +137,9 @@ cp -R "$ROOT/compose" "$DEST/compose"
 cp -R "$ROOT/rules" "$DEST/rules"
 cp -R "$ROOT/decoders" "$DEST/decoders"
 for m in $MOUNTS; do
+  case " $RUNTIME_DIRS " in
+    *" $m "*) mkdir -p "$DEST/$m"; continue ;;  # never copy: may hold keys, certs, GeoIP data
+  esac
   [ -e "$DEST/$m" ] && continue
   if [ -e "$ROOT/$m" ]; then
     mkdir -p "$DEST/$(dirname "$m")"
