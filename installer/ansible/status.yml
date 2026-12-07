@@ -1,0 +1,7 @@
+---
+- name: Status
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: status

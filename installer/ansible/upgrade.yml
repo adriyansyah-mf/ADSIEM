@@ -1,0 +1,150 @@
+---
+# Rolling upgrade (scale; also works for single). Run by `adsiem upgrade <bundle-dir>` after the
+# CLI has verified the bundle. Extra vars as for site.yml, bundle_dir and bundle_tag always set.
+#   1. render on the controller
+#   2. data node: images are loaded only. The stores are recreated (one at a time) only when an
+#      image id changed AND the operator passed --restart-data (restart_data=true). Upgrade does
+#      not redeploy the data node's config or rendered compose; it only loads images.
+#   3. app nodes one at a time (serial: 1). Each waits for all its services to be healthy before
+#      the next host starts. The first app node starts server-api first, which applies the
+#      schema migrations once (server-api holds a pg advisory lock at startup) before the
+#      remaining services restart.
+- name: Render per-node compose and env on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Clear stale rendered output (it holds secrets from earlier runs)
+      ansible.builtin.file:
+        path: "{{ render_dir }}"
+        state: absent
+    - name: Render compose and .env for every node
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python', '-m', 'adsiem_installer.cli', 'render',
+              '--inventory', inventory_file, '--vault', vault_dir, '--out', render_dir,
+              '--bundle-tag', bundle_tag] }}
+      changed_when: true
+
+- name: Data node
+  hosts: data
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Node paths
+      ansible.builtin.set_fact:
+        project_dir: /opt/adsiem
+        tls_dir: /etc/adsiem/tls
+        stores: [postgres, redis, elasticsearch, minio]
+
+    - name: Image ids before the load
+      ansible.builtin.shell:
+        cmd: >-
+          docker compose config --images | sort -u | xargs -r docker image inspect --format '{{ '{{' }}.Id{{ '}}' }}' 2>/dev/null | sort
+        chdir: "{{ project_dir }}"
+      register: images_before
+      changed_when: false
+      failed_when: false
+
+    - name: Copy the image tarball
+      ansible.builtin.copy:
+        src: "{{ bundle_dir }}/images/images.tar"
+        dest: /var/tmp/adsiem-images.tar
+        mode: "0600"
+
+    - name: docker load
+      ansible.builtin.command: docker load -i /var/tmp/adsiem-images.tar
+      changed_when: true
+
+    - name: Remove the image tarball
+      ansible.builtin.file: {path: /var/tmp/adsiem-images.tar, state: absent}
+
+    - name: Image ids after the load
+      ansible.builtin.shell:
+        cmd: >-
+          docker compose config --images | sort -u | xargs -r docker image inspect --format '{{ '{{' }}.Id{{ '}}' }}' 2>/dev/null | sort
+        chdir: "{{ project_dir }}"
+      register: images_after
+      changed_when: false
+      failed_when: false
+
+    - name: Decide whether the data stores must restart
+      ansible.builtin.set_fact:
+        data_images_changed: "{{ images_before.stdout != images_after.stdout }}"
+
+    - name: Recreate each data store with the new image, one at a time, waiting for health
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/data/tasks/store.yml"
+      loop: "{{ stores }}"
+      loop_control: {loop_var: store}
+      when: (restart_data | default(false) | bool) and (data_images_changed | bool)
+
+    - name: Say that the data stores were left alone
+      ansible.builtin.debug:
+        msg: "data stores not restarted; use --restart-data to apply store image changes"
+      when: (data_images_changed | bool) and not (restart_data | default(false) | bool)
+
+- name: App nodes
+  hosts: app
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Node paths
+      ansible.builtin.set_fact:
+        project_dir: /opt/adsiem
+        tls_dir: /etc/adsiem/tls
+
+    - name: Deploy project, secrets env and CA (loads the new images)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/deploy.yml"
+
+    # Migrations run once: server-api on the first app node starts alone, runs the startup
+    # migrations, and must be healthy before any other service or node is touched.
+    - name: Migrate on the first app node (server-api first)
+      when: inventory_hostname == groups['app'][0]
+      block:
+        - name: Recreate server-api (runs the startup migrations)
+          ansible.builtin.command:
+            cmd: docker compose up -d server-api
+            chdir: "{{ project_dir }}"
+          changed_when: true
+
+        - name: Wait for server-api to be healthy
+          ansible.builtin.command:
+            cmd: docker compose ps --format json server-api
+            chdir: "{{ project_dir }}"
+          register: api_ps
+          changed_when: false
+          until: >-
+            api_ps.stdout | trim != '' and
+            (api_ps.stdout.splitlines() | map('from_json') | map(attribute='Health', default='') | list | unique | list) == ['healthy']
+          retries: 60
+          delay: 5
+
+    - name: Start the remaining app services
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ project_dir }}"
+      changed_when: true
+
+    # The next host does not start until every service on this one is running and, where it
+    # has a healthcheck, healthy.
+    - name: Wait for every service on this node to be healthy
+      ansible.builtin.command:
+        cmd: docker compose ps --format json
+        chdir: "{{ project_dir }}"
+      register: node_ps
+      changed_when: false
+      until: >-
+        node_ps.stdout | trim != '' and
+        (node_ps.stdout.splitlines() | map('from_json') | map(attribute='State') | list | unique | list) == ['running'] and
+        (node_ps.stdout.splitlines() | map('from_json') | map(attribute='Health', default='') | list | unique | list | difference(['healthy', ''])) == []
+      retries: 60
+      delay: 5
+
+- name: Status
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: status

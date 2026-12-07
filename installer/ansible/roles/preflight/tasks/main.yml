@@ -1,0 +1,114 @@
+---
+# Checks per node. Minimums are variables; override with -e.
+- name: Defaults
+  ansible.builtin.set_fact:
+    min_cpu: "{{ min_cpu | default(4) }}"
+    min_ram_mb: "{{ min_ram_mb | default(7500) }}"
+    min_disk_gb: "{{ min_disk_gb | default(50) }}"
+    min_max_map_count: 262144
+
+- name: OS is a supported Linux
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_distribution in ['Ubuntu', 'Debian', 'RedHat', 'CentOS', 'Rocky', 'AlmaLinux']
+    fail_msg: "Unsupported OS {{ ansible_distribution | default('?') }}"
+
+- name: CPU, RAM and disk minimums
+  ansible.builtin.assert:
+    that:
+      - ansible_processor_vcpus >= min_cpu | int
+      - ansible_memtotal_mb >= min_ram_mb | int
+      - (ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first | default(0)) / 1073741824 >= min_disk_gb | int
+    fail_msg: "Needs {{ min_cpu }} CPU, {{ min_ram_mb }} MB RAM, {{ min_disk_gb }} GB free on /"
+
+- name: Docker is installed
+  ansible.builtin.command: docker version --format '{{ '{{' }}.Server.Version{{ '}}' }}'
+  register: docker_ver
+  changed_when: false
+
+# Compose 2.21 or later: earlier releases print a JSON array from `ps --format json`, not NDJSON.
+- name: Docker Compose v2
+  ansible.builtin.command: docker compose version --short
+  register: compose_ver
+  changed_when: false
+  failed_when: compose_ver.rc != 0 or compose_ver.stdout | trim is version('2.21', '<')
+
+- name: Read vm.max_map_count
+  ansible.builtin.command: sysctl -n vm.max_map_count
+  register: map_count
+  changed_when: false
+  when: "'data' in group_names"
+
+- name: vm.max_map_count is at least 262144 (Elasticsearch)
+  ansible.builtin.assert:
+    that: map_count.stdout | int >= min_max_map_count
+    fail_msg: "vm.max_map_count is {{ map_count.stdout }}; run: sysctl -w vm.max_map_count=262144"
+  when: "'data' in group_names"
+
+- name: Time sync (NTP)
+  ansible.builtin.command: timedatectl show -p NTPSynchronized --value
+  register: ntp
+  changed_when: false
+
+- name: Clock is NTP synchronized
+  ansible.builtin.assert:
+    that: ntp.stdout | trim == 'yes'
+    fail_msg: "NTP is not synchronized on {{ inventory_hostname }}"
+
+- name: Is this a re-run (project already deployed)
+  ansible.builtin.stat: {path: /opt/adsiem/docker-compose.yml}
+  register: deployed
+
+- name: App ports are free (443 and 80)
+  ansible.builtin.wait_for:
+    port: "{{ item }}"
+    state: stopped
+    timeout: 2
+  loop: [80, 443]
+  when: "'app' in group_names and not deployed.stat.exists"
+
+- name: Data ports are free (5432, 6379, 9200, 9000)
+  ansible.builtin.wait_for:
+    port: "{{ item }}"
+    state: stopped
+    timeout: 2
+  loop: [5432, 6379, 9200, 9000]
+  when: "'data' in group_names and not deployed.stat.exists"
+
+- name: Reachability, every node to every other node (ICMP, warning only)
+  ansible.builtin.command: "ping -c 1 -W 3 {{ hostvars[item].ansible_host }}"
+  loop: "{{ groups['all'] | difference([inventory_hostname]) }}"
+  changed_when: false
+  failed_when: false
+  register: icmp
+
+- name: Reachability, SSH port of every other node
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].ansible_host }}"
+    port: "{{ hostvars[item].ansible_port | default(22) }}"
+    timeout: 5
+  loop: "{{ groups['all'] | difference([inventory_hostname]) }}"
+
+# Used ports: a temporary listener on each data port of the data node, probed from the
+# app nodes; a listener on 80 and 443 of the app nodes, probed from the data node.
+- name: Start temporary listeners on the ports this node will use
+  ansible.builtin.shell: |
+    for p in {{ used_ports | join(' ') }}; do
+      nohup timeout 40 python3 -c "import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',int(sys.argv[1])));s.listen(5);[s.accept() for _ in range(1000)]" $p >/dev/null 2>&1 &
+    done
+  vars:
+    used_ports: "{{ [5432, 6379, 9200, 9000] if 'data' in group_names else [80, 443] }}"
+  when: not deployed.stat.exists
+  changed_when: false
+
+- name: Probe the used ports of every other node
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item.0].ansible_host }}"
+    port: "{{ item.1 }}"
+    timeout: 5
+  loop: "{{ probe_pairs }}"
+  vars:
+    probe_pairs: >-
+      {% set out = [] %}{% for h in groups['all'] | difference([inventory_hostname]) %}{% for p in ([5432, 6379, 9200, 9000] if h in groups['data'] else [80, 443]) %}{% set _ = out.append([h, p]) %}{% endfor %}{% endfor %}{{ out }}
+  when: not deployed.stat.exists

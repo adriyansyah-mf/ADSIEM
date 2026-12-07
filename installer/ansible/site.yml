@@ -1,0 +1,53 @@
+---
+# Run from the installer image. Extra vars (set by the CLI, never secret values):
+#   inventory_file  path to the ADSIEM inventory yaml (topology, nodes)
+#   vault_dir       controller path of the vault (secrets.env, ca.crt, nodes/<name>/tls.*)
+#   bundle_dir      controller path of the verified bundle (offline install)
+#   render_dir      controller scratch dir for rendered output (default /tmp/adsiem-render)
+#   bundle_tag      bundle version tag; reaches render() as --bundle-tag
+# Ansible groups: data, app (one host per node, vars: node_name, ansible_host).
+- name: Preflight
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - role: preflight
+
+- name: Render per-node compose and env on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Clear stale rendered output (it holds secrets from earlier runs)
+      ansible.builtin.file:
+        path: "{{ render_dir }}"
+        state: absent
+    - name: Render compose and .env for every node
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python', '-m', 'adsiem_installer.cli', 'render',
+              '--inventory', inventory_file, '--vault', vault_dir, '--out', render_dir]
+             + (['--bundle-tag', bundle_tag] if bundle_tag | default('') != '' else []) }}
+      changed_when: true
+
+- name: Data node
+  hosts: data
+  become: true
+  gather_facts: false
+  roles:
+    - role: data
+
+- name: App nodes
+  hosts: app
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  roles:
+    - role: app
+
+- name: Status
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: status

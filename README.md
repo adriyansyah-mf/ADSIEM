@@ -632,6 +632,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 **4. Log in.** Open `https://<your-server>` — `admin` / `admin123` — then immediately
 change the admin password (**Settings → Users**).
 
+For several nodes (one data node, several app nodes) use the installer; see [docs/operations/multi-node-install.md](docs/operations/multi-node-install.md).
+
 For local development instead of a production deploy, see [Development](#development) below.
 
 ## Development

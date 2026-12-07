@@ -1,0 +1,521 @@
+# Shared service definitions for the multi-node installer: docker-compose.yml
+# with docker-compose.prod.yml already applied. docker-compose.yml stays the
+# commented source for existing installs; keep the two in step.
+name: siem-platform
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-soc_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-soc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-soc}
+    volumes:
+    - postgres_data:/var/lib/postgresql/data
+    - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U ${POSTGRES_USER:-soc} -d ${POSTGRES_DB:-soc_platform}
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: '1.0'
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+    - sh
+    - /usr/local/bin/redis-start.sh
+    environment:
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-1536mb}
+    volumes:
+    - redis_data:/data
+    - ./redis/start.sh:/usr/local/bin/redis-start.sh:ro
+    healthcheck:
+      test:
+      - CMD
+      - redis-cli
+      - ping
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+  backup:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    entrypoint:
+    - sh
+    - /usr/local/bin/backup.sh
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-soc_platform}
+      PGUSER: ${POSTGRES_USER:-soc}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-soc}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_S3_ENABLED: ${BACKUP_S3_ENABLED:-false}
+    volumes:
+    - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
+    - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+    - siem-net
+  backup-upload:
+    profiles:
+    - s3-backup
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    entrypoint:
+    - sh
+    - -c
+    - "while true; do\n  for req in /backups/postgres/.upload-pending/*.req; do\n    [ -e \"$$req\" ] || continue\n    dump=\"$$(cat \"$$req\")\"\n    if [ ! -e \"$$dump\" ]; then mv \"$$req\" \"$$req.skipped\"; continue; fi\n    python -m worker.backup_upload \"$$dump\" && mv \"$$req\" \"$$req.done\"\n  done\n  sleep 60\ndone\n"
+    environment:
+      ARCHIVE_S3_ENDPOINT: ${ARCHIVE_S3_ENDPOINT:-}
+      ARCHIVE_S3_BUCKET: ${ARCHIVE_S3_BUCKET:-}
+      ARCHIVE_S3_REGION: ${ARCHIVE_S3_REGION:-us-east-1}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:-}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
+      ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-backups/postgres}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
+    volumes:
+    - ${BACKUP_DIR:-./backups}:/backups:ro
+    - ${BACKUP_DIR:-./backups}/postgres/.upload-pending:/backups/postgres/.upload-pending
+    networks:
+    - siem-net
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: 'false'
+      xpack.security.enrollment.enabled: 'false'
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+      path.repo: /usr/share/elasticsearch/snapshots
+    volumes:
+    - es_data:/usr/share/elasticsearch/data
+    - ${BACKUP_DIR:-./backups}/elasticsearch:/usr/share/elasticsearch/snapshots
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -sf http://localhost:9200/_cluster/health || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+          cpus: '1.0'
+  9router:
+    image: decolua/9router:latest
+    restart: unless-stopped
+    environment:
+      PORT: '20128'
+      JWT_SECRET: ${NINEROUTER_JWT_SECRET:-change-me-ninerouter-jwt-secret}
+      INITIAL_PASSWORD: ${NINEROUTER_INITIAL_PASSWORD:-change-me-ninerouter-password}
+      API_KEY_SECRET: ${NINEROUTER_API_KEY_SECRET:-change-me-ninerouter-secret}
+      REQUIRE_API_KEY: 'false'
+    volumes:
+    - ninerouter_data:/app/data
+    ports:
+    - 20129:20128
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - wget -qO- http://127.0.0.1:20128/ >/dev/null 2>&1 || exit 1
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    labels:
+      com.centurylinklabs.watchtower.enable: 'true'
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: '0.5'
+  watchtower:
+    image: containrrr/watchtower:1.7.1
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_LABEL_ENABLE: 'true'
+      WATCHTOWER_CLEANUP: 'true'
+      WATCHTOWER_SCHEDULE: ${WATCHTOWER_SCHEDULE:-0 0 19 * * *}
+      WATCHTOWER_TIMEOUT: 60s
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+  package-builder:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile.packages
+    volumes:
+    - agent_packages:/output
+    restart: 'no'
+    networks:
+    - siem-net
+  geoip-init:
+    image: curlimages/curl:8.11.1
+    user: 0:0
+    entrypoint:
+    - sh
+    - /update-geoip.sh
+    - /mmdb
+    environment:
+      GEOIP_MAX_AGE_DAYS: ${GEOIP_MAX_AGE_DAYS:-30}
+      GEOIP_SOFT_FAIL: '1'
+      GEOIP_MIRROR: ${GEOIP_MIRROR:-https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download}
+    volumes:
+    - ./scripts/update-geoip.sh:/update-geoip.sh:ro
+    - ./mmdb:/mmdb
+    restart: 'no'
+    networks:
+    - siem-net
+  server-api:
+    build:
+      context: .
+      dockerfile: server-api/Dockerfile
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://soc:soc@postgres:5432/soc_platform}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET: ${JWT_SECRET}
+      AGENT_ENROLLMENT_TOKEN: ${AGENT_ENROLLMENT_TOKEN:-bootstrap-token}
+      LOG_LEVEL: info
+      REDIS_STREAM_KEY: ${REDIS_STREAM_KEY:-siem:logs}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      GEOIP_DIR: /app/mmdb
+      SOC_HQ_LAT: ${SOC_HQ_LAT:-}
+      SOC_HQ_LON: ${SOC_HQ_LON:-}
+      SOC_HQ_LABEL: ${SOC_HQ_LABEL:-}
+      EVIDENCE_INGEST_ENABLED: ${EVIDENCE_INGEST_ENABLED:-false}
+      EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-0}
+      ARCHIVE_BACKEND: ${ARCHIVE_BACKEND:-local}
+      ARCHIVE_S3_ENDPOINT: ${ARCHIVE_S3_ENDPOINT:-}
+      ARCHIVE_S3_BUCKET: ${ARCHIVE_S3_BUCKET:-}
+      ARCHIVE_S3_PREFIX: ${ARCHIVE_S3_PREFIX:-}
+      ARCHIVE_S3_REGION: ${ARCHIVE_S3_REGION:-us-east-1}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:-}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
+      ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
+      ARCHIVE_SPOOL_DIR: ${ARCHIVE_SPOOL_DIR:-}
+    volumes:
+    - agent_packages:/app/packages:ro
+    - ./mmdb:/app/mmdb:ro
+    - ${BACKUP_DIR:-./backups}/archive:/archive:ro
+    depends_on:
+      package-builder:
+        condition: service_completed_successfully
+      geoip-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - python -c "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    networks:
+    - siem-net
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 512m
+          cpus: '0.5'
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-change-me-searxng-secret}
+    volumes:
+    - ./searxng:/etc/searxng
+    networks:
+    - siem-net
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://soc:soc@postgres:5432/soc_platform}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_STREAM_KEY: ${REDIS_STREAM_KEY:-siem:logs}
+      REDIS_CONSUMER_GROUP: ${REDIS_CONSUMER_GROUP:-siem-workers}
+      EVIDENCE_DISPATCH_MAX_BACKLOG: ${EVIDENCE_DISPATCH_MAX_BACKLOG:-2000}
+      EVIDENCE_GROUP_BUDGET_BYTES: ${EVIDENCE_GROUP_BUDGET_BYTES:-0}
+      EVIDENCE_PAYLOAD_RETENTION_HOURS: ${EVIDENCE_PAYLOAD_RETENTION_HOURS:-24}
+      DECODERS_DIR: /app/decoders
+      RULES_DIR: /app/rules
+      LOG_LEVEL: info
+      NINEROUTER_BASE_URL: ${NINEROUTER_BASE_URL:-http://9router:20128/v1}
+      NINEROUTER_API_KEY: ${NINEROUTER_API_KEY:-}
+      NINEROUTER_MODEL: ${NINEROUTER_MODEL:-combo}
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+      RELOAD_INTERVAL: ${RELOAD_INTERVAL:-60}
+      WEBHOOK_RETRY_INTERVAL: ${WEBHOOK_RETRY_INTERVAL:-30}
+      MAX_WEBHOOK_ATTEMPTS: ${MAX_WEBHOOK_ATTEMPTS:-5}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      GEOIP_DIR: /app/mmdb
+      ARCHIVE_BACKEND: ${ARCHIVE_BACKEND:-local}
+      ARCHIVE_S3_ENDPOINT: ${ARCHIVE_S3_ENDPOINT:-}
+      ARCHIVE_S3_BUCKET: ${ARCHIVE_S3_BUCKET:-}
+      ARCHIVE_S3_PREFIX: ${ARCHIVE_S3_PREFIX:-}
+      ARCHIVE_S3_REGION: ${ARCHIVE_S3_REGION:-us-east-1}
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:-}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:-}
+      ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
+      ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
+      ARCHIVE_SPOOL_DIR: ${ARCHIVE_SPOOL_DIR:-}
+    volumes:
+    - ./decoders:/app/decoders:ro
+    - ./rules:/app/rules:ro
+    - ./mmdb:/app/mmdb:ro
+    - ${BACKUP_DIR:-./backups}/archive:/archive
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      9router:
+        condition: service_healthy
+      server-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - python -c "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    networks:
+    - siem-net
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 1g
+          cpus: '1.0'
+  syslog-receiver:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-}
+    command:
+    - python
+    - -m
+    - worker.syslog_receiver
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://soc:soc@postgres:5432/soc_platform}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_STREAM_KEY: ${REDIS_STREAM_KEY:-siem:logs}
+      LOG_LEVEL: info
+      SYSLOG_UDP_PORT: '5514'
+      SYSLOG_TCP_PORT: '5514'
+    ports:
+    - ${SYSLOG_PORT:-514}:5514/udp
+    - ${SYSLOG_PORT:-514}:5514/tcp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      server-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - python -c "import urllib.request; urllib.request.urlopen('http://localhost:8002/')"
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: '0.5'
+  netflow-collector:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        HF_ENDPOINT: ${HF_ENDPOINT:-}
+    command:
+    - python
+    - -m
+    - worker.netflow.collector
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://soc:soc@postgres:5432/soc_platform}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      ELASTICSEARCH_URL: ${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      LOG_LEVEL: info
+      NETFLOW_PORT: '2055'
+      IPFIX_PORT: '4739'
+      GEOIP_DIR: /app/mmdb
+    ports:
+    - ${NETFLOW_HOST_PORT:-2055}:2055/udp
+    - ${IPFIX_HOST_PORT:-4739}:4739/udp
+    volumes:
+    - ./mmdb:/app/mmdb:ro
+    depends_on:
+      geoip-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      server-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - python -c "import urllib.request; urllib.request.urlopen('http://localhost:8003/')"
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: '0.5'
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ''
+    restart: unless-stopped
+    depends_on:
+    - server-api
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: '0.25'
+    environment:
+      LOG_LEVEL: info
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+    - 80:80
+    - 443:443
+    volumes:
+    - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+    - ./nginx/certs:/etc/nginx/certs:ro
+    - ./nginx/adsiem-https.conf:/etc/nginx/adsiem-https.conf:ro
+    - ./nginx/acme:/var/www/certbot:ro
+    depends_on:
+    - server-api
+    - dashboard
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - wget -qO- http://127.0.0.1:80/health >/dev/null 2>&1 || exit 1
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    networks:
+    - siem-net
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: '0.25'
+  agent-demo:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    hostname: agent-demo
+    environment:
+      AGENT_ENROLLMENT_TOKEN: ${AGENT_ENROLLMENT_TOKEN:-bootstrap-token}
+    cap_add:
+    - NET_ADMIN
+    - NET_RAW
+    - BPF
+    - SYS_RESOURCE
+    - SYS_ADMIN
+    depends_on:
+      server-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pgrep -f '/app/agent' || exit 1
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+    networks:
+    - siem-net
+    profiles:
+    - demo
+volumes:
+  postgres_data: null
+  redis_data: null
+  es_data: null
+  ninerouter_data: null
+  agent_packages: null
+networks:
+  siem-net:
+    driver: bridge

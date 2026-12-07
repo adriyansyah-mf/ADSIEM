@@ -1,0 +1,21 @@
+# single: one node, data and app together. Same stack as
+# docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+x-adsiem:
+  services:
+    - postgres
+    - redis
+    - backup
+    - backup-upload
+    - elasticsearch
+    - 9router
+    - watchtower
+    - package-builder
+    - geoip-init
+    - server-api
+    - searxng
+    - worker
+    - syslog-receiver
+    - netflow-collector
+    - dashboard
+    - nginx
+    - agent-demo

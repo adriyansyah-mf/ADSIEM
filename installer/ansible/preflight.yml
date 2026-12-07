@@ -1,0 +1,7 @@
+---
+- name: Preflight
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - role: preflight

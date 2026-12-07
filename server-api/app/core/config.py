@@ -1,4 +1,4 @@
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     REDIS_CONSUMER_GROUP: str = "siem-workers"
     ELASTICSEARCH_URL: str = "http://elasticsearch:9200"
     ELASTICSEARCH_HOSTS: str = ""
+    # scale: the private CA and the client credentials (empty on single: no change)
+    ELASTICSEARCH_CA_CERTS: str = ""
+    ELASTICSEARCH_USERNAME: str = ""
+    ELASTICSEARCH_PASSWORD: SecretStr = SecretStr("")
     DATABASE_HOSTS: str = ""
     REDIS_SENTINELS: str = ""
     REDIS_SENTINEL_MASTER: str = "mymaster"

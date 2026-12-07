@@ -1,0 +1,38 @@
+---
+- name: Node paths
+  ansible.builtin.set_fact:
+    project_dir: /opt/adsiem
+    tls_dir: /etc/adsiem/tls
+
+- name: Deploy project, secrets env and CA (app nodes get ca.crt only)
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/deploy.yml"
+
+# The repo has no separate migrate command: server-api applies its schema migrations
+# (db init plus the _migrate_* functions) at startup. To run them once, the first app node
+# starts server-api and is waited on; the other nodes start only after it is healthy.
+- name: Start server-api on the first app node and wait for health
+  when: inventory_hostname == groups['app'][0]
+  block:
+    - name: Start server-api (runs the startup migrations)
+      ansible.builtin.command:
+        cmd: docker compose up -d server-api
+        chdir: "{{ project_dir }}"
+      changed_when: true
+
+    - name: Wait for server-api to be healthy
+      ansible.builtin.command:
+        cmd: docker compose ps --format json server-api
+        chdir: "{{ project_dir }}"
+      register: ps
+      changed_when: false
+      until: >-
+        ps.stdout | trim != '' and
+        (ps.stdout.splitlines() | map('from_json') | map(attribute='Health', default='') | list | unique | list) == ['healthy']
+      retries: 60
+      delay: 5
+
+- name: Start the app services
+  ansible.builtin.command:
+    cmd: docker compose up -d
+    chdir: "{{ project_dir }}"
+  changed_when: true
