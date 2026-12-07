@@ -1,6 +1,7 @@
 """Elasticsearch host rotation: round-robin over several nodes, skipping a node
 that failed until its cooldown passes. The server-api image carries its own copy
 (server-api/app/core/es_hosts.py) because the two images share no code."""
+import ssl
 import time
 from typing import Callable
 
@@ -9,9 +10,21 @@ import httpx
 _DOWN_STATUSES = (502, 503, 504)
 
 
+def client_kwargs(ca_certs: str = "", username: str = "", password: str = "") -> dict:
+    """Extra httpx.AsyncClient kwargs for a secured cluster: verify against the CA file
+    at `ca_certs`, basic auth when `username` is set. All empty (single topology): {}."""
+    kwargs: dict = {}
+    if ca_certs:
+        kwargs["verify"] = ssl.create_default_context(cafile=ca_certs)
+    if username:
+        kwargs["auth"] = httpx.BasicAuth(username, password)
+    return kwargs
+
+
 class HostPool:
     def __init__(self, urls: list[str], cooldown: float = 30.0, clock: Callable[[], float] = time.monotonic,
-                 client_factory: Callable[[str], httpx.AsyncClient] | None = None):
+                 client_factory: Callable[[str], httpx.AsyncClient] | None = None,
+                 client_kwargs: dict | None = None):
         if not urls:
             raise ValueError("HostPool needs at least one url")
         self.urls = [u.rstrip("/") for u in urls]
@@ -19,7 +32,8 @@ class HostPool:
         self._clock = clock
         self._down_until: dict[str, float] = {}
         self._turn = 0
-        self._factory = client_factory or (lambda base: httpx.AsyncClient(base_url=base, timeout=15))
+        extra = client_kwargs or {}
+        self._factory = client_factory or (lambda base: httpx.AsyncClient(base_url=base, timeout=15, **extra))
         self._clients: dict[str, httpx.AsyncClient] = {}
 
     def order(self) -> list[str]:

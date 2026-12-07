@@ -5,8 +5,9 @@ together, since they're always 1:1 and always queried together."""
 import json
 import httpx
 import structlog
-from worker.config import ELASTICSEARCH_HOSTS, ELASTICSEARCH_URL
-from worker.es_hosts import HostPool, RotatingClient
+from worker.config import (ELASTICSEARCH_CA_CERTS, ELASTICSEARCH_HOSTS, ELASTICSEARCH_PASSWORD,
+                           ELASTICSEARCH_URL, ELASTICSEARCH_USERNAME)
+from worker.es_hosts import HostPool, RotatingClient, client_kwargs
 from worker.hosts import parse_urls
 
 log = structlog.get_logger()
@@ -39,10 +40,11 @@ def _get_client() -> "httpx.AsyncClient | RotatingClient":
     global _client
     if _client is None:
         urls = parse_urls(ELASTICSEARCH_HOSTS) if ELASTICSEARCH_HOSTS.strip() else []
+        extra = client_kwargs(ELASTICSEARCH_CA_CERTS, ELASTICSEARCH_USERNAME, ELASTICSEARCH_PASSWORD)
         if urls:
-            _client = RotatingClient(HostPool(urls))
+            _client = RotatingClient(HostPool(urls, client_kwargs=extra))
         else:
-            _client = httpx.AsyncClient(base_url=ELASTICSEARCH_URL, timeout=15)
+            _client = httpx.AsyncClient(base_url=ELASTICSEARCH_URL, timeout=15, **extra)
     return _client
 
 

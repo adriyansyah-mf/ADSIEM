@@ -4,7 +4,7 @@ merged into one document per ingested line — see worker/worker/es_client.py
 for the mapping this mirrors)."""
 import httpx
 from app.core.config import settings
-from app.core.es_hosts import HostPool, RotatingClient
+from app.core.es_hosts import HostPool, RotatingClient, client_kwargs
 
 LOGS_INDEX = "logs"
 
@@ -36,10 +36,12 @@ def _get_client() -> "httpx.AsyncClient | RotatingClient":
     global _client
     if _client is None:
         urls = [u.strip() for u in settings.ELASTICSEARCH_HOSTS.split(",") if u.strip()]
+        extra = client_kwargs(settings.ELASTICSEARCH_CA_CERTS, settings.ELASTICSEARCH_USERNAME,
+                              settings.ELASTICSEARCH_PASSWORD.get_secret_value())
         if urls:
-            _client = RotatingClient(HostPool(urls))
+            _client = RotatingClient(HostPool(urls, client_kwargs=extra))
         else:
-            _client = httpx.AsyncClient(base_url=settings.ELASTICSEARCH_URL, timeout=15)
+            _client = httpx.AsyncClient(base_url=settings.ELASTICSEARCH_URL, timeout=15, **extra)
     return _client
 
 

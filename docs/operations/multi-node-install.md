@@ -191,9 +191,6 @@ from then on `add-node` requires `--bundle`, so every node runs the same build.
 - No VIP (R1, above).
 - Elasticsearch, Postgres, Redis and MinIO TLS and authentication are wired in the
   compose files and playbooks but have never been run on a real cluster.
-- App code does not yet use the ES CA or credentials. This is an open blocker: until it
-  is fixed, a scale install with Elasticsearch authentication on will not have the app
-  talking to Elasticsearch correctly.
 - `backup-upload` does not run on scale app nodes (its profile is `s3-backup`), so no
   backup dumps reach MinIO on scale.
 - The MinIO service account the app uses inherits the root policy (no narrower policy).
