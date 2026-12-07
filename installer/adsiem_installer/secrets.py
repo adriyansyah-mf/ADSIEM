@@ -36,19 +36,36 @@ _NODE_DAYS = 825
 
 
 def _mkdir(path: Path) -> None:
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
+    """Create path and every missing parent with mode 0700 (mkdir mode is masked by umask)."""
+    missing = []
+    cur = path
+    while not cur.exists():
+        missing.append(cur)
+        cur = cur.parent
+    for d in reversed(missing):
+        d.mkdir(mode=0o700, exist_ok=True)
+        try:
+            os.chmod(d, 0o700)
+        except OSError:
+            pass
 
 
 def _write_new(path: Path, data: bytes) -> None:
-    """Create path with mode 0600; never touches an existing file."""
+    """Atomically create path (0600). Never overwrites: os.link fails if it exists."""
     _mkdir(path.parent)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
+    tmp = path.with_name(f"{path.name}.tmp.{_secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def _pem_key(key) -> bytes:
@@ -66,6 +83,16 @@ def _name(cn: str) -> x509.Name:
 def _ensure_secrets(vault: Path) -> None:
     path = vault / "secrets.env"
     if path.exists():
+        found = {}
+        for line in path.read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                found[k] = v
+        bad = [n for n in SECRET_NAMES if not found.get(n)]
+        if bad:
+            raise RuntimeError(
+                f"{path} is incomplete or empty for: {', '.join(bad)}; refusing to continue"
+            )
         return
     lines = []
     for name in SECRET_NAMES:

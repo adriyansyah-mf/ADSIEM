@@ -69,3 +69,26 @@ def test_added_node_only_gets_its_cert(tmp_path):
     ca = x509.load_pem_x509_certificate((vault / "ca/ca.crt").read_bytes())
     leaf = x509.load_pem_x509_certificate((vault / "nodes/node2/tls.crt").read_bytes())
     assert leaf.issuer == ca.subject
+
+
+def test_incomplete_secrets_env_fails_closed(tmp_path):
+    import pytest
+
+    vault = tmp_path / "vault"
+    inv = _inv("node2")
+    ensure_vault(vault, inv)
+    path = vault / "secrets.env"
+    lines = path.read_text().splitlines()
+    last = lines[-1].split("=", 1)[0]
+    path.write_text("\n".join(lines[:-1]) + "\n")
+    before = _snapshot(vault)
+    with pytest.raises(RuntimeError) as exc:
+        ensure_vault(vault, inv)
+    assert last in str(exc.value)
+    assert _snapshot(vault) == before
+
+
+def test_no_temp_files_left_behind(tmp_path):
+    vault = tmp_path / "vault"
+    ensure_vault(vault, _inv("node2"))
+    assert not [p for p in vault.rglob("*") if ".tmp" in p.name]
