@@ -1,0 +1,81 @@
+---
+# Shared by the data and app roles: load images, place the project, recreate runtime dirs,
+# write the env file with secrets read from the controller vault (mode 0600).
+- name: Pack the bundle project tree on the controller
+  ansible.builtin.command:
+    argv: [tar, -C, "{{ bundle_dir }}", --exclude=./images, --exclude=./manifest.json, -czf, "{{ render_dir }}/project.tgz", .]
+  delegate_to: localhost
+  run_once: true
+  become: false
+  changed_when: true
+  when: bundle_dir is defined
+
+- name: Copy the image tarball
+  ansible.builtin.copy:
+    src: "{{ bundle_dir }}/images/images.tar"
+    dest: /var/tmp/adsiem-images.tar
+    mode: "0600"
+  when: bundle_dir is defined
+
+- name: docker load
+  ansible.builtin.command: docker load -i /var/tmp/adsiem-images.tar
+  changed_when: true
+  when: bundle_dir is defined
+
+- name: Remove the image tarball
+  ansible.builtin.file: {path: /var/tmp/adsiem-images.tar, state: absent}
+  when: bundle_dir is defined
+
+- name: Project directory
+  ansible.builtin.file: {path: "{{ project_dir }}", state: directory, mode: "0755"}
+
+- name: Unpack the project tree
+  ansible.builtin.unarchive:
+    src: "{{ render_dir }}/project.tgz"
+    dest: "{{ project_dir }}"
+  when: bundle_dir is defined
+
+- name: Recreate runtime directories (never shipped in the bundle)
+  ansible.builtin.file:
+    path: "{{ project_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [mmdb, nginx/certs, nginx/acme]
+
+- name: Copy rendered compose file
+  ansible.builtin.copy:
+    src: "{{ render_dir }}/{{ node_name }}/docker-compose.yml"
+    dest: "{{ project_dir }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Read the vault secrets on the controller
+  ansible.builtin.set_fact:
+    vault_secrets: >-
+      {{ dict(lookup('file', vault_dir ~ '/secrets.env').splitlines()
+              | select('search', '=') | map('split', '=', 1)) }}
+  no_log: true
+
+- name: Write the env file with secret values filled in (0600)
+  ansible.builtin.copy:
+    dest: "{{ project_dir }}/.env"
+    mode: "0600"
+    owner: root
+    content: |
+      {% for line in lookup('file', render_dir ~ '/' ~ node_name ~ '/.env').splitlines() %}
+      {% set k = line.split('=')[0] %}
+      {% if line.endswith('=') and k in vault_secrets %}
+      {{ k }}={{ vault_secrets[k] }}
+      {% else %}
+      {{ line }}
+      {% endif %}
+      {% endfor %}
+  no_log: true
+
+- name: TLS directory
+  ansible.builtin.file: {path: "{{ tls_dir }}", state: directory, mode: "0755"}
+
+- name: Copy the CA certificate
+  ansible.builtin.copy:
+    src: "{{ vault_dir }}/ca.crt"
+    dest: "{{ tls_dir }}/ca.crt"
+    mode: "0644"
