@@ -1,0 +1,19 @@
+# scale, app role. searxng and 9router are added only when the inventory
+# enables them (see render.OPTIONAL_APP_SERVICES). No watchtower on a scale node,
+# so 9router drops its opt-in label.
+x-adsiem:
+  services:
+    - nginx
+    - dashboard
+    - server-api
+    - worker
+    - syslog-receiver
+    - netflow-collector
+    - geoip-init
+    - package-builder
+    - backup-upload
+  optional: [searxng, 9router]
+services:
+  9router:
+    labels:
+      com.centurylinklabs.watchtower.enable: null
