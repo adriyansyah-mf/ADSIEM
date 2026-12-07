@@ -13,7 +13,7 @@ SUPPORTED_TOPOLOGIES = ("single", "scale")
 
 _HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+    r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
 )
 
 
@@ -32,27 +32,42 @@ class Inventory:
     vip: str | None = None
     storage: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    load_errors: list[str] = field(default_factory=list)
 
 
 def load_inventory(path: str) -> Inventory:
-    with open(path, encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = yaml.safe_load(fh) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path}: malformed YAML: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ValueError("inventory must be a YAML mapping")
+        raise ValueError(f"{path}: inventory must be a YAML mapping")
 
     topology = raw.get("topology")
+    load_errors: list[str] = []
     nodes = []
-    for item in raw.get("nodes") or []:
-        item = item if isinstance(item, dict) else {}
+    raw_nodes = raw.get("nodes")
+    if raw_nodes is None:
+        raw_nodes = []
+    if not isinstance(raw_nodes, list):
+        load_errors.append("nodes must be a list")
+        raw_nodes = []
+    for idx, item in enumerate(raw_nodes, start=1):
+        if not isinstance(item, dict):
+            load_errors.append(f"node {idx} must be a mapping")
+            continue
         roles = item.get("roles")
         if roles is None:
             roles = ["data", "app"] if topology == "single" else []
-        elif isinstance(roles, str):
-            roles = [roles]
+        elif not isinstance(roles, list):
+            load_errors.append(f"node {idx}: roles must be a list")
+            roles = []
+        name, address = item.get("name"), item.get("address")
         nodes.append(
             Node(
-                name=str(item.get("name", "")),
-                address=str(item.get("address", "")),
+                name="" if name is None else str(name),
+                address="" if address is None else str(address),
                 roles=frozenset(str(r) for r in roles),
             )
         )
@@ -69,6 +84,7 @@ def load_inventory(path: str) -> Inventory:
         vip=vip,
         storage=raw.get("storage") or {},
         warnings=warnings,
+        load_errors=load_errors,
     )
 
 
@@ -82,16 +98,16 @@ def _valid_address(address: str) -> bool:
         pass
     if re.fullmatch(r"[0-9.]+", address):  # looks like an IPv4, but is not valid
         return False
-    return bool(_HOSTNAME_RE.match(address))
+    return bool(_HOSTNAME_RE.fullmatch(address))
 
 
 def validate(inv: Inventory) -> list[str]:
-    errors: list[str] = []
+    errors: list[str] = list(inv.load_errors)
 
     if inv.topology == "ha":
-        return ["topology 'ha' is not available in this release (use single or scale)"]
+        return errors + ["topology 'ha' is not available in this release (use single or scale)"]
     if inv.topology not in SUPPORTED_TOPOLOGIES:
-        return [f"unknown topology {inv.topology!r} (expected single or scale)"]
+        return errors + [f"unknown topology {inv.topology!r} (expected single or scale)"]
 
     seen = set()
     for n in inv.nodes:
@@ -106,6 +122,8 @@ def validate(inv: Inventory) -> list[str]:
         unknown = n.roles - ROLES
         if unknown:
             errors.append(f"node {label}: unknown role(s) {', '.join(sorted(unknown))}")
+        if inv.topology == "single" and n.roles != ROLES:
+            errors.append(f"node {label}: topology single requires roles data and app")
         if inv.topology == "scale" and not n.roles:
             errors.append(f"node {label}: roles are required for topology scale")
 
