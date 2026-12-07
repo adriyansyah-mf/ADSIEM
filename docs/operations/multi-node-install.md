@@ -31,6 +31,24 @@ address, or a DNS name that the operator points at one app node. If that node
 dies, repoint the DNS name (or the agents) at another app node until phase 2. The
 `vip` field is ignored.
 
+#### Where agents point
+
+In 1c agents and the dashboard use one address: an app node's address, or better a
+DNS name (for example `adsiem.example.test`) that the operator points at an app
+node. Any app node works: ingest goes through that node's nginx and server-api into
+Redis and Postgres on the data node, and workers on every app node consume the same
+queue.
+
+If that app node goes down, agents keep events in their local buffer and resend
+them later; the operator repoints the DNS record (or the agents) to another app
+node. With a DNS name one record changes, not every agent.
+
+Unverified option: one DNS name with one A record per app node (for example
+`192.0.2.11` and `192.0.2.12`). Go clients usually try the next address when a
+connection to the first fails, which could give connect-time failover without a
+VIP. This is not yet verified for the ADSIEM agent, and it needs the nginx TLS
+certificate to cover that name. To be checked in acceptance (Task 10).
+
 ## Inventory
 
 `installer/adsiem init` writes `inventory.yml` and `vault/` in the current directory. A scale
@@ -215,4 +233,5 @@ pass or fail per step; no hostnames.
 | 2 | Send agent events during ingest; stop one app node. No gap in the Elasticsearch index for the time it was down, once the agent buffer re-sends (`tests/evidence` scenarios). | pending |
 | 3 | The archive chain verifies `ok` with workers on both app nodes (`/api/archive/verify`). | pending |
 | 4 | `installer/adsiem upgrade` with a new bundle while agents are sending: no failed ingest batch beyond the one in flight on the node being restarted. | pending |
-| 5 | Results recorded here: bundle version, pass or fail per step. | pending |
+| 5 | Agent failover with multi-A DNS name: stop one app node, agent reconnects to another | pending |
+| 6 | Results recorded here: bundle version, pass or fail per step. | pending |
