@@ -122,7 +122,7 @@ def test_docker_enabled_at_boot():
 
 def test_probe_uses_used_ports_and_ansible_port():
     t = _text("roles", "preflight", "tasks", "main.yml")
-    assert "[5432, 6379, 9200, 9000]" in t and "[80, 443]" in t and "ansible_port" in t
+    assert "[5432, 6379, 9200]" in t and "[9000]" in t and "archive_s3_external" in t and "[80, 443]" in t and "ansible_port" in t
     assert "failed_when: false" in t  # ICMP is a warning only
 
 
@@ -136,3 +136,71 @@ def test_dockerfile_copies_compose_and_context_is_root():
 def test_render_dir_default_and_fatal_app_play():
     assert "render_dir" in (ANS / "group_vars" / "all.yml").read_text()
     assert "any_errors_fatal: true" in _text("site.yml")
+
+
+def test_minio_is_skipped_when_the_customer_has_its_own_s3():
+    for rel in (("roles", "data", "tasks", "main.yml"), ("upgrade.yml",)):
+        t = _text(*rel)
+        assert "archive_s3_external" in t, rel
+    assert "ca/ca.crt" in _text("tasks", "deploy.yml")  # where the vault really keeps the CA
+
+
+def test_ntp_check_accepts_chrony():
+    # Hosts running chrony (common on Ubuntu) report synced through `chronyc`,
+    # not through timedatectl's NTPSynchronized (which only knows systemd-timesyncd).
+    t = _text("roles", "preflight", "tasks", "main.yml")
+    assert "chronyc tracking" in t
+    assert "Leap status" in t
+
+
+def test_app_node_gets_its_own_nginx_certificate():
+    # nginx on an app node serves TLS from nginx/certs/cert.pem, which the bundle ships empty.
+    # The vault already holds this node's certificate; the app role must install it there.
+    t = _text("roles", "app", "tasks", "main.yml")
+    assert "{{ vault_dir }}/nodes/{{ node_name }}/{{ item.src }}" in t
+    assert "nginx/certs/{{ item.dest }}" in t
+    assert "{src: tls.crt, dest: cert.pem" in t
+    assert "{src: tls.key, dest: key.pem, mode: \"0600\"}" in t
+
+
+def _task(text, name_fragment):
+    m = re.search(r"- name: [^\n]*" + re.escape(name_fragment) + r"[^\n]*.*?(?=\n\s*- name:|\Z)", text, re.S)
+    assert m, f"task '{name_fragment}' missing"
+    return m.group(0)
+
+
+def test_deploy_registers_the_ca_copy():
+    # A replaced CA (e.g. Ed25519 -> ECDSA) must be noticed so the services that read it restart.
+    assert re.search(r"register:\s*ca_copy", _task(_text("tasks", "deploy.yml"), "Copy the CA certificate"))
+
+
+def test_data_stores_restart_when_their_certificate_changes():
+    # `docker compose up -d` does not restart a running container whose mounted cert file changed:
+    # MinIO/ES/postgres kept serving the old cert after a rotation and the one-shots failed.
+    t = _text("roles", "data", "tasks", "main.yml")
+    assert re.search(r"register:\s*node_crt", _task(t, "Copy node certificate"))
+    assert re.search(r"register:\s*node_key", _task(t, "Elasticsearch tls.key"))
+    assert "tls_changed" in t and "ca_copy" in t
+    s = _text("roles", "data", "tasks", "store.yml")
+    restart = _task(s, "Restart")
+    assert "docker compose restart {{ store }}" in restart
+    assert "tls_changed" in restart
+    assert s.index("docker compose restart") < s.index("Wait for")
+
+
+def test_app_services_restart_when_their_certificate_changes():
+    t = _text("roles", "app", "tasks", "main.yml")
+    assert re.search(r"register:\s*nginx_cert", _task(t, "certificate for nginx"))
+    assert "tls_changed" in t and "ca_copy" in t
+    # server-api on the first node must not health-wait on the old CA
+    first = _task(t, "Restart server-api")
+    assert "docker compose restart server-api" in first and "tls_changed" in first
+    assert t.index("Restart server-api") < t.index("Wait for server-api")
+    last = _task(t, "Restart the app services")
+    assert "docker compose restart" in last and "tls_changed" in last
+    assert t.index("Start the app services") < t.index("Restart the app services")
+
+
+def test_upgrade_restarts_app_services_when_the_ca_changes():
+    u = _text("upgrade.yml")
+    assert "ca_copy" in u and "docker compose restart" in u

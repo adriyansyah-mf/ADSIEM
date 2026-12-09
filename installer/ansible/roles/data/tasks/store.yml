@@ -5,6 +5,13 @@
     chdir: "{{ project_dir }}"
   changed_when: true
 
+- name: "Restart {{ store }} so it loads the new certificate"
+  ansible.builtin.command:
+    cmd: "docker compose restart {{ store }}"
+    chdir: "{{ project_dir }}"
+  changed_when: true
+  when: tls_changed | default(false) | bool
+
 - name: "Wait for {{ store }} to be healthy"
   ansible.builtin.command:
     cmd: "docker compose ps --format json {{ store }}"

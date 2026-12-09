@@ -46,11 +46,14 @@ def _ansible_inventory(inv: Inventory) -> dict:
     if inv.ssh_key:
         extra["ansible_ssh_private_key_file"] = inv.ssh_key
     groups: dict = {"data": {"hosts": {}}, "app": {"hosts": {}}}
+    hosts = {}
     for n in inv.nodes:
         host = {"ansible_host": n.address, "node_name": n.name, **extra}
+        if n.ssh_port is not None:
+            host["ansible_port"] = n.ssh_port
+        hosts[n.name] = host
         for role in n.roles:
-            groups[role]["hosts"][n.name] = host
-    hosts = {n.name: {"ansible_host": n.address, "node_name": n.name, **extra} for n in inv.nodes}
+            groups[role]["hosts"][n.name] = dict(host)
     return {"all": {"hosts": hosts, "children": {k: v for k, v in groups.items() if v["hosts"]}}}
 
 
@@ -105,12 +108,16 @@ def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None)
         if not getattr(args, "bundle", None):
             raise ValueError("install needs --bundle <dir>")
     extra = {"inventory_file": str(Path(args.inventory).resolve()),
-             "vault_dir": str(Path(args.vault).resolve())}
+             "vault_dir": str(Path(args.vault).resolve()),
+             "app_ports": [inv.ports["http"], inv.ports["https"]]}
     tag = None
     if getattr(args, "bundle", None):
         bundle, tag = _verified_bundle(args.bundle)
         extra["bundle_dir"] = str(bundle.resolve())
         extra["bundle_tag"] = tag
+    if inv.archive_s3:
+        extra["archive_s3_external"] = True
+        extra["archive_s3_ca"] = bool(inv.archive_s3.get("ca_file"))
     if getattr(args, "restart_data", False):
         extra["restart_data"] = True
     with tempfile.TemporaryDirectory() as tmp:
@@ -129,12 +136,16 @@ def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None)
     return rc
 
 
-def write_node(path: str, name: str, address: str, roles=("app",)) -> Inventory:
+def write_node(path: str, name: str, address: str, roles=("app",),
+               ssh_port: int | None = None) -> Inventory:
     """Add an app node to the inventory file atomically (temp file in the same dir, then rename)."""
-    inv = add_app_node(_load_valid(path), name, address, roles)
+    inv = add_app_node(_load_valid(path), name, address, roles, ssh_port)
     with open(path, encoding="utf-8") as fh:
         raw = yaml.safe_load(fh)
-    raw["nodes"] = [*raw["nodes"], {"name": name, "address": address, "roles": ["app"]}]
+    node = {"name": name, "address": address, "roles": ["app"]}
+    if ssh_port is not None:
+        node["ssh_port"] = ssh_port
+    raw["nodes"] = [*raw["nodes"], node]
     _atomic_write_yaml(path, raw)
     return inv
 
@@ -171,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("name")
     sp.add_argument("address")
     sp.add_argument("--role", default="app", help="only app is accepted")
+    sp.add_argument("--ssh-port", type=int, help="SSH port of the new node (default 22)")
     sp.add_argument("--bundle")
     for name in NOT_IMPLEMENTED:
         sub.add_parser(name).add_argument("rest", nargs="*")
@@ -182,14 +194,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "add-node":
             current = _load_valid(args.inventory)
             roles = (args.role,)
-            new = add_app_node(current, args.name, args.address, roles)
+            new = add_app_node(current, args.name, args.address, roles, args.ssh_port)
             if current.bundle_tag and not args.bundle:
                 raise ValueError(f"add-node needs --bundle <dir> (this cluster was installed from bundle {current.bundle_tag})")
             if args.bundle:
                 _verified_bundle(args.bundle)  # before anything is recorded
             # Create only the new node's cert (CA and secrets are never rewritten).
             ensure_vault(Path(args.vault), new)
-            write_node(args.inventory, args.name, args.address, roles)
+            write_node(args.inventory, args.name, args.address, roles, args.ssh_port)
             rc = _run_playbook("install", args, limit=f"{args.name},localhost")
             if rc != 0:
                 hint = " --bundle <dir>" if (args.bundle or current.bundle_tag) else ""

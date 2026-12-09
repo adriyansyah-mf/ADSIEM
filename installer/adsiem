@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ADSIEM installer entrypoint: dispatch to the installer image; `init` prompts on the host.
-# Usage: adsiem init | preflight | install --bundle <dir> | status | add-node <name> <address> [--bundle <dir>] | upgrade <bundle-dir> [--restart-data]
+# Usage: adsiem init | preflight | install --bundle <dir> | status | add-node <name> <address> [--bundle <dir>] [--ssh-port <port>] | upgrade <bundle-dir> [--restart-data]
 # Runs in the current directory: inventory.yml and vault/ live there (mounted at /work).
 set -euo pipefail
 
@@ -75,14 +75,23 @@ case "$cmd" in
     container install "$@" ;;
   preflight|status) container "$cmd" "$@" ;;
   add-node)
-    usage="usage: adsiem add-node <name> <address> [--bundle <dir>]"
-    [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = "--bundle" ] && [ -n "$4" ]; } || die "$usage"
-    if [ $# -eq 4 ]; then
-      case "$4" in
-        /*) case "$4" in "$PWD"/*) ;; *) die "--bundle must be under the current directory ($PWD)" ;; esac ;;
-        ..|../*|*/../*|*/..) die "--bundle must be under the current directory ($PWD)" ;;
+    usage="usage: adsiem add-node <name> <address> [--bundle <dir>] [--ssh-port <port>]"
+    [ $# -ge 2 ] || die "$usage"
+    rest=("${@:3}")
+    while [ ${#rest[@]} -gt 0 ]; do
+      [ ${#rest[@]} -ge 2 ] && [ -n "${rest[1]}" ] || die "$usage"
+      case "${rest[0]}" in
+        --bundle)
+          case "${rest[1]}" in
+            /*) case "${rest[1]}" in "$PWD"/*) ;; *) die "--bundle must be under the current directory ($PWD)" ;; esac ;;
+            ..|../*|*/../*|*/..) die "--bundle must be under the current directory ($PWD)" ;;
+          esac ;;
+        --ssh-port)
+          case "${rest[1]}" in *[!0-9]*) die "--ssh-port must be a port number" ;; esac ;;
+        *) die "$usage" ;;
       esac
-    fi
+      rest=("${rest[@]:2}")
+    done
     container add-node "$@" ;;
   upgrade) [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = "--restart-data" ]; } || die "usage: adsiem upgrade <bundle-dir> [--restart-data]"; container upgrade "$@" ;;
   *) die "unknown subcommand '$cmd'" ;;

@@ -35,7 +35,7 @@
       ansible.builtin.set_fact:
         project_dir: /opt/adsiem
         tls_dir: /etc/adsiem/tls
-        stores: [postgres, redis, elasticsearch, minio]
+        stores: "{{ ['postgres', 'redis', 'elasticsearch'] + ([] if archive_s3_external | default(false) else ['minio']) }}"
 
     - name: Image ids before the load
       ansible.builtin.shell:
@@ -109,6 +109,13 @@
             chdir: "{{ project_dir }}"
           changed_when: true
 
+        - name: Restart server-api so it trusts a replaced CA
+          ansible.builtin.command:
+            cmd: docker compose restart server-api
+            chdir: "{{ project_dir }}"
+          changed_when: true
+          when: ca_copy is changed
+
         - name: Wait for server-api to be healthy
           ansible.builtin.command:
             cmd: docker compose ps --format json server-api
@@ -126,6 +133,14 @@
         cmd: docker compose up -d
         chdir: "{{ project_dir }}"
       changed_when: true
+
+    # up -d does not restart a running container when only the mounted CA file changed.
+    - name: Restart the app services when the CA was replaced
+      ansible.builtin.command:
+        cmd: docker compose restart
+        chdir: "{{ project_dir }}"
+      changed_when: true
+      when: ca_copy is changed
 
     # The next host does not start until every service on this one is running and, where it
     # has a healthcheck, healthy.

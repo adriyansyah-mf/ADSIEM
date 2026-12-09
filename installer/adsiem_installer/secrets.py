@@ -5,11 +5,12 @@ import datetime
 import ipaddress
 import os
 import secrets as _secrets
+import string
 from pathlib import Path
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from .inventory import Inventory
@@ -36,6 +37,14 @@ SECRET_NAMES = (
     "NINEROUTER_INITIAL_PASSWORD",
     "NINEROUTER_API_KEY_SECRET",
 )
+# With the customer's own S3 (inventory archive.s3) the installer neither runs MinIO nor
+# invents an access key: the operator supplies it in <vault>/archive-s3.env.
+BUNDLED_S3_SECRETS = ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD",
+                      "ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY")
+EXTERNAL_S3_ENV = "archive-s3.env"
+EXTERNAL_S3_CA = "archive-s3-ca.crt"
+_ACCESS_KEY_CHARS = string.ascii_uppercase + string.digits
+_SECRET_KEY_CHARS = string.ascii_letters + string.digits
 _CA_DAYS = 3650
 _NODE_DAYS = 825
 
@@ -85,7 +94,38 @@ def _name(cn: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
 
 
-def _ensure_secrets(vault: Path) -> None:
+def _secret_names(inv: Inventory) -> tuple[str, ...]:
+    if inv.archive_s3:
+        return tuple(n for n in SECRET_NAMES if n not in BUNDLED_S3_SECRETS)
+    return SECRET_NAMES
+
+
+def _ensure_external_s3(vault: Path, inv: Inventory) -> None:
+    """The operator's S3 access key must already be in the vault; their CA is copied in."""
+    path = vault / EXTERNAL_S3_ENV
+    found = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                found[k.strip()] = v.strip()
+    bad = [n for n in ("ARCHIVE_S3_ACCESS_KEY", "ARCHIVE_S3_SECRET_KEY") if not found.get(n)]
+    if bad:
+        raise RuntimeError(
+            f"archive.s3 is set in the inventory: put {', '.join(bad)} in {path} "
+            "(lines NAME=value, mode 0600)")
+    ca_file = inv.archive_s3.get("ca_file")
+    if ca_file and not (vault / EXTERNAL_S3_CA).exists():
+        src = Path(ca_file)
+        if not src.is_file():
+            raise RuntimeError(f"archive.s3.ca_file {ca_file} does not exist")
+        cert = src.read_bytes()
+        x509.load_pem_x509_certificate(cert)  # a PEM certificate, not some other file
+        _write_new(vault / EXTERNAL_S3_CA, cert)
+
+
+def _ensure_secrets(vault: Path, inv: Inventory) -> None:
+    names = _secret_names(inv)
     path = vault / "secrets.env"
     if path.exists():
         found = {}
@@ -93,15 +133,23 @@ def _ensure_secrets(vault: Path) -> None:
             if "=" in line:
                 k, v = line.split("=", 1)
                 found[k] = v
-        bad = [n for n in SECRET_NAMES if not found.get(n)]
+        bad = [n for n in names if not found.get(n)]
         if bad:
             raise RuntimeError(
                 f"{path} is incomplete or empty for: {', '.join(bad)}; refusing to continue"
             )
         return
     lines = []
-    for name in SECRET_NAMES:
-        value = "adsiem" if name == "MINIO_ROOT_USER" else _secrets.token_urlsafe(32)
+    for name in names:
+        if name == "MINIO_ROOT_USER":
+            value = "adsiem"
+        elif name == "ARCHIVE_S3_ACCESS_KEY":
+            # MinIO service accounts: access key 3-20 chars, secret key 8-40 chars.
+            value = "".join(_secrets.choice(_ACCESS_KEY_CHARS) for _ in range(20))
+        elif name == "ARCHIVE_S3_SECRET_KEY":
+            value = "".join(_secrets.choice(_SECRET_KEY_CHARS) for _ in range(40))
+        else:
+            value = _secrets.token_urlsafe(32)
         lines.append(f"{name}={value}")
     _write_new(path, ("\n".join(lines) + "\n").encode())
 
@@ -113,7 +161,8 @@ def _ensure_ca(vault: Path):
         return key, x509.load_pem_x509_certificate(crt_p.read_bytes())
     if key_p.exists() or crt_p.exists():
         raise RuntimeError(f"incomplete CA in {vault / 'ca'}: need both ca.key and ca.crt")
-    key = ed25519.Ed25519PrivateKey.generate()
+    # ECDSA P-256, not Ed25519: Windows (Schannel) browsers reject Ed25519 in the TLS chain.
+    key = ec.generate_private_key(ec.SECP256R1())
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()
@@ -132,7 +181,7 @@ def _ensure_ca(vault: Path):
             ),
             critical=True,
         )
-        .sign(key, None)
+        .sign(key, hashes.SHA256())
     )
     _write_new(key_p, _pem_key(key))
     _write_new(crt_p, cert.public_bytes(serialization.Encoding.PEM))
@@ -174,7 +223,7 @@ def _ensure_node_cert(vault: Path, ca_key, ca_cert, name: str, address: str) -> 
             ),
             critical=False,
         )
-        .sign(ca_key, None)
+        .sign(ca_key, hashes.SHA256())
     )
     _write_new(key_p, _pem_key(key))
     _write_new(crt_p, cert.public_bytes(serialization.Encoding.PEM))
@@ -184,7 +233,9 @@ def ensure_vault(vault: Path, inv: Inventory) -> None:
     """Create missing secrets, CA and node certs. Existing files are never rewritten."""
     vault = Path(vault)
     _mkdir(vault)
-    _ensure_secrets(vault)
+    _ensure_secrets(vault, inv)
+    if inv.archive_s3:
+        _ensure_external_s3(vault, inv)
     ca_key, ca_cert = _ensure_ca(vault)
     for node in inv.nodes:
         _ensure_node_cert(vault, ca_key, ca_cert, node.name, node.address)

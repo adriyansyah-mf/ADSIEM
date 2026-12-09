@@ -3,6 +3,9 @@
 **Status.** Installer 1c: built and unit-tested; not yet run end to end. Acceptance on
 three VMs is pending (Acceptance log below).
 
+A step-by-step guide in Indonesian, from bare servers to the dashboard, is in
+[install-guide.id.md](install-guide.id.md).
+
 The `installer/adsiem` installer deploys ADSIEM over SSH from one controller machine. It
 renders a compose file and `.env` per node, copies them to `/opt/adsiem` on each
 node, and starts the services with Docker Compose through Ansible. Ansible runs
@@ -75,12 +78,73 @@ nodes:
 | `nodes[].name` | `[a-z0-9][a-z0-9-]*`, unique |
 | `nodes[].address` | IP or hostname that the other nodes and the controller can reach |
 | `nodes[].roles` | `data`, `app`; single requires both (default when omitted); scale requires at least one |
+| `nodes[].ssh_port` | optional SSH port of that node, 1-65535; default 22 (or your `~/.ssh/config`) |
 | `ssh_user` | `[a-z0-9][a-z0-9-]*`; `init` defaults it to `adsiem`; needs sudo on the nodes |
 | `ssh_key` | optional path to a private key |
 | `domain` | optional; parsed and validated but not used by `status` yet |
 | `bundle_tag` | written by the installer when you install from a bundle; do not edit |
+| `ports` | optional, scale only: `http` and `https`, the host ports nginx publishes on every app node (default 80 and 443, see below) |
+| `archive.s3` | optional, scale only: archive to your own S3 instead of the bundled MinIO (see below) |
 | `storage` | accepted but not used in this release |
 | `vip` | ignored in this release |
+
+### Non-standard ports (optional)
+
+When a node's SSH listens on another port, or ports 80 and 443 on the app nodes are
+already taken, set them in the inventory:
+
+```yaml
+nodes:
+  - name: 'data1'
+    address: '192.0.2.10'
+    roles: [data]
+    ssh_port: 2201
+  - name: 'app1'
+    address: '192.0.2.11'
+    roles: [app]
+    ssh_port: 2202
+ports:
+  http: 8080
+  https: 8443
+```
+
+- `ssh_port` becomes that node's Ansible port; preflight also uses it for the
+  node-to-node SSH reachability check. `add-node` takes `--ssh-port <port>`.
+- `ports` changes only the host side of nginx on every app node (inside the
+  container it still listens on 80 and 443), and preflight checks those ports
+  instead of 80 and 443. With an `https` port other than 443, nginx starts from a
+  copy of `nginx.prod.conf` whose HTTP to HTTPS redirect names that port. Agents and
+  browsers then use `https://<app node or DNS name>:<https port>`; open that port in
+  the node's firewall.
+- The data ports (5432, 6379, 9200, 9000) are fixed in this release.
+
+### Archive to your own S3 (optional)
+
+By default a scale install runs MinIO on the data node and archives there. If you already
+have an S3-compatible store (AWS S3, Ceph RGW, a NAS with S3, ...), add:
+
+```yaml
+archive:
+  s3:
+    endpoint: 'https://s3.example.test'   # https only
+    bucket: 'adsiem-archive'              # must already exist
+    region: 'us-east-1'                   # optional
+    prefix: ''                            # optional
+    ca_file: 'certs/s3-ca.pem'            # optional: PEM CA when the store uses a private CA
+```
+
+With `archive.s3` set the installer does not run MinIO or its key job, and port 9000 is
+not checked. Put the access key in `vault/archive-s3.env` (mode 0600) before
+`init-vault` or `install`:
+
+```
+ARCHIVE_S3_ACCESS_KEY=...
+ARCHIVE_S3_SECRET_KEY=...
+```
+
+The store needs create-if-absent writes (`If-None-Match: *`): the archive uses them so two
+writers cannot fork the chain. Build the bundle with `scripts/build-bundle.sh --external-s3`
+to leave the MinIO images out. Without `ca_file` the apps trust the image's system CAs.
 
 `ssh_user` and the key come from your own SSH setup: `~/.ssh` and `SSH_AUTH_SOCK` are
 passed into the installer container.
@@ -124,7 +188,7 @@ wrapper checks this for `add-node` only; for `install` and `upgrade` it is on yo
 | `installer/adsiem preflight` | Checks every node, see below. Makes no persistent changes. |
 | `installer/adsiem install --bundle <dir>` | Scale only. Preflight, render, data node, app nodes, status, with the images loaded from the verified bundle. `install needs --bundle <dir>`: without it, it refuses. It also refuses `single`; a single server is not installed with the installer (see the top of this page). |
 | `installer/adsiem status` | Per-service state and health on every node, and the dashboard address. |
-| `installer/adsiem add-node <name> <address> [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install --bundle <dir>`. |
+| `installer/adsiem add-node <name> <address> [--ssh-port <port>] [--bundle <dir>]` | Adds one app node (scale only). Creates only the new node's certificate (the CA and secrets are never rewritten), records the node in `inventory.yml`, then installs on that node alone. If the install fails, the node stays recorded; finish with `installer/adsiem install --bundle <dir>`. |
 | `installer/adsiem upgrade <bundle-dir> [--restart-data]` | Rolling upgrade from a verified bundle (scale only). See below. |
 
 The installer image also has `validate` (inventory rules only), `render` and
@@ -141,13 +205,14 @@ sudo password.
 - Docker installed, and Docker Compose 2.21 or later.
 - `vm.max_map_count` at least 262144 on data nodes.
 - Clock synchronised (NTP).
-- App ports 80 and 443, and data ports 5432, 6379, 9200 and 9000, are free on the
+- App ports (`ports.http` and `ports.https`, default 80 and 443), and data ports 5432, 6379, 9200 and 9000, are free on the
   nodes that will use them. These checks are skipped on a re-run (project already
   deployed on the node).
 - Every node can reach the SSH port of every other node. ICMP between nodes is a
   warning only.
 - Port probes: each node starts temporary listeners (up to 40 s) on the ports it will
-  use (data 5432, 6379, 9200, 9000; app 80, 443), and every other node probes them.
+  use (data 5432, 6379, 9200, 9000; app `ports.http` and `ports.https`), and every
+  other node probes them.
 
 ### Upgrade
 
@@ -197,6 +262,12 @@ from then on `add-node` requires `--bundle`, so every node runs the same build.
   next to `inventory.yml`: `vault/secrets.env`, `vault/ca/ca.key`, `vault/ca/ca.crt`
   and `vault/nodes/<name>/tls.{crt,key}`. They are never in the repo. Keep `vault/`
   private and back it up; losing the CA key means reissuing every node certificate.
+- The CA and node keys are ECDSA P-256 (Windows browsers and the JDK reject Ed25519).
+  To reissue, move the files out of `vault/` (one node's `nodes/<name>/`, or `ca/` together
+  with every `nodes/*/`) and run `install` again. When `install` copies a changed
+  certificate or CA, it restarts the services that read it (the data stores, server-api and
+  the app services), because `docker compose up -d` leaves a running container on the old
+  file. Expect a short outage while they restart.
 - Rendered output (compose and `.env` per node) holds secrets; it is written to a
   scratch directory on the controller and cleared at the start of each run.
 - Redis has a password only, with no TLS (`rediss` is not wired): app-to-Redis traffic
