@@ -588,8 +588,6 @@ live/polling.
 | `backup` | Backup `pg_dump` terjadwal | — |
 | `package-builder` | Sekali jalan: build `.deb`/`.rpm` agen, lalu berhenti | — |
 | `geoip-init` | Sekali jalan: mengunduh database GeoIP | — |
-| `agent-demo` | Agen demo yang membaca `/var/log` host itu sendiri | — |
-| `attacker` | Penyerang lab khusus development (`docker-compose.dev.yml`, `sim/attacker`) | — |
 
 ## Instalasi Server
 
@@ -1323,8 +1321,7 @@ di `docs/superpowers/`.
   - `agent-release.yml`: paket rilis bertanda tangan untuk tag `agent-v*`.
   - `sigmahq-compat.yml`: replay SigmaHQ mingguan.
 
-Tool pendukung: `ml/` melatih model ML statis, `sim/attacker` adalah lab serangan khusus
-development, dan `scripts/` berisi helper backup, update GeoIP, dan perpanjangan Let's Encrypt.
+Tool pendukung: `ml/` melatih model ML statis, dan `scripts/` berisi helper backup, update GeoIP, dan perpanjangan Let's Encrypt.
 
 ## Roadmap
 

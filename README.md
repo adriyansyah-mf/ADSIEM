@@ -563,8 +563,6 @@ indicator.
 | `backup` | Scheduled `pg_dump` backups | — |
 | `package-builder` | One-shot: builds agent `.deb`/`.rpm`, then exits | — |
 | `geoip-init` | One-shot: downloads the GeoIP database | — |
-| `agent-demo` | Demo agent tailing the host's own `/var/log` | — |
-| `attacker` | Dev-only lab attacker (`docker-compose.dev.yml`, `sim/attacker`) | — |
 
 ## Server Installation
 
@@ -1726,8 +1724,7 @@ and dated specs and plans in `docs/superpowers/`.
   - `agent-release.yml`: signed release packages on `agent-v*` tags.
   - `sigmahq-compat.yml`: weekly SigmaHQ replay.
 
-Supporting tools: `ml/` trains the static ML model, `sim/attacker` is a dev-only attack lab,
-and `scripts/` holds backup, GeoIP update and Let's Encrypt renewal helpers.
+Supporting tools: `ml/` trains the static ML model, and `scripts/` holds backup, GeoIP update and Let's Encrypt renewal helpers.
 
 ## Roadmap
 
