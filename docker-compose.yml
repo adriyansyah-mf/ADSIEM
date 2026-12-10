@@ -58,6 +58,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:-soc}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
       BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_START_DELAY_SECONDS: ${BACKUP_START_DELAY_SECONDS:-900}
     volumes:
       - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
       - ${BACKUP_DIR:-./backups}:/backups

@@ -1,5 +1,5 @@
 agent:
-  id: agent-demo
+  id: ""  # assigned at enrollment; the evidence journal accepts only a UUID or empty
   name: demo-agent
   group: default
   token: ""

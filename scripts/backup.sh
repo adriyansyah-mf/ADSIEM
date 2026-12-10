@@ -9,6 +9,12 @@
 #   SLM policy (worker/worker/es_snapshots.py). This script only makes sure the
 #   shared snapshot directory is writable by the elasticsearch user (uid 1000).
 #
+# - The first dump waits BACKUP_START_DELAY_SECONDS, then for server-api's
+#   startup migrations. pg_dump holds a share lock on every table until it
+#   finishes, and a migration's ALTER TABLE waits behind it: a dump that starts
+#   together with the stack (compose up, host reboot) kept server-api in
+#   "Waiting for application startup" until the healthcheck failed it.
+#
 # Restore: docs/operations/backup-restore.md
 set -eu
 
@@ -16,6 +22,9 @@ DUMPS=/backups/postgres
 SNAPSHOTS=/backups/elasticsearch
 INTERVAL_HOURS="${BACKUP_INTERVAL_HOURS:-24}"
 KEEP="${BACKUP_KEEP:-14}"
+START_DELAY="${BACKUP_START_DELAY_SECONDS:-900}"
+# server-api/app/main.py _STARTUP_LOCK_KEY: held while server-api runs migrations
+MIGRATION_LOCK_KEY=727501001
 
 mkdir -p "$DUMPS" "$SNAPSHOTS"
 chown 1000:0 "$SNAPSHOTS"
@@ -54,6 +63,12 @@ if [ "${1:-}" = "--once" ]; then
 fi
 
 until pg_isready -q; do sleep 5; done
+sleep "$START_DELAY"
+# pg_advisory_lock(bigint) shows in pg_locks as classid = high, objid = low 32 bits
+while [ "$(psql -Atqc "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objid = $MIGRATION_LOCK_KEY AND objsubid = 1" 2>/dev/null || echo 0)" != "0" ]; do
+    echo "backup.sh: server-api is running migrations; first dump waits"
+    sleep 30
+done
 while true; do
     dump_once || true  # a failed run is logged; the next interval retries
     sleep "$((INTERVAL_HOURS * 3600))"

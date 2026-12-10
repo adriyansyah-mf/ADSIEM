@@ -22,6 +22,7 @@ immutable once written, so incremental copies are cheap.
 |---|---|---|
 | `BACKUP_DIR` | `./backups` | host directory for both |
 | `BACKUP_INTERVAL_HOURS` | `24` | Postgres dump interval |
+| `BACKUP_START_DELAY_SECONDS` | `900` | wait before the first dump after the container starts; it then also waits until server-api's startup migrations are done (a running dump blocks their `ALTER TABLE`) |
 | `BACKUP_KEEP` | `14` | fallback only: the setting **Postgres Dumps Kept** (Settings > Data & retention) wins |
 | `ES_SNAPSHOT_SCHEDULE` (worker) | `0 30 1 * * ?` | SLM cron (UTC), before the daily retention purge |
 | `ES_SNAPSHOT_RETAIN_DAYS` (worker) | `14` | fallback only: the setting **Elasticsearch Snapshots Kept (days)** wins; snapshots expire after this many days (at least 3 kept) |
