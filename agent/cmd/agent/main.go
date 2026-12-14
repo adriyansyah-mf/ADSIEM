@@ -733,7 +733,7 @@ func run(configPath string, stop <-chan struct{}) {
 			}
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" { // BYOVD: Windows and Linux modules
 		dg := &drivers.Guard{
 			Mode: func() string {
 				if m := polStore.Current().Settings.VulnerableDrivers; m != "" {
@@ -755,7 +755,9 @@ func run(configPath string, stop <-chan struct{}) {
 		lastDriverMode := ""
 		polStore.OnChange(func(*policy.Policy) { // also runs now, with the current policy
 			mode := dg.Mode()
-			go blocklist.Apply(mode == drivers.ModeBlock)
+			if runtime.GOOS == "windows" { // the Microsoft blocklist is Windows only
+				go blocklist.Apply(mode == drivers.ModeBlock)
+			}
 			if mode != lastDriverMode {
 				lastDriverMode = mode
 				kickDriverSweep(true)
