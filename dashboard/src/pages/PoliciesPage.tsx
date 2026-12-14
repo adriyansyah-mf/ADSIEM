@@ -32,6 +32,8 @@ interface Settings {
   ioa: 'off' | 'detect'
   ip_ioc: 'off' | 'detect' | 'block'
   app_control: 'off' | 'audit' | 'enforce'
+  exploit_protection?: 'off' | 'audit' | 'enforce'
+  exploit_protection_apps?: string[]
   usb_storage: 'off' | 'audit' | 'block'
   browser_policy: 'off' | 'on'
   dns_sinkhole: 'off' | 'on'
@@ -322,6 +324,31 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             systemd-resolved; other DNS is untouched. Feed domains stay exact.
           </span>
         </label>
+        <div className="cv-card">
+          <label htmlFor="exploit-protection" className="block text-sm font-medium">Exploit protection</label>
+          <select id="exploit-protection" value={s.exploit_protection ?? 'off'}
+            onChange={e => set({ exploit_protection: e.target.value as Settings['exploit_protection'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="audit">Audit: log what the mitigations would block</option>
+            <option value="enforce">Enforce: turn the mitigations on</option>
+          </select>
+          <label htmlFor="exploit-apps" className="block text-xs cv-muted pt-1">
+            More Windows programs, one file name per line (Office, PDF readers, Java and archivers are always in)
+          </label>
+          <textarea id="exploit-apps" rows={2} value={(s.exploit_protection_apps ?? []).join('\n')}
+            placeholder={'notepad++.exe\nthunderbird.exe'}
+            onChange={e => set({ exploit_protection_apps: e.target.value.split('\n') })}
+            onBlur={e => set({ exploit_protection_apps: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) })}
+            className="cv-textarea w-full font-mono" />
+          <span className="block text-xs cv-muted">
+            The operating system's own mitigations, no driver. Windows: Exploit Protection for the programs documents
+            and archives are opened in; enforce turns on DEP, SEHOP, ASLR, CFG and blocks images from shares and
+            low-integrity folders, while EAF, IAF and ROP checks stay in audit. Linux: kernel hardening (ptrace scope,
+            kernel pointer and log restrictions, unprivileged BPF, protected links); enforce raises weak settings and
+            keeps them across restarts. Off puts back what the agent changed.
+          </span>
+        </div>
         <div className="cv-card">
           <label htmlFor="usb-storage" className="block text-sm font-medium">USB storage</label>
           <select id="usb-storage" value={s.usb_storage ?? 'audit'} onChange={e => set({ usb_storage: e.target.value as Settings['usb_storage'] })}

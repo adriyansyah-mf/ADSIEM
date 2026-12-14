@@ -79,8 +79,11 @@ WINDOWS_CHANNELS: dict[str, tuple[str, ...]] = {
     "codeintegrity-operational": ("Microsoft-Windows-CodeIntegrity/Operational",),
     "firewall-as": ("Microsoft-Windows-Windows Firewall With Advanced Security/Firewall",),
     "bits-client": ("Microsoft-Windows-Bits-Client/Operational",),
+    # the channels are KernelMode / UserMode (pySigma writes them with a space)
     "security-mitigations": ("Microsoft-Windows-Security-Mitigations/Kernel Mode",
-                             "Microsoft-Windows-Security-Mitigations/User Mode"),
+                             "Microsoft-Windows-Security-Mitigations/User Mode",
+                             "Microsoft-Windows-Security-Mitigations/KernelMode",
+                             "Microsoft-Windows-Security-Mitigations/UserMode"),
     "terminalservices-localsessionmanager": ("Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",),
     "appxdeployment-server": ("Microsoft-Windows-AppXDeploymentServer/Operational",),
     "appxpackaging-om": ("Microsoft-Windows-AppxPackaging/Operational",),

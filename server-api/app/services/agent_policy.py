@@ -34,6 +34,8 @@ _ABS = re.compile(r"^(/|[A-Za-z]:\\)")
 _USB_ID = re.compile(r"^([0-9A-F]{4}):([0-9A-F]{4})(?::([^\s:]{1,128}))?$")
 MAX_USB_ALLOW = 500
 MAX_ROLLBACK_PATHS = 50
+MAX_EXPLOIT_APPS = 100
+_EXE = re.compile(r"^[a-z0-9][a-z0-9 ._()+-]{0,100}\.exe$")
 
 
 class Exclusion(BaseModel):
@@ -98,6 +100,14 @@ class PolicySettings(BaseModel):
     # stop programs before they run (audit only logs what enforce would block); Linux
     # already blocks before execution with BPF LSM, so this is Windows only
     app_control: Literal["off", "audit", "enforce"] = "off"
+    # exploit protection (agent/internal/exploitguard), the OS's own mitigations, no driver:
+    # Windows Exploit Protection for Office, PDF readers, Java, archivers (+ exploit_protection_apps):
+    # audit logs what the image-load and payload (EAF/IAF/ROP) mitigations would block; enforce adds
+    # DEP, SEHOP, bottom-up ASLR, CFG and the image-load blocks (payload ones stay in audit).
+    # Linux: kernel hardening sysctls (ptrace scope, kptr/dmesg restrict, unprivileged BPF, ...):
+    # audit reports weak ones, enforce raises them. What the agent changed is put back on off.
+    exploit_protection: Literal["off", "audit", "enforce"] = "off"
+    exploit_protection_apps: list[str] = Field(default_factory=list, max_length=MAX_EXPLOIT_APPS)
     # USB mass storage (agent/internal/usbguard): audit reports every stick or external disk
     # plugged in; block cuts off those not on usb_allow (Linux: USB authorization, Windows:
     # eject). Keyboards, mice and other USB classes are never touched.
@@ -156,6 +166,20 @@ class PolicySettings(BaseModel):
                 raise ValueError(f"rollback_paths: {raw!r} is a whole drive; name the folders to keep")
             if p not in out:
                 out.append(p)
+        return out
+
+    @field_validator("exploit_protection_apps")
+    @classmethod
+    def _exploit_apps(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in v:
+            name = raw.strip().lower()
+            if not name:
+                continue
+            if not _EXE.match(name):
+                raise ValueError(f"exploit_protection_apps: {raw!r} is not a program file name (winword.exe), not a path")
+            if name not in out:
+                out.append(name)
         return out
 
     @field_validator("usb_allow")

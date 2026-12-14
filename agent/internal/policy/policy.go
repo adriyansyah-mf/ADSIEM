@@ -82,6 +82,12 @@ type Settings struct {
 	// prevention block rules: off, audit or enforce; empty (a server from
 	// before it) is off.
 	AppControl string `json:"app_control"`
+	// ExploitProtection: the OS's own exploit mitigations
+	// (internal/exploitguard): off, audit or enforce; empty (a server from
+	// before it) is off. ExploitProtectionApps: more Windows programs (file
+	// names) for the per-program mitigations.
+	ExploitProtection     string   `json:"exploit_protection"`
+	ExploitProtectionApps []string `json:"exploit_protection_apps"`
 	// QuickScanTime "HH:MM" (every day) and FullScanSchedule "<day> HH:MM"
 	// or "daily HH:MM": scheduled file scans (internal/fullscan); "" is off.
 	// USBStorage: USB mass storage (internal/usbguard): off, audit (report

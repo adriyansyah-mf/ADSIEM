@@ -422,6 +422,7 @@ func run(configPath string, stop <-chan struct{}) {
 	// Live-response flows: long-polls the server and runs artifact plugins
 	flowCtx, stopFlows := context.WithCancel(context.Background())
 	defer stopFlows()
+	startExploitGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 	flows := task.NewFlowRunner(c)
 	if cfg.LiveResponse.DisableCommands {
 		flows.Plugins = task.WithoutCommands(flows.Plugins)

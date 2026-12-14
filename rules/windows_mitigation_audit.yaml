@@ -1,0 +1,39 @@
+title: Exploit Mitigation Would Have Blocked A Program
+id: rule-windows-mitigation-audit
+description: >-
+  A Windows Exploit Protection mitigation in audit mode saw something it
+  would have stopped in process.executable (the odd event IDs: dynamic code,
+  child process, remote or low-integrity image, EAF, IAF, ROP, shadow stack).
+  Security products that hook programs and old add-ins trigger these too: a
+  program that does it on every start is an incompatibility (keep that
+  mitigation out of enforce for it); a single hit right after a document was
+  opened is worth a look.
+logsource:
+  product: windows
+  service: mitigation
+detection:
+  selection:
+    EventID:
+      - 1
+      - 3
+      - 5
+      - 7
+      - 9
+      - 11
+      - 13
+      - 15
+      - 17
+      - 19
+      - 21
+      - 23
+      - 25
+      - 27
+      - 29
+      - 31
+      - 33
+      - 35
+  condition: selection
+level: low
+tags:
+  - attack.execution
+  - attack.t1203
