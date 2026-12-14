@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { format } from 'date-fns'
+import { quoteValue } from '@/lib/discoverState'
 import QueryBuilder, { EMPTY_GROUP, isEmptyTree, type Group } from '@/components/QueryBuilder'
 import { TelemetryDetails, type TelemetryRecord } from '@/components/TelemetryDetails'
 import { useCursorPagination } from '@/hooks/useCursorPagination'
@@ -34,10 +35,6 @@ const MODES = [
   { to: '/live-events', label: 'Live tail' },
 ]
 
-function quote(value: string) {
-  return /^[\w.:\\/-]+$/.test(value) ? value : `"${value.replace(/[\\"]/g, '\\$&')}"`
-}
-
 export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('q') ?? ''
@@ -67,7 +64,7 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
   })
   const runSearch = (value: string) => { setAnchor(Date.now()); patch({ q: value.trim() || null }) }
   const addTerm = (field: string, value: string) => {
-    const term = `${field}:${quote(value)}`
+    const term = `${field}:${quoteValue(value)}`
     const next = search.trim() ? `${search.trim()} AND ${term}` : term
     setDraft(next)
     runSearch(next)
