@@ -80,6 +80,18 @@ async def test_value_suggestions_uses_keyword_and_escapes_prefix(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_value_suggestions_escapes_lucene_regex_operators(monkeypatch):
+    seen = {}
+
+    async def fake_aggregate(query, aggs, size=0):
+        seen["aggs"] = aggs
+        return {"total": 0, "aggregations": {"v": {"buckets": []}}}
+    monkeypatch.setattr(tf, "aggregate", fake_aggregate)
+    assert await tf.value_suggestions([], "log_type", '"<>@&~#a', None, None) == []
+    assert seen["aggs"]["v"]["terms"]["include"] == '\\"\\<\\>\\@\\&\\~\\#a.*'
+
+
+@pytest.mark.asyncio
 async def test_value_suggestions_rejects_long_prefix_and_bad_field():
     with pytest.raises(HTTPException):
         await tf.value_suggestions([], "log_type", "x" * 65, None, None)

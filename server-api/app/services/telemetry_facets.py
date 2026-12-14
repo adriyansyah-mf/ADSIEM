@@ -67,7 +67,9 @@ async def value_suggestions(filters: list[dict], field: str, prefix: str | None,
         raise HTTPException(status_code=400, detail="Prefix too long")
     terms: dict = {"field": _keyword_field(field), "size": 10}
     if prefix:
-        terms["include"] = re.escape(prefix) + ".*"
+        # Lucene regex has more operators than Python's (" < > @ & ~ #); backslash-escape every
+        # non-alphanumeric so a stray one in the typed prefix can never be a syntax error.
+        terms["include"] = re.sub(r"([^0-9A-Za-z_])", r"\\\1", prefix) + ".*"
     window, _, _ = _window(filters, since, until)
     result = await aggregate({"bool": {"filter": window}}, {"v": {"terms": terms}})
     return [{"value": str(b["key"]), "count": b["doc_count"]}

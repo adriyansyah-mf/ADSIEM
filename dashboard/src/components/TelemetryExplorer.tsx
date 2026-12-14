@@ -12,6 +12,8 @@ import { TelemetryDetails, type TelemetryRecord } from '@/components/TelemetryDe
 import { useCursorPagination } from '@/hooks/useCursorPagination'
 import { useTelemetryFacets, useTelemetryRecords, type TimeWindow } from '@/hooks/useTelemetryRecords'
 import { useAgents } from '@/hooks/useAgents'
+import { useSearchFields } from '@/hooks/useSearchFields'
+import { api } from '@/api/client'
 import SavedSearchBar from '@/components/SavedSearchBar'
 import QueryInput from '@/components/QueryInput'
 import AddToCaseDialog from '@/components/AddToCaseDialog'
@@ -93,6 +95,32 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
     setCols(next)
   }
 
+  // Query-bar autocomplete: field names until the token has ':', then values of that field.
+  const { data: searchFields = [] } = useSearchFields(kind)
+  const suggest = async (token: string): Promise<string[]> => {
+    const colon = token.indexOf(':')
+    if (colon < 0) {
+      const needle = token.replace(/^[-+]/, '').toLowerCase()
+      if (!needle) return []
+      const names = searchFields.map(f => f.name)
+      const starts = names.filter(n => n.toLowerCase().startsWith(needle))
+      const contains = names.filter(n => !n.toLowerCase().startsWith(needle) && n.toLowerCase().includes(needle))
+      return [...starts, ...contains].slice(0, 10).map(n => `${n}:`)
+    }
+    const lead = /^[-+]/.exec(token)?.[0] ?? ''
+    const field = token.slice(lead.length, colon)
+    const prefix = token.slice(colon + 1)
+    if (!searchFields.some(f => f.name === field && f.aggregatable)) return []
+    // Quotes, wildcards, escapes and comparison/range operators are not plain value text: skip rather than ask the server.
+    if (prefix.length > 64 || /["\\<>@&~#*?[\]{}()^!=]/.test(prefix)) return []
+    const response = await api.get(`/api/${kind}/suggest`, {
+      params: { field, prefix: prefix || undefined, search: search || undefined, filter_tree: filterTree, since: timeWindow.since, until: timeWindow.until },
+    })
+    const rows: { value: string }[] = Array.isArray(response.data) ? response.data : []
+    return rows.map(r => r.value).filter(Boolean)
+      .map(v => `${lead}${field}:${/^[A-Za-z0-9_.\-/]+$/.test(v) ? v : `"${v.replace(/(["\\])/g, '\\$1')}"`}`)
+  }
+
   const toggleBuilder = () => { if (!showBuilder) setBuilderDraft(applied); setShowBuilder(value => !value) }
 
   const agents = useAgents(1, 500)
@@ -138,7 +166,7 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
           <label htmlFor="telemetry-query" className="sr-only">Query</label>
           <div className="cv-querybar__input">
             <Search size={16} aria-hidden="true" />
-            <QueryInput id="telemetry-query" value={draft} onChange={setDraft} spellCheck={false} autoComplete="off"
+            <QueryInput id="telemetry-query" value={draft} onChange={setDraft} suggest={suggest} spellCheck={false} autoComplete="off"
               placeholder={kind === 'logs' ? 'log_type:linux_auth AND raw_message:"Failed password"' : 'event_action:login_failed AND user_name:root'} />
           </div>
           <select className="cv-select cv-querybar__range" aria-label="Time range" value={from ? 'custom' : range.value}

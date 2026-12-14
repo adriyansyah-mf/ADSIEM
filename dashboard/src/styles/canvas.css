@@ -170,6 +170,9 @@
 .cv-q-op { color: #C792EA; }
 .cv-q-paren { color: #A9B2C1; }
 @media (forced-colors: active) { .cv-qinput__layer { display: none; } .cv-qinput .cv-qinput__field { color: CanvasText; } }
+.cv-qinput__menu { position: absolute; left: -8px; top: calc(100% + 6px); z-index: 30; min-width: 280px; max-width: 520px; max-height: 260px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: #0A0C10; border: 1px solid #3A4766; border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.cv-qinput__option { padding: 6px 12px; font-family: var(--font-mono); font-size: 13px; color: #E8ECF2; cursor: pointer; overflow-wrap: anywhere; }
+.cv-qinput__option:hover, .cv-qinput__option.is-active { background: #151B29; box-shadow: inset 3px 0 0 #2F6BDB; }
 .cv-querybar__range { height: 44px; }
 .cv-querybar__go { height: 44px; padding: 0 20px; }
 .cv-facets { flex: 1 1 220px; max-width: 260px; padding: 16px; gap: 16px; }
