@@ -1,0 +1,21 @@
+title: Agent Took Out A Suspicious Persistence Entry
+id: rule-persistence-guard-reverted
+description: >-
+  The agent removed or put back a new persistence entry that runs something
+  suspicious (persistence.reasons): a Run value deleted or restored, a
+  service disabled, a scheduled task disabled, a cron file, unit or startup
+  file moved to the vault, a profile's previous content written back.
+  Whatever planted it ran on the host: find it (process.command_line names
+  the payload). A legitimate entry comes back with the persistence_restore
+  task (id: persistence.backup); exclude it with the Persistence scope.
+logsource:
+  product: persistence
+  service: guard
+detection:
+  selection:
+    event.action: persistence_guard
+    persistence.action: reverted
+  condition: selection
+level: high
+tags:
+  - attack.persistence

@@ -26,7 +26,7 @@ MAX_EXCLUSIONS = 500
 # fleet-wide ML false positives sent with every policy (routes/ml_false_positives.py)
 MAX_ML_FALSE_POSITIVES = 5000
 
-Scope = Literal["prevention", "malware", "yara", "ransomware", "script", "ml", "ioa", "alerts"]
+Scope = Literal["prevention", "malware", "yara", "ransomware", "script", "ml", "ioa", "persistence", "alerts"]
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _SCHEDULE = re.compile(r"^(mon|tue|wed|thu|fri|sat|sun|daily) ([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -91,6 +91,11 @@ class PolicySettings(BaseModel):
     # indicators of attack: behaviour chains in a process tree (agent/internal/ioa),
     # reported as alerts; detect only for now (nothing is stopped)
     ioa: Literal["off", "detect"] = "detect"
+    # persistence guard (agent/internal/persist): new Run keys, services, scheduled tasks and
+    # startup files (Windows), cron entries, systemd units, init scripts, shell profiles,
+    # ld.so.preload, udev and autostart entries (Linux) are judged by what they run; detect
+    # reports suspicious ones, block also takes them out (restorable: persistence_restore task)
+    persistence: Literal["off", "detect", "block"] = "detect"
     # IP IoC blocklist (app/services/ip_blocks.py): detect reports connections to listed
     # addresses as ioc_match; block also drops them (nftables on Linux, WFP on Windows)
     ip_ioc: Literal["off", "detect", "block"] = "block"

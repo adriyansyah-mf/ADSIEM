@@ -1,0 +1,18 @@
+title: Agent Could Not Take Out A Suspicious Persistence Entry
+id: rule-persistence-guard-failed
+description: >-
+  In block mode the agent found a new persistence entry that runs something
+  suspicious (persistence.reasons) but could not remove it (error.message):
+  it is still in place and will run at the next start, logon or schedule.
+  Remove it by hand (persistence.location) and find what planted it.
+logsource:
+  product: persistence
+  service: guard
+detection:
+  selection:
+    event.action: persistence_guard
+    persistence.action: failed
+  condition: selection
+level: high
+tags:
+  - attack.persistence

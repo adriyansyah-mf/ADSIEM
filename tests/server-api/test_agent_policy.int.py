@@ -86,6 +86,15 @@ def test_validation():
     assert p.ioa == "off" and p.exclusions[0].scopes == ["ioa"]
 
 
+def test_persistence_validation():
+    assert agent_policy.PolicySettings.model_validate({}).persistence == "detect"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"persistence": "revert"})
+    p = agent_policy.PolicySettings.model_validate({"persistence": "block", "exclusions": [
+        {"kind": "command_line", "value": "vendor-updater.ps1", "scopes": ["persistence"]}]})
+    assert p.persistence == "block" and p.exclusions[0].scopes == ["persistence"]
+
+
 def test_browser_policy_validation():
     assert agent_policy.PolicySettings.model_validate({}).browser_policy == "off"
     assert agent_policy.PolicySettings.model_validate({"browser_policy": "on"}).browser_policy == "on"
