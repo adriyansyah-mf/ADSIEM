@@ -65,13 +65,34 @@ def _keyword_field(field: str) -> str:
     return field
 
 
+_MAX_ONE_OF_ITEMS = 50
+
+
 def _condition_to_query(node: dict) -> dict | None:
+    if node.get("disabled"):
+        return None
+    q = _build_condition(node)
+    if q is not None and node.get("negate") and node.get("operator") not in ("not_one_of", "not_equals", "not_exists"):
+        return {"bool": {"must_not": [q]}}
+    return q
+
+
+def _build_condition(node: dict) -> dict | None:
     field = (node.get("field") or "").strip()
     if not field or not _field_allowed(field):
         return None
     op = node.get("operator", "contains")
     value = node.get("value", "")
 
+    if op in ("one_of", "not_one_of"):
+        if not isinstance(value, list) or not 1 <= len(value) <= _MAX_ONE_OF_ITEMS:
+            return None
+        terms = {"terms": {_keyword_field(field): value}}
+        return {"bool": {"must_not": [terms]}} if op == "not_one_of" else terms
+    if op == "between":
+        if not isinstance(value, list) or len(value) != 2 or any(v in (None, "") for v in value):
+            return None
+        return {"range": {field: {"gte": value[0], "lte": value[1]}}}
     if op == "exists":
         return {"exists": {"field": field}}
     if op == "not_exists":
