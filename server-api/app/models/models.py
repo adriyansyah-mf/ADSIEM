@@ -1393,7 +1393,7 @@ _malware_hashes_seq = Sequence("malware_hashes_seq")
 class MalwareHash(Base):
     """Known-malware SHA-256 set agents check on exec and on file writes
     (worker/worker/malware_hashes.py: every change takes the next seq, so
-    agents sync deltas). source: malwarebazaar, analyst, yara. status:
+    agents sync deltas). source: malwarebazaar, analyst, yara, loldrivers. status:
     active, allowed (analyst verdict: not malware), expired."""
     __tablename__ = "malware_hashes"
     sha256     = Column(String(64), primary_key=True)

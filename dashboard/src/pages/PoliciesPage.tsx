@@ -35,6 +35,7 @@ interface Settings {
   usb_storage: 'off' | 'audit' | 'block'
   browser_policy: 'off' | 'on'
   dns_sinkhole: 'off' | 'on'
+  vulnerable_drivers: 'off' | 'detect' | 'block'
   usb_allow: string[]
   quick_scan_time: string
   full_scan_schedule: string
@@ -320,6 +321,22 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             For domains blocked by hand or from an alert (up to 500), any subdomain such as cdn.example.com is
             blocked too. Only those names go to a small resolver on the agent: Windows uses an NRPT rule, Linux
             systemd-resolved; other DNS is untouched. Feed domains stay exact.
+          </span>
+        </label>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">Vulnerable drivers (Windows)</span>
+          <select value={s.vulnerable_drivers ?? 'detect'} onChange={e => set({ vulnerable_drivers: e.target.value as Settings['vulnerable_drivers'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="detect">Detect: alert when a known vulnerable or malicious driver is loaded</option>
+            <option value="block">Block: also disable it, quarantine it and turn on Windows' driver blocklist</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            Every loaded driver is checked against the known-malware hashes, which include the LOLDrivers list of
+            drivers attackers load to kill security tools. Block disables the driver's service and quarantines the
+            file (a driver needed to boot is only reported), and turns on the Microsoft Vulnerable Driver Blocklist,
+            which refuses listed drivers before they load after the next restart. A driver already loaded stays in
+            memory until then.
           </span>
         </label>
         <div className="cv-card">

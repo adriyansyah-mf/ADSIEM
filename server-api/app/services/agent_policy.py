@@ -113,6 +113,11 @@ class PolicySettings(BaseModel):
     # and alert domains (at most 500) through a resolver on the agent that the OS sends only
     # those names to: an NRPT rule on Windows, routing domains in systemd-resolved on Linux.
     dns_sinkhole: Literal["off", "on"] = "off"
+    # vulnerable drivers (agent/internal/drivers, Windows): every loaded driver is checked against
+    # the known-malware set, whose loldrivers source lists drivers abused to reach the kernel (BYOVD).
+    # detect reports; block also disables the driver's service (never a boot-start one), quarantines
+    # the file and turns on Windows' Microsoft Vulnerable Driver Blocklist (effective after a restart).
+    vulnerable_drivers: Literal["off", "detect", "block"] = "detect"
     # scheduled file scans (agent local time): quick every day at HH:MM;
     # full on "<mon..sun> HH:MM" or "daily HH:MM". "" is off.
     quick_scan_time: str = Field(default="", max_length=32)

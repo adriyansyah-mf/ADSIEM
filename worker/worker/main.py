@@ -38,6 +38,7 @@ from worker.rag_indexer import rag_index_loop, sop_index_loop
 from worker.stream_maintenance import stream_maintenance_loop
 from worker.evidence_inbox import evidence_dispatch_loop, evidence_retention_loop
 from worker.knowledge import knowledge_loop
+from worker.loldrivers_feed import loldrivers_feed_loop
 from worker.malware_feed import malware_feed_loop
 from worker.tor_feed import tor_feed_loop
 from worker.vuln_intel import vuln_intel_loop
@@ -210,6 +211,7 @@ async def main():
         _supervise("sop_index", sop_index_loop),
         _supervise("knowledge", knowledge_loop),
         _supervise("malware_feed", malware_feed_loop),
+        _supervise("loldrivers_feed", loldrivers_feed_loop),
         _supervise("tor_feed", tor_feed_loop),
         _supervise("vuln_intel", vuln_intel_loop),
         _supervise("vuln_scan", vuln_scan_loop),
