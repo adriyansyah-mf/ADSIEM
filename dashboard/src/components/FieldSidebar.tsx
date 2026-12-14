@@ -24,7 +24,7 @@ function FieldValues({ kind, field, query, filterTree, window, onFilter }: {
   if (!data?.length) return <div className="cv-small cv-muted">No values in this window</div>
   return (
     <>
-      {data.map(item => (
+      {data.slice(0, 5).map(item => (
         <div key={item.value} className="cv-fieldrow">
           <span className="cv-facet__label" title={item.value}>{item.value}</span>
           <span className="cv-small cv-muted">{item.count}</span>
@@ -65,7 +65,7 @@ export function FieldSidebar({ kind, columns, onToggleColumn, onFilter, onExists
         <div className="cv-fieldvalues">
           <button type="button" className="cv-small" onClick={() => onExists(f.name)}>exists</button>
           {f.aggregatable
-            ? <FieldValues kind={kind} field={f.name} query={query} filterTree={filterTree} window={window} onFilter={onFilter} />
+            ? <FieldValues key={f.name} kind={kind} field={f.name} query={query} filterTree={filterTree} window={window} onFilter={onFilter} />
             : <div className="cv-small cv-muted">Top values unavailable for this field</div>}
         </div>
       )}

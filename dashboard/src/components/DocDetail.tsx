@@ -13,7 +13,10 @@ export function DocDetail({ row, cols, onToggleColumn, onFilter }: Props) {
   const [tab, setTab] = useState<'table' | 'json'>('table')
   const entries = useMemo(() => {
     const top = flatten(Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'decoded_fields')))
-    return [...top, ...flatten(row.decoded_fields ?? {})]
+      .map(([path, value]) => [`top:${path}`, path, value] as const)
+    const decoded = flatten(row.decoded_fields ?? {})
+      .map(([path, value]) => [`decoded:${path}`, path, value] as const)
+    return [...top, ...decoded]
   }, [row])
 
   return (
@@ -27,11 +30,11 @@ export function DocDetail({ row, cols, onToggleColumn, onFilter }: Props) {
         : (
           <table className="cv-table">
             <tbody>
-              {entries.map(([path, value]) => {
+              {entries.map(([rowKey, path, value]) => {
                 const text = formatValue(value)
                 const isCol = cols.includes(path)
                 return (
-                  <tr key={path}>
+                  <tr key={rowKey}>
                     <th scope="row">{path}</th>
                     <td className={text ? undefined : 'cv-muted'}>{text}</td>
                     <td>
