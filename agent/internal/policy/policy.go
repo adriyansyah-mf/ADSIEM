@@ -105,6 +105,11 @@ type Settings struct {
 	// those names to (internal/dnssink: NRPT on Windows, systemd-resolved on
 	// Linux); "off" (default, and empty from an older server) removes it.
 	DNSSinkhole string `json:"dns_sinkhole"`
+	// VulnerableDrivers: loaded Windows drivers checked against the
+	// known-malware set (LOLDrivers): off, detect, or block (service
+	// disabled, file quarantined, Microsoft Vulnerable Driver Blocklist on).
+	// Empty (a server from before it) is detect.
+	VulnerableDrivers string `json:"vulnerable_drivers"`
 	// USBAllow: VID:PID (a model) or VID:PID:SERIAL (one unit), hex.
 	USBAllow         []string    `json:"usb_allow"`
 	QuickScanTime    string      `json:"quick_scan_time"`

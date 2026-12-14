@@ -29,6 +29,7 @@ import (
 	"github.com/siem-platform/agent/internal/credwatch"
 	"github.com/siem-platform/agent/internal/detect"
 	"github.com/siem-platform/agent/internal/dnssink"
+	"github.com/siem-platform/agent/internal/drivers"
 	"github.com/siem-platform/agent/internal/enrollment"
 	"github.com/siem-platform/agent/internal/fim"
 	"github.com/siem-platform/agent/internal/firewall"
@@ -627,6 +628,10 @@ func run(configPath string, stop <-chan struct{}) {
 		}
 	}
 
+	// The vulnerable driver check (set up with the known-malware hashes below);
+	// the ETW sensor hands it every driver load.
+	var driverGuard atomic.Pointer[drivers.Guard]
+
 	// Windows process / network / DNS telemetry from ETW, without Sysmon
 	// (etw.mode: auto runs it unless Sysmon is installed).
 	if runtime.GOOS == "windows" && cfg.ETW.Mode != "off" {
@@ -639,6 +644,11 @@ func run(configPath string, stop <-chan struct{}) {
 				scripts.Offer(scriptscan.Script{PID: a.PID, Image: a.Image, App: a.App, Name: a.Name, Content: a.Content})
 				if guard != nil { // what the script really ran: the precursor PowerShell rules
 					guard.ObserveScript(a.PID, a.Image, a.Content)
+				}
+			},
+			OnDriver: func(path string) {
+				if g := driverGuard.Load(); g != nil {
+					go g.Check(drivers.Resolve(path), drivers.EngineLoad) // hashing must not hold the sensor
 				}
 			}}); err != nil {
 			slog.Warn("ETW sensor unavailable, continuing without it", "err", err)
@@ -674,6 +684,73 @@ func run(configPath string, stop <-chan struct{}) {
 	// a file found inside an archive ("outer|inner") quarantines the archive
 	quarantine := func(path string) error { return task.QuarantineFile(unpack.Outer(path)) }
 	malFiles := &malhash.FileChecker{Store: malStore, Push: push, Quarantine: quarantine}
+	// BYOVD (group policy vulnerable_drivers, Windows): loaded drivers against
+	// the same set, whose "loldrivers" source lists the vulnerable ones.
+	driverSweep := make(chan bool, 1) // true: forget what was reported (policy changed)
+	kickDriverSweep := func(forget bool) {
+		select {
+		case driverSweep <- forget:
+		default:
+			if forget { // a pending plain sweep must not swallow the forget
+				select {
+				case <-driverSweep:
+				default:
+				}
+				driverSweep <- true
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		dg := &drivers.Guard{
+			Mode: func() string {
+				if m := polStore.Current().Settings.VulnerableDrivers; m != "" {
+					return m
+				}
+				return drivers.ModeDetect
+			},
+			Set:        malStore.Current,
+			Push:       push,
+			Quarantine: task.QuarantineFile,
+			Disable:    drivers.DisableService,
+			Excluded: func(path, sha string) bool {
+				return polStore.Current().Settings.Excluded(policy.ScopeMalware, policy.Match{Path: path, Image: path, SHA256: sha})
+			},
+		}
+		driverGuard.Store(dg)
+		blocklist := &drivers.Blocklist{Reg: drivers.NewRegistry(), Push: push,
+			StatePath: filepath.Join(task.StateDir(cfg), drivers.BlocklistStateFile)}
+		lastDriverMode := ""
+		polStore.OnChange(func(*policy.Policy) { // also runs now, with the current policy
+			mode := dg.Mode()
+			go blocklist.Apply(mode == drivers.ModeBlock)
+			if mode != lastDriverMode {
+				lastDriverMode = mode
+				kickDriverSweep(true)
+			}
+		})
+		go func() {
+			const minGap = 10 * time.Minute // a set change every feed sync: not a full re-hash each time
+			var last time.Time
+			for {
+				select {
+				case <-flowCtx.Done():
+					return
+				case forget := <-driverSweep:
+					if forget {
+						dg.Forget()
+					} else if wait := minGap - time.Since(last); wait > 0 {
+						select {
+						case <-flowCtx.Done():
+							return
+						case <-time.After(wait):
+						}
+					}
+					last = time.Now()
+					dg.Sweep(drivers.LoadedDrivers)
+				}
+			}
+		}()
+	}
 	malStore.OnChange = func(set *malhash.Set) {
 		if preventer != nil {
 			preventer.SetKnownMalware(set, malStore.File())
@@ -681,6 +758,7 @@ func run(configPath string, stop <-chan struct{}) {
 		if sc := scanFiles.Load(); sc != nil {
 			sc.Invalidate() // new hashes: recent files are checked again
 		}
+		kickDriverSweep(false) // drivers loaded earlier may be known now
 	}
 	if preventer != nil && malStore.Current().Active() {
 		preventer.SetKnownMalware(malStore.Current(), malStore.File())

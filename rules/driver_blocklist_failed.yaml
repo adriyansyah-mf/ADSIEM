@@ -1,0 +1,19 @@
+title: Agent Could Not Turn On The Vulnerable Driver Blocklist
+id: rule-driver-blocklist-failed
+description: >-
+  The group policy blocks vulnerable drivers, but the Windows agent could not
+  set the Microsoft Vulnerable Driver Blocklist (error.message says why).
+  Known vulnerable drivers that load are still disabled and quarantined after
+  the fact, but Windows does not refuse them before they load.
+logsource:
+  product: driver
+  service: blocklist
+detection:
+  selection:
+    event.action: driver_blocklist
+    driver_blocklist.action: failed
+  condition: selection
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1068

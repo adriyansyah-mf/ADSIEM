@@ -43,6 +43,7 @@ MODES: dict[str, Mode] = {
     "knowledge": "once",             # had only a Redis NX lock
     "malware_feed": "once",          # had only a Redis NX lock
     "tor_feed": "once",              # had only a Redis NX lock
+    "loldrivers_feed": "once",       # one download a day for the cluster
     "vuln_intel": "once",            # had only a Redis NX lock
     "vuln_scan": "once",             # had only a Redis NX lock
     "webblock_feeds": "once",        # had only a Redis NX lock

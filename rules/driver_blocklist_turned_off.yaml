@@ -1,0 +1,20 @@
+title: Vulnerable Driver Blocklist Was Turned Off
+id: rule-driver-blocklist-turned-off
+description: >-
+  The agent found the Microsoft Vulnerable Driver Blocklist switched off on a
+  host whose group policy blocks vulnerable drivers, and turned it back on.
+  Someone with administrator rights changed it (Windows Security, Core
+  isolation, or the registry value VulnerableDriverBlocklistEnable): an
+  attacker does this before loading a vulnerable driver.
+logsource:
+  product: driver
+  service: blocklist
+detection:
+  selection:
+    event.action: driver_blocklist
+    driver_blocklist.action: reenabled
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001
