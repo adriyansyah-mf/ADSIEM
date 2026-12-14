@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Ban, Pencil, Undo2, X } from 'lucide-react'
+import { Ban, Pencil, X } from 'lucide-react'
 import { toPill } from '@/lib/discoverState'
 import { useSearchFields } from '@/hooks/useSearchFields'
 import FilterEditor from './FilterEditor'
@@ -33,12 +33,12 @@ export default function FilterPills({ kind, tree, onChange }: Props) {
           const cond = pill.editable === 'condition' ? (child as Condition) : null
           const off = cond?.disabled === true
           return (
-            <span key={i} className={`cv-chip ${off ? 'cv-chip--muted' : ''}`} style={off ? { opacity: 0.6, textDecoration: 'line-through' } : undefined}>
+            <span key={i} className={`cv-chip ${off ? 'cv-chip--muted cv-chip--off' : ''}`}>
               <span>{pill.label}</span>
               {cond && (
                 <button type="button" className="ui-icon-button" title={cond.negate ? 'Remove negation (include matches)' : 'Negate (exclude matches)'}
                   aria-label={`Negate filter ${i + 1}`} onClick={() => replace(i, { ...cond, negate: !cond.negate })}>
-                  <Ban size={12} />
+                  <span className="text-[10px] font-semibold" aria-hidden="true">NOT</span>
                 </button>
               )}
               <button type="button" className="ui-icon-button" title="Edit filter" aria-label={`Edit filter ${i + 1}`}
@@ -48,7 +48,7 @@ export default function FilterPills({ kind, tree, onChange }: Props) {
               {cond && (
                 <button type="button" className="ui-icon-button" title={off ? 'Enable filter' : 'Disable filter'}
                   aria-label={`${off ? 'Enable' : 'Disable'} filter ${i + 1}`} onClick={() => replace(i, { ...cond, disabled: !off })}>
-                  <Undo2 size={12} />
+                  <Ban size={12} />
                 </button>
               )}
               <button type="button" className="ui-icon-button" title="Remove filter" aria-label={`Remove filter ${i + 1}`}

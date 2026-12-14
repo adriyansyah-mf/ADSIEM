@@ -37,12 +37,23 @@ export default function FilterEditor({ kind, initial, onSave, onCancel }: Props)
   const [hi, setHi] = useState(() => (Array.isArray(initial.value) ? initial.value[1] ?? '' : initial.value.split(',')[1]?.trim() ?? ''))
   const names = fields.some(f => f.name === field) || !field ? fields.map(f => f.name) : [field, ...fields.map(f => f.name)]
 
+  const SINGLE_NO_VALUE = NO_VALUE.includes(operator)
+  const listItems = text.split(',').map(v => v.trim()).filter(Boolean)
+  const valid = !!field && (SINGLE_NO_VALUE
+    || (isList(operator) ? listItems.length > 0
+      : operator === 'between' ? lo.trim() !== '' && hi.trim() !== ''
+      : text.trim() !== ''))
+  const hint = !field ? 'Select a field.'
+    : isList(operator) ? 'Enter at least one value.'
+    : operator === 'between' ? 'Enter both bounds.' : 'Enter a value.'
+
   const save = () => {
+    if (!valid) return
     let value: string | string[]
     if (NO_VALUE.includes(operator)) value = ''
-    else if (isList(operator)) value = text.split(',').map(v => v.trim()).filter(Boolean)
+    else if (isList(operator)) value = listItems
     else if (operator === 'between') value = [lo.trim(), hi.trim()]
-    else value = text
+    else value = text.trim()
     onSave({ ...initial, field, operator, value })
   }
 
@@ -70,8 +81,9 @@ export default function FilterEditor({ kind, initial, onSave, onCancel }: Props)
           className="cv-input"
         />
       )}
+      {!valid && <p className="text-xs text-muted-foreground" role="status">{hint}</p>}
       <div className="flex gap-2">
-        <button type="button" onClick={save} disabled={!field} className="cv-btn cv-btn--primary cv-btn--sm">Save</button>
+        <button type="button" onClick={save} disabled={!valid} className="cv-btn cv-btn--primary cv-btn--sm">Save</button>
         <button type="button" onClick={onCancel} className="cv-btn cv-btn--sm">Cancel</button>
       </div>
     </div>

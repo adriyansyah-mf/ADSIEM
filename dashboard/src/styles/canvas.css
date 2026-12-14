@@ -339,3 +339,5 @@
 .cv-fieldrow { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cv-fieldrow > .cv-facet__label { flex: 1; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; padding: 2px 0; }
 .cv-fieldvalues { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 6px 10px; }
+
+.cv-chip--off { opacity: 0.6; text-decoration: line-through; }
