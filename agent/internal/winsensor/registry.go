@@ -68,10 +68,45 @@ func runMRUValues() []string {
 type regSnapshot struct {
 	values map[string]string
 	keys   map[string]bool
+	meta   map[string]regValue // TargetObject -> where it is and its type
+}
+
+// regValue locates a value for RegSet.
+type regValue struct {
+	hive, key, name string
+	typ             uint32
 }
 
 func newSnapshot() regSnapshot {
-	return regSnapshot{values: map[string]string{}, keys: map[string]bool{}}
+	return regSnapshot{values: map[string]string{}, keys: map[string]bool{}, meta: map[string]regValue{}}
+}
+
+// RegSet is a value a persistence key got (new or changed): Key under Hive
+// (HKLM, or HKU with the user's SID first), Name ("" the default value),
+// New its data, Old what was there before when Existed (REG_SZ and
+// REG_EXPAND_SZ as text, the rest as Sysmon's Details shows them).
+type RegSet struct {
+	Hive, Key, Name, Target string
+	New                     string
+	NewType                 uint32
+	Old                     string
+	OldType                 uint32
+	Existed                 bool
+}
+
+// regSets are the values of cur that are new or changed since old.
+func regSets(old, cur regSnapshot) []RegSet {
+	var out []RegSet
+	for _, t := range sortedStrings(cur.values) {
+		prev, existed := old.values[t]
+		if existed && prev == cur.values[t] {
+			continue
+		}
+		m := cur.meta[t]
+		out = append(out, RegSet{Hive: m.hive, Key: m.key, Name: m.name, Target: t, New: cur.values[t],
+			NewType: m.typ, Old: prev, OldType: old.meta[t].typ, Existed: existed})
+	}
+	return out
 }
 
 func (s regSpec) wants(name string) bool {

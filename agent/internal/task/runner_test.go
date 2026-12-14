@@ -140,3 +140,19 @@ func TestDispatchSkipsInflightDuplicate(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 }
+
+func TestPersistenceRestoreTask(t *testing.T) {
+	r := &Runner{}
+	if _, err := r.execute(TaskDef{TaskType: "persistence_restore", Params: map[string]any{"id": "x"}}); err == nil {
+		t.Fatal("no guard, no error")
+	}
+	var got string
+	r.PersistRestore = func(id string) (any, error) { got = id; return "ok", nil }
+	if _, err := r.execute(TaskDef{TaskType: "persistence_restore", Params: map[string]any{}}); err == nil {
+		t.Fatal("a missing id was accepted")
+	}
+	if out, err := r.execute(TaskDef{TaskType: "persistence_restore", Params: map[string]any{"id": "20261214T080000-aabbccdd"}}); err != nil ||
+		out != "ok" || got != "20261214T080000-aabbccdd" {
+		t.Fatalf("restore: %v %v %q", out, err, got)
+	}
+}

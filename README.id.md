@@ -179,6 +179,7 @@ evidence yang durable menjaga deteksi tetap ada walaupun agen crash atau host re
 | Laporan kesehatan sensor (sensor berhenti, diam, dibutakan, event hilang) | ✓ termasuk kanari eBPF | ✓ termasuk event ETW yang hilang | `internal/sensorstat`, `linsensor` |
 | Pengumpulan log | Tailing file dan glob dengan dukungan rotasi | File + channel Event Log (`eventlog:<channel>`), Sysmon | `internal/tailer`, `winevent` |
 | Rantai perilaku IOA | ✓ | ✓ | `internal/ioa` (agen 1.23+) |
+| Persistence guard (`off` / `detect` / `block`): Run key, service, task, file startup, entri cron, unit, profile, dan `ld.so.preload` baru dinilai dari apa yang dijalankannya; mode block mengeluarkannya lagi dan bisa di-restore ([runbook](docs/operations/persistence-guard.md)) | ✓ cron, systemd, init, profile, ld.so.preload, udev, autostart | ✓ registry (Run, Winlogon, IFEO, service, ...), scheduled task, folder Startup | `internal/persist` |
 | Anti-ransomware **RansomGuard** | ✓ file kanari, rule prekursor, heuristik entropi dan modifikasi massal, kill process tree atau isolasi; **rollback**: snapshot folder pengguna tiap jam, file yang diubah proses yang dihentikan dikembalikan | ✓ | `internal/ransomguard`, `internal/rollback` |
 | ML statis (PE + ELF; ELF di `/tmp`, `/var/tmp`, atau `/dev/shm` dinilai dengan ambang lebih ketat) | ✓ | ✓ | `internal/mlscore`, `mlscan` |
 | YARA (pure Go, on-access, seluruh disk, memori) | ✓ | ✓ | `internal/yara`, `yarascan`, `fullscan`, `memscan` |
@@ -1294,7 +1295,7 @@ Runbook ada di [`docs/operations/`](docs/operations/) (berbahasa Inggris):
 |---|---|
 | Deteksi | `ioa`, `yara`, `static-ml`, `malware-hashes`, `ad-detections`, `ot-ics-detection`, `retro-hunt`, `detection-benchmark`, `policies`, `alert-statuses` |
 | Analitik perilaku | `behavior-baselines`, `entity-risk`, `lateral-movement` |
-| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `app-control`, `usb-control`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
+| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `persistence-guard`, `app-control`, `usb-control`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
 | AI | `ai-guardrails`, `ai-skills`, `ai-triage-retry` |
 | Ingest dan agen | `agent-config-recommended`, `syslog-ingest`, `linux-sensor`, `windows-sensor`, `agent-self-update`, `agent-tamper` |
 | Evidence agen | `agent-evidence-recovery`, `agent-evidence-validation`, `agent-evidence-progress` |

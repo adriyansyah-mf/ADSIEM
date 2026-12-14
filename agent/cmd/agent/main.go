@@ -44,6 +44,7 @@ import (
 	"github.com/siem-platform/agent/internal/mlscore"
 	"github.com/siem-platform/agent/internal/netwatch"
 	"github.com/siem-platform/agent/internal/notify"
+	"github.com/siem-platform/agent/internal/persist"
 	"github.com/siem-platform/agent/internal/policy"
 	"github.com/siem-platform/agent/internal/prevent"
 	"github.com/siem-platform/agent/internal/procexec"
@@ -422,6 +423,31 @@ func run(configPath string, stop <-chan struct{}) {
 	// Live-response flows: long-polls the server and runs artifact plugins
 	flowCtx, stopFlows := context.WithCancel(context.Background())
 	defer stopFlows()
+
+	// Persistence guard (internal/persist): new Run keys, services, tasks and
+	// startup files on Windows, cron entries, units, init scripts, profiles,
+	// ld.so.preload ... on Linux, judged by what they run. Group policy
+	// persistence: detect reports suspicious ones, block takes them out
+	// again (kept in the vault, undone by the persistence_restore task).
+	// What is there at start is the baseline. The registry part is fed by
+	// the registry watcher below.
+	persistVault := &persist.Vault{Dir: filepath.Join(task.StateDir(cfg), persist.VaultDir)}
+	persistGuard := &persist.Guard{
+		Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+		Mode: func() string { return polStore.Current().Settings.PersistenceMode() },
+		Excluded: func(it persist.Item) bool {
+			return polStore.Current().Settings.Excluded(policy.ScopePersistence,
+				policy.Match{Image: it.Target, Path: it.Location, CommandLine: it.Command})
+		},
+	}
+	taskRunner.PersistRestore = func(id string) (any, error) { return persistGuard.Restore(persistVault, id) }
+	persistFiles := &persist.FileWatcher{Patterns: persist.Patterns(persistVault), Guard: persistGuard,
+		Vault: persistVault, After: persist.AfterRevert}
+	go persistFiles.Run(flowCtx, 10*time.Second)
+	onRegistrySet := func(r winsensor.RegSet) {
+		persist.Registry(persistGuard, persistVault, persist.RegChange(r))
+	}
+	var regWatcher *winsensor.RegistryWatcher
 	flows := task.NewFlowRunner(c)
 	if cfg.LiveResponse.DisableCommands {
 		flows.Plugins = task.WithoutCommands(flows.Plugins)
@@ -644,11 +670,17 @@ func run(configPath string, stop <-chan struct{}) {
 			slog.Info("ETW sensor running", "telemetry", "process, network, dns, file, image, access, thread",
 				"disabled", cfg.ETW.DisabledEvents)
 			if !slices.Contains(cfg.ETW.DisabledEvents, winsensor.GroupRegistry) {
-				reg := winsensor.StartRegistry(buf)
-				stopProducers = append(stopProducers, reg.Close)
+				regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet})
+				stopProducers = append(stopProducers, regWatcher.Close)
 				slog.Info("registry persistence watcher running")
 			}
 		}
+	}
+	// Without the ETW sensor (Sysmon installed, or off) the persistence guard
+	// still needs the persistence keys: a watcher that sends no lines.
+	if runtime.GOOS == "windows" && regWatcher == nil {
+		regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet, Quiet: true})
+		stopProducers = append(stopProducers, regWatcher.Close)
 	}
 
 	// Writable+executable private memory (injected code) in every process

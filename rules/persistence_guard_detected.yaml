@@ -1,0 +1,22 @@
+title: Suspicious Persistence Entry On Endpoint
+id: rule-persistence-guard-detected
+description: >-
+  A new or changed persistence entry (persistence.mechanism: Run key,
+  service, scheduled task, startup file, cron entry, systemd unit, shell
+  profile, ld.so.preload ...) runs something suspicious
+  (persistence.reasons: a script host, an encoded command, a download, a
+  reverse shell, an unsigned program in a user folder). The group policy is
+  in detect mode, so it is still there: in block mode the agent would have
+  taken it out. Check what process.command_line runs and who wrote
+  persistence.location.
+logsource:
+  product: persistence
+  service: guard
+detection:
+  selection:
+    event.action: persistence_guard
+    persistence.action: detected
+  condition: selection
+level: medium
+tags:
+  - attack.persistence
