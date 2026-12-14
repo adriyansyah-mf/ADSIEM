@@ -427,6 +427,7 @@ class SavedSearch(Base):
     query       = Column(Text, nullable=False, default="")             # Lucene, as typed in the search box
     filter_tree = Column(JSONB)                                        # the visual builder's tree
     log_type    = Column(String(100))
+    columns     = Column(JSONB)                                        # field names shown as table columns
     owner_id    = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     group_id    = Column(String(100), nullable=False, default="default", index=True)
     shared      = Column(Boolean, nullable=False, default=False)
