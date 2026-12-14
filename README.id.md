@@ -47,6 +47,7 @@ model lokal (Ollama lewat 9router), sehingga tidak ada data yang keluar.
 | Jembatan IT → OT (HMI, SCADA server, engineering workstation) | Agen EDR dengan eBPF/ETW: proses, jaringan, file, YARA (file dan memori), RansomGuard, rantai IOA (web server → shell → recon), isolasi host, karantina |
 | Tim kecil, alert banyak | AI L1 men-triase **setiap** alert. Alert digabung menjadi satu kasus per penyerang. AI Investigate mengumpulkan bukti sendiri lalu diuji panel debat beberapa agen (Skeptic, Threat hunter, Evidence auditor, ...) sebelum laporan final |
 | Mengelola banyak agen tanpa login ke tiap host | Agen didaftarkan dengan enrollment key yang bisa dipakai ulang, meng-update dirinya dari paket bertanda tangan secara bertahap, dan mengambil setting operasionalnya (overlay di atas `config.yaml`) dari policy grupnya di dashboard |
+| Driver rentan (BYOVD) | Setiap driver Windows yang di-load dicocokkan ke LOLDrivers; per grup `detect` atau `block` (service dinonaktifkan, file dikarantina, Microsoft Vulnerable Driver Blocklist dinyalakan) ([runbook](docs/operations/vulnerable-drivers.md)) |
 | Flashdisk dan media lepasan | Kontrol USB storage per grup: `audit` (catat setiap flashdisk yang dicolok) atau `block` dengan daftar perangkat yang diizinkan, di Linux dan Windows ([runbook](docs/operations/usb-control.md)) |
 | Serangan ke Active Directory | Rule untuk Kerberoasting, AS-REP roasting, DCSync, password spray, dan persistence (SPN baru, SID History, password DSRM) ([runbook](docs/operations/ad-detections.md)) |
 | Patch mana dulu? | Halaman **Vulnerabilities**: CVE di setiap host diurutkan menurut CISA KEV (sudah dieksploitasi), EPSS, dan tingkat keparahan, termasuk KB Windows yang belum terpasang |
@@ -179,6 +180,7 @@ evidence yang durable menjaga deteksi tetap ada walaupun agen crash atau host re
 | Laporan kesehatan sensor (sensor berhenti, diam, dibutakan, event hilang) | ✓ termasuk kanari eBPF | ✓ termasuk event ETW yang hilang | `internal/sensorstat`, `linsensor` |
 | Pengumpulan log | Tailing file dan glob dengan dukungan rotasi | File + channel Event Log (`eventlog:<channel>`), Sysmon | `internal/tailer`, `winevent` |
 | Rantai perilaku IOA | ✓ | ✓ | `internal/ioa` (agen 1.23+) |
+| Persistence guard (`off` / `detect` / `block`): Run key, service, task, file startup, entri cron, unit, profile, dan `ld.so.preload` baru dinilai dari apa yang dijalankannya; mode block mengeluarkannya lagi dan bisa di-restore ([runbook](docs/operations/persistence-guard.md)) | ✓ cron, systemd, init, profile, ld.so.preload, udev, autostart | ✓ registry (Run, Winlogon, IFEO, service, ...), scheduled task, folder Startup | `internal/persist` |
 | Anti-ransomware **RansomGuard** | ✓ file kanari, rule prekursor, heuristik entropi dan modifikasi massal, kill process tree atau isolasi; **rollback**: snapshot folder pengguna tiap jam, file yang diubah proses yang dihentikan dikembalikan | ✓ | `internal/ransomguard`, `internal/rollback` |
 | ML statis (PE + ELF; ELF di `/tmp`, `/var/tmp`, atau `/dev/shm` dinilai dengan ambang lebih ketat) | ✓ | ✓ | `internal/mlscore`, `mlscan` |
 | YARA (pure Go, on-access, seluruh disk, memori) | ✓ | ✓ | `internal/yara`, `yarascan`, `fullscan`, `memscan` |
@@ -191,6 +193,7 @@ evidence yang durable menjaga deteksi tetap ada walaupun agen crash atau host re
 | Pencegahan eksekusi | Sebelum exec (BPF LSM + fanotify) | Terminate setelah exec untuk block rule, plus **App Control (WDAC)** mode `audit` atau `enforce` untuk memblokir sebelum program jalan | `internal/prevent`, `appcontrol` |
 | Isolasi host, blok IP, rule firewall | nftables (pengaman anti-lockout, kedaluwarsa; isolasi lepas sendiri setelah offline selama waktu tertentu) | netsh | `internal/firewall` |
 | Kontrol USB storage (`off` / `audit` / `block`, allow list per vendor:product atau serial) | otorisasi USB kernel lewat uevent netlink | pemantauan SetupAPI, perangkat yang diblokir di-eject | `internal/usbguard` |
+| Blokir lateral movement (`off` / `audit` / `block`): hanya `lateral_allow` yang bisa menjangkau SSH, SMB, RPC, RDP, WinRM ([runbook](docs/operations/lateral-movement-blocking.md)) | nftables `inet siem_lateral` | sesi dinamis WFP, fallback netsh | `internal/lateral`, `firewall` |
 | Blocklist IoC IP (drop atau laporkan trafik ke/dari IP/CIDR yang terdaftar) | nftables `inet siem_ioc` | sesi dinamis WFP, fallback netsh | `internal/ipblock`, `firewall` |
 | Karantina / restore, kill proses | ✓ menghentikan program yang menjalankan file tersebut (per inode, juga di dalam PrivateTmp dan container) | ✓ penyimpanan dengan DACL terlindungi, menghentikan program yang sedang berjalan | `internal/task` |
 | Web protection (halaman blokir domain, CA lokal) | ✓ | ✓ | `internal/webblock` |
@@ -1295,7 +1298,7 @@ Runbook ada di [`docs/operations/`](docs/operations/) (berbahasa Inggris):
 |---|---|
 | Deteksi | `ioa`, `yara`, `static-ml`, `malware-hashes`, `ad-detections`, `ot-ics-detection`, `retro-hunt`, `detection-benchmark`, `policies`, `alert-statuses` |
 | Analitik perilaku | `behavior-baselines`, `entity-risk`, `lateral-movement` |
-| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `exploit-protection`, `app-control`, `usb-control`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
+| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `persistence-guard`, `exploit-protection`, `app-control`, `usb-control`, `lateral-movement-blocking`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
 | AI | `ai-guardrails`, `ai-skills`, `ai-triage-retry` |
 | Ingest dan agen | `agent-config-recommended`, `syslog-ingest`, `linux-sensor`, `windows-sensor`, `agent-self-update`, `agent-tamper` |
 | Evidence agen | `agent-evidence-recovery`, `agent-evidence-validation`, `agent-evidence-progress` |

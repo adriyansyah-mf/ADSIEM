@@ -1,0 +1,20 @@
+# The Windows agent switching the Microsoft Vulnerable Driver Blocklist
+# (agent/internal/drivers, group policy vulnerable_drivers: block):
+# action enabled (previous: the value it replaced, absent or a number),
+# reenabled (someone had turned it off), restored (block mode left: the
+# host's own value is back), failed (error). Takes effect after a restart.
+name: driver_blocklist
+log_type: driver_blocklist
+type: kv
+priority: 10
+enabled: true
+match: 'event=driver_blocklist '
+fields:
+  driver_blocklist.action: action
+  driver_blocklist.previous: previous
+  driver_blocklist.value: value
+  driver_blocklist.reboot_required: reboot_required
+  error.message: error
+static_fields:
+  event.category: configuration
+  event.action: driver_blocklist

@@ -36,8 +36,16 @@ func (w *watched) target(rel string) string {
 	return w.rootName + `\` + rel
 }
 
+// RegistryOptions: OnSet gets every value set in a persistence key (the
+// persistence guard); Quiet sends no lines (Sysmon already reports them).
+type RegistryOptions struct {
+	OnSet func(RegSet)
+	Quiet bool
+}
+
 // RegistryWatcher reports changes to the persistence keys.
 type RegistryWatcher struct {
+	opts    RegistryOptions
 	buf     *buffer.Buffer
 	changed chan *watched
 	stop    chan struct{}
@@ -50,7 +58,12 @@ type RegistryWatcher struct {
 // StartRegistry takes a baseline of the persistence keys (no lines for what
 // is already there) and reports what changes from then on.
 func StartRegistry(buf *buffer.Buffer) *RegistryWatcher {
-	r := &RegistryWatcher{buf: buf, changed: make(chan *watched, 64), stop: make(chan struct{}),
+	return StartRegistryWith(buf, RegistryOptions{})
+}
+
+// StartRegistryWith is StartRegistry with options.
+func StartRegistryWith(buf *buffer.Buffer, opts RegistryOptions) *RegistryWatcher {
+	r := &RegistryWatcher{opts: opts, buf: buf, changed: make(chan *watched, 64), stop: make(chan struct{}),
 		done: make(chan struct{}), users: map[string]bool{}}
 	for _, s := range machineSpecs {
 		r.add(&watched{root: registry.LOCAL_MACHINE, rootName: "HKLM", spec: s})
@@ -146,7 +159,13 @@ func (r *RegistryWatcher) readValues(w *watched, rel string, snap *regSnapshot) 
 		if vn == "" {
 			vn = "(Default)"
 		}
-		snap.values[w.target(rel+`\`+vn)] = regDetails(typ, buf[:n])
+		t := w.target(rel + `\` + vn)
+		snap.values[t] = regDetails(typ, buf[:n])
+		hive := w.rootName
+		if w.base != "" {
+			hive = "HKU"
+		}
+		snap.meta[t] = regValue{hive: hive, key: r.fullPath(w, rel), name: name, typ: typ}
 	}
 }
 
@@ -224,10 +243,18 @@ func (r *RegistryWatcher) run() {
 
 func (r *RegistryWatcher) check(w *watched) {
 	cur := r.snapshot(w)
-	for _, l := range regDiff(w.snap, cur) {
-		r.buf.Push(tailer.Encode(LogTypeRegistry, l))
+	if !r.opts.Quiet {
+		for _, l := range regDiff(w.snap, cur) {
+			r.buf.Push(tailer.Encode(LogTypeRegistry, l))
+		}
 	}
+	old := w.snap
 	w.snap = cur
+	if r.opts.OnSet != nil {
+		for _, s := range regSets(old, cur) {
+			r.opts.OnSet(s)
+		}
+	}
 }
 
 // Close stops watching.

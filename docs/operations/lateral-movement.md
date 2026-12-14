@@ -1,5 +1,7 @@
 # Lateral movement graph
 
+To stop it on the endpoints (only allowed hosts reach SSH, SMB, RPC, RDP and WinRM), see [lateral movement blocking](lateral-movement-blocking.md).
+
 `worker/worker/lateral.py` builds, per group, a graph of which host reaches which, how and as whom, from telemetry the platform already has (Linux and Windows alike, server side only).
 
 ## Edges

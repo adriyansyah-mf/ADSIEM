@@ -37,6 +37,9 @@ const (
 	ScopeML         = "ml"
 	// ScopeIOA: the behaviour chains of internal/ioa.
 	ScopeIOA = "ioa"
+	// ScopePersistence: the persistence guard (internal/persist); Image is
+	// the program an entry starts, Path its location, CommandLine what it runs.
+	ScopePersistence = "persistence"
 )
 
 // Exclusion: Kind path_prefix, image (full path, or a file name in any
@@ -88,6 +91,17 @@ type Settings struct {
 	// names) for the per-program mitigations.
 	ExploitProtection     string   `json:"exploit_protection"`
 	ExploitProtectionApps []string `json:"exploit_protection_apps"`
+	// LateralMovement: the remote administration ports (internal/lateral):
+	// off, audit (report inbound connections from outside LateralAllow) or
+	// block (drop them; needs LateralAllow); empty (a server from before
+	// it) is off. LateralPorts: TCP ports (empty: lateral.DefaultPorts).
+	LateralMovement string   `json:"lateral_movement"`
+	LateralAllow    []string `json:"lateral_allow"`
+	LateralPorts    []int    `json:"lateral_ports"`
+	// Persistence: the persistence guard (internal/persist): off, detect
+	// or block (take suspicious Run keys, services, tasks, cron entries,
+	// units ... out again); empty (a server from before it) is detect.
+	Persistence string `json:"persistence"`
 	// QuickScanTime "HH:MM" (every day) and FullScanSchedule "<day> HH:MM"
 	// or "daily HH:MM": scheduled file scans (internal/fullscan); "" is off.
 	// USBStorage: USB mass storage (internal/usbguard): off, audit (report
@@ -104,6 +118,11 @@ type Settings struct {
 	// those names to (internal/dnssink: NRPT on Windows, systemd-resolved on
 	// Linux); "off" (default, and empty from an older server) removes it.
 	DNSSinkhole string `json:"dns_sinkhole"`
+	// VulnerableDrivers: loaded Windows drivers checked against the
+	// known-malware set (LOLDrivers): off, detect, or block (service
+	// disabled, file quarantined, Microsoft Vulnerable Driver Blocklist on).
+	// Empty (a server from before it) is detect.
+	VulnerableDrivers string `json:"vulnerable_drivers"`
 	// USBAllow: VID:PID (a model) or VID:PID:SERIAL (one unit), hex.
 	USBAllow         []string    `json:"usb_allow"`
 	QuickScanTime    string      `json:"quick_scan_time"`
@@ -141,6 +160,15 @@ func (s Settings) YaraOutcome() (action, minLevel string) {
 		return "quarantine", "high"
 	}
 	return "quarantine", "critical"
+}
+
+// PersistenceMode is the persistence guard's mode (empty: detect).
+func (s Settings) PersistenceMode() string {
+	switch s.Persistence {
+	case "off", "block":
+		return s.Persistence
+	}
+	return "detect"
 }
 
 // ExecScanOn reports whether programs are scanned before they run (Linux).

@@ -42,6 +42,9 @@ type Runner struct {
 	// FileScan runs a file_scan task (internal/fullscan, set by main): kind
 	// quick, full or custom, paths for custom; it returns the summary.
 	FileScan func(kind string, paths []string, requested string) (any, error)
+	// PersistRestore undoes a persistence guard revert (internal/persist,
+	// set by main): id is the backup field of its persistence_guard line.
+	PersistRestore func(id string) (any, error)
 }
 
 func NewRunner(cfg *config.Config, c *client.Client, fw *firewall.Engine) *Runner {
@@ -246,6 +249,15 @@ func (r *Runner) execute(task TaskDef) (any, error) {
 			}
 		}
 		return r.FileScan(kind, paths, "task "+task.ID)
+	case "persistence_restore":
+		if r.PersistRestore == nil {
+			return nil, fmt.Errorf("the persistence guard is not running on this agent")
+		}
+		id, _ := task.Params["id"].(string)
+		if id == "" {
+			return nil, fmt.Errorf("id is required (the backup field of the persistence_guard alert)")
+		}
+		return r.PersistRestore(id)
 	case "memory_scan":
 		pid, _ := task.Params["pid"].(float64) // 0: every process
 		rulesRaw, _ := task.Params["rules"].([]any)

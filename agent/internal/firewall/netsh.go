@@ -24,6 +24,10 @@ type NetshBackend struct {
 	wfp IOCSetter
 	// iocVia is what holds the IoC list now: "wfp", "netsh" or "" (none).
 	iocVia string
+	// lat holds the lateral movement block in WFP (nil: netsh rules); latVia
+	// is what holds it now.
+	lat    LateralSetter
+	latVia string
 }
 
 const (
@@ -32,7 +36,7 @@ const (
 )
 
 func NewNetsh() *NetshBackend {
-	return &NetshBackend{run: execNetsh, ps: execPowerShell, wfp: newPlatformIOC()}
+	return &NetshBackend{run: execNetsh, ps: execPowerShell, wfp: newPlatformIOC(), lat: newPlatformLateral()}
 }
 
 // NewNetshWithRunners is for tests.

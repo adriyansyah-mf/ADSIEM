@@ -96,6 +96,27 @@ def test_exploit_protection_validation():
                 {"exploit_protection_apps": ["x.dll"]}):
         with pytest.raises(ValidationError):
             agent_policy.PolicySettings.model_validate(bad)
+def test_lateral_movement_validation():
+    p = agent_policy.PolicySettings.model_validate({})
+    assert p.lateral_movement == "off" and p.lateral_allow == [] and p.lateral_ports == []
+    p = agent_policy.PolicySettings.model_validate({
+        "lateral_movement": "block", "lateral_allow": [" 10.0.5.9/24", "192.0.2.7", "10.0.5.0/24", "fd00::/8"],
+        "lateral_ports": [3389, 22, 22]})
+    assert p.lateral_allow == ["10.0.5.0/24", "192.0.2.7/32", "fd00::/8"] and p.lateral_ports == [22, 3389]
+    for bad in ({"lateral_movement": "block"},  # would cut every admin off
+                {"lateral_allow": ["jump-host"]}, {"lateral_ports": [0]}, {"lateral_ports": [70000]},
+                {"lateral_movement": "deny"}):
+        with pytest.raises(ValidationError):
+            agent_policy.PolicySettings.model_validate(bad)
+    assert agent_policy.PolicySettings.model_validate({"lateral_movement": "audit"}).lateral_movement == "audit"
+
+def test_persistence_validation():
+    assert agent_policy.PolicySettings.model_validate({}).persistence == "detect"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"persistence": "revert"})
+    p = agent_policy.PolicySettings.model_validate({"persistence": "block", "exclusions": [
+        {"kind": "command_line", "value": "vendor-updater.ps1", "scopes": ["persistence"]}]})
+    assert p.persistence == "block" and p.exclusions[0].scopes == ["persistence"]
 
 
 def test_browser_policy_validation():
@@ -124,6 +145,13 @@ def test_dns_sinkhole_validation():
     assert agent_policy.PolicySettings.model_validate({"dns_sinkhole": "on"}).dns_sinkhole == "on"
     with pytest.raises(ValidationError):
         agent_policy.PolicySettings.model_validate({"dns_sinkhole": "all"})
+
+
+def test_vulnerable_drivers_validation():
+    assert agent_policy.PolicySettings.model_validate({}).vulnerable_drivers == "detect"
+    assert agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "block"}).vulnerable_drivers == "block"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "on"})
 
 
 def test_yara_action_and_exec_scan_validation():

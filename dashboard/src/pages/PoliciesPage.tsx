@@ -10,7 +10,7 @@ import { AgentConfigEditor, pruneAgentConfig } from './policies/AgentConfigEdito
 import PolicyRollout, { type StagedPolicy } from './policies/PolicyRollout'
 import { useAuthStore } from '@/stores/auth'
 
-type Scope = 'prevention' | 'malware' | 'yara' | 'ransomware' | 'script' | 'ml' | 'ioa' | 'alerts'
+type Scope = 'prevention' | 'malware' | 'yara' | 'ransomware' | 'script' | 'ml' | 'ioa' | 'persistence' | 'alerts'
 type Kind = 'path_prefix' | 'image' | 'sha256' | 'command_line'
 
 interface Exclusion { kind: Kind; value: string; scopes: Scope[]; comment: string }
@@ -30,6 +30,7 @@ interface Settings {
   yara_quarantine_level: 'high' | 'critical'
   exec_scan: 'on' | 'off'
   ioa: 'off' | 'detect'
+  persistence?: 'off' | 'detect' | 'block'
   ip_ioc: 'off' | 'detect' | 'block'
   app_control: 'off' | 'audit' | 'enforce'
   exploit_protection?: 'off' | 'audit' | 'enforce'
@@ -37,7 +38,11 @@ interface Settings {
   usb_storage: 'off' | 'audit' | 'block'
   browser_policy: 'off' | 'on'
   dns_sinkhole: 'off' | 'on'
+  vulnerable_drivers: 'off' | 'detect' | 'block'
   usb_allow: string[]
+  lateral_movement?: 'off' | 'audit' | 'block'
+  lateral_allow?: string[]
+  lateral_ports?: number[]
   quick_scan_time: string
   full_scan_schedule: string
   exclusions: Exclusion[]
@@ -63,6 +68,7 @@ const SCOPES: { value: Scope; label: string }[] = [
   { value: 'script', label: 'Script scanning' },
   { value: 'ml', label: 'Static ML' },
   { value: 'ioa', label: 'Behaviour (IOA)' },
+  { value: 'persistence', label: 'Persistence' },
   { value: 'alerts', label: 'Alerts' },
 ]
 
@@ -275,6 +281,22 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
           </span>
         </label>
         <label className="cv-card">
+          <span className="block text-sm font-medium">Persistence</span>
+          <select value={s.persistence ?? 'detect'}
+            onChange={e => set({ persistence: e.target.value as Settings['persistence'] })}
+            className="cv-select w-full">
+            <option value="detect">Detect: alert on suspicious entries</option>
+            <option value="block">Block: take suspicious entries out again</option>
+            <option value="off">Off</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            New Run keys, services, scheduled tasks and startup files (Windows), cron entries, systemd units, profiles and
+            ld.so.preload (Linux) that run a script host, a download, a reverse shell or an unsigned program from a user
+            folder. Block deletes or puts back the entry and keeps a copy; undo it with the persistence_restore task.
+            Exclude false positives with the Persistence scope.
+          </span>
+        </label>
+        <label className="cv-card">
           <span className="block text-sm font-medium">IP IoC blocklist</span>
           <select value={s.ip_ioc ?? 'block'} onChange={e => set({ ip_ioc: e.target.value as Settings['ip_ioc'] })}
             className="cv-select w-full">
@@ -324,6 +346,49 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             systemd-resolved; other DNS is untouched. Feed domains stay exact.
           </span>
         </label>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">Vulnerable drivers (Windows)</span>
+          <select value={s.vulnerable_drivers ?? 'detect'} onChange={e => set({ vulnerable_drivers: e.target.value as Settings['vulnerable_drivers'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="detect">Detect: alert when a known vulnerable or malicious driver is loaded</option>
+            <option value="block">Block: also disable it, quarantine it and turn on Windows' driver blocklist</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            Every loaded driver is checked against the known-malware hashes, which include the LOLDrivers list of
+            drivers attackers load to kill security tools. Block disables the driver's service and quarantines the
+            file (a driver needed to boot is only reported), and turns on the Microsoft Vulnerable Driver Blocklist,
+            which refuses listed drivers before they load after the next restart. A driver already loaded stays in
+            memory until then.
+          </span>
+        </label>
+        <div className="cv-card">
+          <label htmlFor="lateral-movement" className="block text-sm font-medium">Lateral movement</label>
+          <select id="lateral-movement" value={s.lateral_movement ?? 'off'}
+            onChange={e => set({ lateral_movement: e.target.value as Settings['lateral_movement'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="audit">Audit: alert on admin connections from outside the allow list</option>
+            <option value="block">Block: only the allow list reaches the admin ports</option>
+          </select>
+          <label htmlFor="lateral-allow" className="block text-xs cv-muted pt-1">
+            Allowed sources, one per line: jump hosts, admin subnets, backup and management servers, domain controllers
+          </label>
+          <textarea id="lateral-allow" rows={3} value={(s.lateral_allow ?? []).join('\n')}
+            placeholder={'10.0.5.0/24\n10.0.1.10'}
+            onChange={e => set({ lateral_allow: e.target.value.split('\n') })}
+            onBlur={e => set({ lateral_allow: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) })}
+            className="cv-textarea w-full font-mono" />
+          <label htmlFor="lateral-ports" className="block text-xs cv-muted pt-1">TCP ports (empty: 22, 135, 139, 445, 3389, 5985, 5986)</label>
+          <input id="lateral-ports" value={(s.lateral_ports ?? []).join(', ')} placeholder="22, 445, 3389"
+            onChange={e => set({ lateral_ports: e.target.value.split(/[\s,]+/).filter(Boolean).map(Number).filter(n => Number.isInteger(n)) })}
+            className="cv-input w-full font-mono" />
+          <span className="block text-xs cv-muted">
+            Keeps a compromised host from reaching this one over SSH, SMB, RPC, RDP and WinRM. Block drops new connections
+            from anywhere else (nftables on Linux, the Windows Filtering Platform on Windows); sessions already open stay up,
+            and the SIEM server and gateway are always allowed. Block needs at least one allowed source.
+          </span>
+        </div>
         <div className="cv-card">
           <label htmlFor="exploit-protection" className="block text-sm font-medium">Exploit protection</label>
           <select id="exploit-protection" value={s.exploit_protection ?? 'off'}

@@ -8,6 +8,7 @@ changes (POST /api/ingest/policy); the worker reads the alert exclusions."""
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import time
@@ -26,7 +27,7 @@ MAX_EXCLUSIONS = 500
 # fleet-wide ML false positives sent with every policy (routes/ml_false_positives.py)
 MAX_ML_FALSE_POSITIVES = 5000
 
-Scope = Literal["prevention", "malware", "yara", "ransomware", "script", "ml", "ioa", "alerts"]
+Scope = Literal["prevention", "malware", "yara", "ransomware", "script", "ml", "ioa", "persistence", "alerts"]
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HHMM = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 _SCHEDULE = re.compile(r"^(mon|tue|wed|thu|fri|sat|sun|daily) ([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -36,6 +37,8 @@ MAX_USB_ALLOW = 500
 MAX_ROLLBACK_PATHS = 50
 MAX_EXPLOIT_APPS = 100
 _EXE = re.compile(r"^[a-z0-9][a-z0-9 ._()+-]{0,100}\.exe$")
+MAX_LATERAL_ALLOW = 500
+MAX_LATERAL_PORTS = 32
 
 
 class Exclusion(BaseModel):
@@ -93,6 +96,11 @@ class PolicySettings(BaseModel):
     # indicators of attack: behaviour chains in a process tree (agent/internal/ioa),
     # reported as alerts; detect only for now (nothing is stopped)
     ioa: Literal["off", "detect"] = "detect"
+    # persistence guard (agent/internal/persist): new Run keys, services, scheduled tasks and
+    # startup files (Windows), cron entries, systemd units, init scripts, shell profiles,
+    # ld.so.preload, udev and autostart entries (Linux) are judged by what they run; detect
+    # reports suspicious ones, block also takes them out (restorable: persistence_restore task)
+    persistence: Literal["off", "detect", "block"] = "detect"
     # IP IoC blocklist (app/services/ip_blocks.py): detect reports connections to listed
     # addresses as ioc_match; block also drops them (nftables on Linux, WFP on Windows)
     ip_ioc: Literal["off", "detect", "block"] = "block"
@@ -114,6 +122,15 @@ class PolicySettings(BaseModel):
     usb_storage: Literal["off", "audit", "block"] = "audit"
     # VID:PID (every unit of a model) or VID:PID:SERIAL (one unit), hex as lsusb / Device Manager show it
     usb_allow: list[str] = Field(default_factory=list, max_length=MAX_USB_ALLOW)
+    # lateral movement (agent/internal/lateral): the remote administration ports (lateral_ports, empty:
+    # SSH 22, RPC 135, NetBIOS 139, SMB 445, RDP 3389, WinRM 5985/5986). audit reports inbound
+    # connections to them from outside lateral_allow; block drops them (nftables on Linux, WFP or netsh
+    # on Windows; open sessions stay up). The SIEM server, the gateway and loopback are always allowed.
+    lateral_movement: Literal["off", "audit", "block"] = "off"
+    # addresses or CIDRs that may reach those ports: jump hosts, admin subnets, backup and management
+    # servers, domain controllers (block needs at least one)
+    lateral_allow: list[str] = Field(default_factory=list, max_length=MAX_LATERAL_ALLOW)
+    lateral_ports: list[int] = Field(default_factory=list, max_length=MAX_LATERAL_PORTS)
     # managed browser policies (agent/internal/browserpolicy): on turns DNS over HTTPS off
     # (Chrome, Edge, Chromium, Brave, Firefox) and blocks extensions asking for the proxy
     # permission (VPN/proxy extensions, Chromium browsers), so the web block holds in the
@@ -123,6 +140,11 @@ class PolicySettings(BaseModel):
     # and alert domains (at most 500) through a resolver on the agent that the OS sends only
     # those names to: an NRPT rule on Windows, routing domains in systemd-resolved on Linux.
     dns_sinkhole: Literal["off", "on"] = "off"
+    # vulnerable drivers (agent/internal/drivers, Windows): every loaded driver is checked against
+    # the known-malware set, whose loldrivers source lists drivers abused to reach the kernel (BYOVD).
+    # detect reports; block also disables the driver's service (never a boot-start one), quarantines
+    # the file and turns on Windows' Microsoft Vulnerable Driver Blocklist (effective after a restart).
+    vulnerable_drivers: Literal["off", "detect", "block"] = "detect"
     # scheduled file scans (agent local time): quick every day at HH:MM;
     # full on "<mon..sun> HH:MM" or "daily HH:MM". "" is off.
     quick_scan_time: str = Field(default="", max_length=32)
@@ -197,6 +219,37 @@ class PolicySettings(BaseModel):
             if norm.upper() not in {x.upper() for x in out}:
                 out.append(norm)
         return out
+
+    @field_validator("lateral_allow")
+    @classmethod
+    def _lateral_allow(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in v:
+            entry = raw.strip()
+            if not entry:
+                continue
+            try:
+                net = str(ipaddress.ip_network(entry, strict=False))
+            except ValueError:
+                raise ValueError(f"lateral_allow: {raw!r} is not an IP address or CIDR (10.0.5.0/24, 192.0.2.7)")
+            if net not in out:
+                out.append(net)
+        return out
+
+    @field_validator("lateral_ports")
+    @classmethod
+    def _lateral_ports(cls, v: list[int]) -> list[int]:
+        for p in v:
+            if not 1 <= p <= 65535:
+                raise ValueError(f"lateral_ports: {p} is not a TCP port")
+        return sorted(set(v))
+
+    @model_validator(mode="after")
+    def _lateral_block_needs_allow(self):
+        if self.lateral_movement == "block" and not self.lateral_allow:
+            raise ValueError("lateral_movement block needs lateral_allow: name the jump hosts and admin "
+                             "networks that manage these hosts, or they lose SSH / RDP / WinRM to them")
+        return self
 
     @field_validator("exclusions")
     @classmethod

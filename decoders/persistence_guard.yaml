@@ -1,0 +1,25 @@
+# The agent's persistence guard (agent/internal/persist, group policy
+# persistence): a new or changed Run key, service, scheduled task, startup
+# file (Windows), cron entry, systemd unit, init script, shell profile,
+# ld.so.preload, udev or autostart entry (Linux) that runs something
+# suspicious (reasons). action: detected (detect mode), reverted (block
+# mode: taken out, backup is the vault id for the persistence_restore task)
+# or failed (error).
+name: persistence_guard
+log_type: persistence_guard
+type: kv
+priority: 10
+enabled: true
+match: 'event=persistence_guard '
+fields:
+  persistence.action: action
+  persistence.mechanism: mechanism
+  persistence.location: location
+  persistence.reasons: reasons
+  persistence.backup: backup
+  process.command_line: command
+  process.executable: target
+  error.message: error
+static_fields:
+  event.category: configuration
+  event.action: persistence_guard

@@ -29,6 +29,7 @@ import (
 	"github.com/siem-platform/agent/internal/credwatch"
 	"github.com/siem-platform/agent/internal/detect"
 	"github.com/siem-platform/agent/internal/dnssink"
+	"github.com/siem-platform/agent/internal/drivers"
 	"github.com/siem-platform/agent/internal/enrollment"
 	"github.com/siem-platform/agent/internal/fim"
 	"github.com/siem-platform/agent/internal/firewall"
@@ -37,6 +38,7 @@ import (
 	"github.com/siem-platform/agent/internal/hygiene"
 	"github.com/siem-platform/agent/internal/ioa"
 	"github.com/siem-platform/agent/internal/ipblock"
+	"github.com/siem-platform/agent/internal/lateral"
 	"github.com/siem-platform/agent/internal/linsensor"
 	"github.com/siem-platform/agent/internal/malhash"
 	"github.com/siem-platform/agent/internal/memscan"
@@ -44,6 +46,7 @@ import (
 	"github.com/siem-platform/agent/internal/mlscore"
 	"github.com/siem-platform/agent/internal/netwatch"
 	"github.com/siem-platform/agent/internal/notify"
+	"github.com/siem-platform/agent/internal/persist"
 	"github.com/siem-platform/agent/internal/policy"
 	"github.com/siem-platform/agent/internal/prevent"
 	"github.com/siem-platform/agent/internal/procexec"
@@ -344,11 +347,16 @@ func run(configPath string, stop <-chan struct{}) {
 	// IP IoCs: connections to or from a listed address become ioc_match lines
 	// (the list and its enforcement are wired after the firewall below).
 	var ipEnforced atomic.Bool
+	// Lateral movement: inbound connections to the remote administration
+	// ports from outside the group's lateral_allow are reported (audit) or
+	// dropped by the firewall (block); applied once the firewall is up.
+	latGuard := &lateral.Guard{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}
 	ipWatcher := ipblock.NewWatcher(func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		ipEnforced.Load)
 	buf.SetObserver(func(entry string) {
 		ioaEngine.Observe(entry)
 		ipWatcher.Observe(entry)
+		latGuard.Observe(entry)
 		sensorstat.Default.Observe(entry)
 		if notifier != nil {
 			logType, _, line := tailer.Decode(entry)
@@ -423,6 +431,31 @@ func run(configPath string, stop <-chan struct{}) {
 	flowCtx, stopFlows := context.WithCancel(context.Background())
 	defer stopFlows()
 	startExploitGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
+
+	// Persistence guard (internal/persist): new Run keys, services, tasks and
+	// startup files on Windows, cron entries, units, init scripts, profiles,
+	// ld.so.preload ... on Linux, judged by what they run. Group policy
+	// persistence: detect reports suspicious ones, block takes them out
+	// again (kept in the vault, undone by the persistence_restore task).
+	// What is there at start is the baseline. The registry part is fed by
+	// the registry watcher below.
+	persistVault := &persist.Vault{Dir: filepath.Join(task.StateDir(cfg), persist.VaultDir)}
+	persistGuard := &persist.Guard{
+		Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+		Mode: func() string { return polStore.Current().Settings.PersistenceMode() },
+		Excluded: func(it persist.Item) bool {
+			return polStore.Current().Settings.Excluded(policy.ScopePersistence,
+				policy.Match{Image: it.Target, Path: it.Location, CommandLine: it.Command})
+		},
+	}
+	taskRunner.PersistRestore = func(id string) (any, error) { return persistGuard.Restore(persistVault, id) }
+	persistFiles := &persist.FileWatcher{Patterns: persist.Patterns(persistVault), Guard: persistGuard,
+		Vault: persistVault, After: persist.AfterRevert}
+	go persistFiles.Run(flowCtx, 10*time.Second)
+	onRegistrySet := func(r winsensor.RegSet) {
+		persist.Registry(persistGuard, persistVault, persist.RegChange(r))
+	}
+	var regWatcher *winsensor.RegistryWatcher
 	flows := task.NewFlowRunner(c)
 	if cfg.LiveResponse.DisableCommands {
 		flows.Plugins = task.WithoutCommands(flows.Plugins)
@@ -622,6 +655,10 @@ func run(configPath string, stop <-chan struct{}) {
 		}
 	}
 
+	// The vulnerable driver check (set up with the known-malware hashes below);
+	// the ETW sensor hands it every driver load.
+	var driverGuard atomic.Pointer[drivers.Guard]
+
 	// Windows process / network / DNS telemetry from ETW, without Sysmon
 	// (etw.mode: auto runs it unless Sysmon is installed).
 	if runtime.GOOS == "windows" && cfg.ETW.Mode != "off" {
@@ -635,6 +672,11 @@ func run(configPath string, stop <-chan struct{}) {
 				if guard != nil { // what the script really ran: the precursor PowerShell rules
 					guard.ObserveScript(a.PID, a.Image, a.Content)
 				}
+			},
+			OnDriver: func(path string) {
+				if g := driverGuard.Load(); g != nil {
+					go g.Check(drivers.Resolve(path), drivers.EngineLoad) // hashing must not hold the sensor
+				}
 			}}); err != nil {
 			slog.Warn("ETW sensor unavailable, continuing without it", "err", err)
 			sensorstat.Default.SetRunning(sensorstat.ETW, false, err.Error())
@@ -645,11 +687,17 @@ func run(configPath string, stop <-chan struct{}) {
 			slog.Info("ETW sensor running", "telemetry", "process, network, dns, file, image, access, thread",
 				"disabled", cfg.ETW.DisabledEvents)
 			if !slices.Contains(cfg.ETW.DisabledEvents, winsensor.GroupRegistry) {
-				reg := winsensor.StartRegistry(buf)
-				stopProducers = append(stopProducers, reg.Close)
+				regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet})
+				stopProducers = append(stopProducers, regWatcher.Close)
 				slog.Info("registry persistence watcher running")
 			}
 		}
+	}
+	// Without the ETW sensor (Sysmon installed, or off) the persistence guard
+	// still needs the persistence keys: a watcher that sends no lines.
+	if runtime.GOOS == "windows" && regWatcher == nil {
+		regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet, Quiet: true})
+		stopProducers = append(stopProducers, regWatcher.Close)
 	}
 
 	// Writable+executable private memory (injected code) in every process
@@ -669,6 +717,73 @@ func run(configPath string, stop <-chan struct{}) {
 	// a file found inside an archive ("outer|inner") quarantines the archive
 	quarantine := func(path string) error { return task.QuarantineFile(unpack.Outer(path)) }
 	malFiles := &malhash.FileChecker{Store: malStore, Push: push, Quarantine: quarantine}
+	// BYOVD (group policy vulnerable_drivers, Windows): loaded drivers against
+	// the same set, whose "loldrivers" source lists the vulnerable ones.
+	driverSweep := make(chan bool, 1) // true: forget what was reported (policy changed)
+	kickDriverSweep := func(forget bool) {
+		select {
+		case driverSweep <- forget:
+		default:
+			if forget { // a pending plain sweep must not swallow the forget
+				select {
+				case <-driverSweep:
+				default:
+				}
+				driverSweep <- true
+			}
+		}
+	}
+	if runtime.GOOS == "windows" {
+		dg := &drivers.Guard{
+			Mode: func() string {
+				if m := polStore.Current().Settings.VulnerableDrivers; m != "" {
+					return m
+				}
+				return drivers.ModeDetect
+			},
+			Set:        malStore.Current,
+			Push:       push,
+			Quarantine: task.QuarantineFile,
+			Disable:    drivers.DisableService,
+			Excluded: func(path, sha string) bool {
+				return polStore.Current().Settings.Excluded(policy.ScopeMalware, policy.Match{Path: path, Image: path, SHA256: sha})
+			},
+		}
+		driverGuard.Store(dg)
+		blocklist := &drivers.Blocklist{Reg: drivers.NewRegistry(), Push: push,
+			StatePath: filepath.Join(task.StateDir(cfg), drivers.BlocklistStateFile)}
+		lastDriverMode := ""
+		polStore.OnChange(func(*policy.Policy) { // also runs now, with the current policy
+			mode := dg.Mode()
+			go blocklist.Apply(mode == drivers.ModeBlock)
+			if mode != lastDriverMode {
+				lastDriverMode = mode
+				kickDriverSweep(true)
+			}
+		})
+		go func() {
+			const minGap = 10 * time.Minute // a set change every feed sync: not a full re-hash each time
+			var last time.Time
+			for {
+				select {
+				case <-flowCtx.Done():
+					return
+				case forget := <-driverSweep:
+					if forget {
+						dg.Forget()
+					} else if wait := minGap - time.Since(last); wait > 0 {
+						select {
+						case <-flowCtx.Done():
+							return
+						case <-time.After(wait):
+						}
+					}
+					last = time.Now()
+					dg.Sweep(drivers.LoadedDrivers)
+				}
+			}
+		}()
+	}
 	malStore.OnChange = func(set *malhash.Set) {
 		if preventer != nil {
 			preventer.SetKnownMalware(set, malStore.File())
@@ -676,6 +791,7 @@ func run(configPath string, stop <-chan struct{}) {
 		if sc := scanFiles.Load(); sc != nil {
 			sc.Invalidate() // new hashes: recent files are checked again
 		}
+		kickDriverSweep(false) // drivers loaded earlier may be known now
 	}
 	if preventer != nil && malStore.Current().Active() {
 		preventer.SetKnownMalware(malStore.Current(), malStore.File())
@@ -737,6 +853,11 @@ func run(configPath string, stop <-chan struct{}) {
 		}
 	}
 	ipStore.OnChange = func(*ipblock.List) { applyIP(ipStore.Current()) }
+	latGuard.FW = fwEngine
+	polStore.OnChange(func(p *policy.Policy) { // also runs it now
+		s := p.Settings
+		latGuard.Apply(lateral.NewPlan(s.LateralMovement, s.LateralPorts, s.LateralAllow))
+	})
 	go applyIP(ipStore.Current())
 	go ipStore.SyncLoop(flowCtx, c)
 	malFiles.Excluded = func(path, sha string) bool {

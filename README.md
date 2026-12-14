@@ -46,6 +46,7 @@ from the hosts. Everything runs on your own servers. The AI can point at a local
 | The IT → OT bridge (HMI, SCADA server, engineering workstation) | An EDR agent with eBPF/ETW: process, network, file, YARA (file and memory), RansomGuard, IOA chains (web server → shell → recon), host isolation, quarantine |
 | A small team, many alerts | AI L1 triages **every** alert. Alerts are merged into one case per attacker. AI Investigate collects its own evidence, then a multi-agent debate panel (Skeptic, Threat hunter, Evidence auditor, ...) challenges it before the final report |
 | Managing a fleet without logging in to every host | Agents enroll with a reusable key, update themselves from signed packages in staged rollouts, and take their operational settings (an overlay on `config.yaml`) from their group's policy in the dashboard |
+| Vulnerable drivers (BYOVD) | Every loaded Windows driver checked against LOLDrivers; per group `detect` or `block` (service disabled, file quarantined, Microsoft Vulnerable Driver Blocklist on) ([runbook](docs/operations/vulnerable-drivers.md)) |
 | USB sticks and removable media | USB storage control per group: `audit` (log every stick plugged in) or `block` with an allow list of devices, on Linux and Windows ([runbook](docs/operations/usb-control.md)) |
 | Attacks on Active Directory | Rules for Kerberoasting, AS-REP roasting, DCSync, password spray, and persistence (new SPN, SID History, DSRM password) ([runbook](docs/operations/ad-detections.md)) |
 | Which patch first? | The **Vulnerabilities** page: CVEs on every host ranked by CISA KEV (exploited in the wild), EPSS and severity, including missing Windows KBs |
@@ -176,6 +177,7 @@ across crashes and reboots (`-evidence-list`, `-evidence-salvage`, …).
 | Sensor health self-report (sensor stopped, silent, blinded, events lost) | ✓ incl. eBPF canary | ✓ incl. ETW lost events | `internal/sensorstat`, `linsensor` |
 | Log collection | File and glob tailing with rotation | Files + Event Log channels (`eventlog:<channel>`), Sysmon | `internal/tailer`, `winevent` |
 | IOA behaviour chains | ✓ | ✓ | `internal/ioa` (agent 1.23+) |
+| Persistence guard (`off` / `detect` / `block`): new Run keys, services, tasks, startup files, cron entries, units, profiles, `ld.so.preload` judged by what they run; block takes them out, restorable ([runbook](docs/operations/persistence-guard.md)) | ✓ cron, systemd, init, profiles, ld.so.preload, udev, autostart | ✓ registry (Run, Winlogon, IFEO, services, ...), scheduled tasks, Startup folder | `internal/persist` |
 | **RansomGuard** anti-ransomware | ✓ canary files, precursor rules, entropy and mass-modify heuristics, kill process tree or isolate; **rollback**: hourly snapshots of user folders, files a stopped process changed come back | ✓ | `internal/ransomguard`, `internal/rollback` |
 | Static ML (PE + ELF; an ELF in `/tmp`, `/var/tmp` or `/dev/shm` is held to stricter thresholds) | ✓ | ✓ | `internal/mlscore`, `mlscan` |
 | YARA (pure Go, on-access, full-disk, memory) | ✓ | ✓ | `internal/yara`, `yarascan`, `fullscan`, `memscan` |
@@ -188,6 +190,7 @@ across crashes and reboots (`-evidence-list`, `-evidence-salvage`, …).
 | Execution prevention | Pre-exec (BPF LSM + fanotify) | Post-exec terminate on block rules, plus **App Control (WDAC)** in `audit` or `enforce` to block before start | `internal/prevent`, `appcontrol` |
 | Host isolation, block IP, firewall rules | nftables (anti-lockout guard, expiry; isolation lifts itself after a set time offline) | netsh | `internal/firewall` |
 | USB storage control (`off` / `audit` / `block`, allow list by vendor:product or serial) | kernel USB authorization via netlink uevents | SetupAPI watch, ejects blocked devices | `internal/usbguard` |
+| Lateral movement blocking (`off` / `audit` / `block`): only `lateral_allow` reaches SSH, SMB, RPC, RDP, WinRM ([runbook](docs/operations/lateral-movement-blocking.md)) | nftables `inet siem_lateral` | WFP dynamic session, netsh fallback | `internal/lateral`, `firewall` |
 | IP IoC blocklist (drop or report traffic to and from listed IPs/CIDRs) | nftables `inet siem_ioc` | WFP dynamic session, netsh fallback | `internal/ipblock`, `firewall` |
 | Quarantine / restore, kill process | ✓ stops the programs running the file (by inode, also inside PrivateTmp and containers) | ✓ protected DACL store, stops running programs | `internal/task` |
 | Web protection (domain block page, local CA) | ✓ | ✓ | `internal/webblock` |
@@ -1707,7 +1710,7 @@ Runbooks live in [`docs/operations/`](docs/operations/):
 |---|---|
 | Detection | `ioa`, `yara`, `static-ml`, `malware-hashes`, `ad-detections`, `ot-ics-detection`, `retro-hunt`, `detection-benchmark`, `policies`, `alert-statuses` |
 | Behaviour analytics | `behavior-baselines`, `entity-risk`, `lateral-movement` |
-| Endpoint protection | `anti-ransomware`, `exec-prevention`, `exploit-protection`, `app-control`, `usb-control`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
+| Endpoint protection | `anti-ransomware`, `exec-prevention`, `persistence-guard`, `exploit-protection`, `app-control`, `usb-control`, `lateral-movement-blocking`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
 | AI | `ai-guardrails`, `ai-skills`, `ai-triage-retry` |
 | Ingest and agents | `agent-config-recommended`, `syslog-ingest`, `linux-sensor`, `windows-sensor`, `agent-self-update`, `agent-tamper` |
 | Agent evidence | `agent-evidence-recovery`, `agent-evidence-validation`, `agent-evidence-progress` |
