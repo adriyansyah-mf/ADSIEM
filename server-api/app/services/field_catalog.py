@@ -29,7 +29,7 @@ async def list_fields() -> list[FieldInfo]:
         entries = [v for v in by_type.values() if v.get("type") and v["type"] not in ("object", "nested")]
         if not entries:
             continue
-        info = entries[0]
+        info = entries[0]  # multi-type field: first non-object type wins
         out.append({"name": name, "type": info["type"], "aggregatable": bool(info.get("aggregatable", False))})
     out.sort(key=lambda f: f["name"])
     _cache[_CACHE_KEY] = (now, out)
