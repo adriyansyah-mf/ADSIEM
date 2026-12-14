@@ -10,7 +10,9 @@ from app.core.es_client import search as es_search
 from app.services.field_catalog import list_fields
 from app.core.query_builder import text_search, tree_to_query
 from app.schemas.schemas import PaginatedResponse, RawLogOut
-from app.services.telemetry_facets import facets as telemetry_facets, time_filter
+from app.services.telemetry_facets import (
+    facets as telemetry_facets, parse_fields, time_filter, value_suggestions,
+)
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 Perm = require_permission("logs:read")
@@ -91,8 +93,31 @@ async def log_facets(
     log_type: str | None = None, search: str | None = None,
     filter_tree: str | None = None,
     since: datetime | None = None, until: datetime | None = None,
+    fields: str | None = None,
 ):
     """Count histogram and top values for the same query as the list (default window: 24 h)."""
     filters = _filters(group_filter, log_type, search, filter_tree, None, None)
     window = time_filter(since, until)
-    return await telemetry_facets(filters + ([window] if window else []), FACET_FIELDS, since, until)
+    chosen = parse_fields(fields, FACET_FIELDS)
+    aggregatable = None
+    if fields is not None:
+        aggregatable = {f["name"] for f in await list_fields() if f["aggregatable"]}
+    return await telemetry_facets(filters + ([window] if window else []), chosen, since, until,
+                                  aggregatable=aggregatable)
+
+
+@router.get("/suggest")
+async def log_value_suggest(
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    field: str,
+    _=Depends(Perm),
+    prefix: str | None = None,
+    search: str | None = None,
+    log_type: str | None = None, 
+    filter_tree: str | None = None,
+    since: datetime | None = None, until: datetime | None = None,
+):
+    """Top values of one field (optionally by prefix) within the current query, for filter autocomplete."""
+    filters = _filters(group_filter, log_type, search, filter_tree, None, None)
+    window = time_filter(since, until)
+    return await value_suggestions(filters + ([window] if window else []), field, prefix, since, until)

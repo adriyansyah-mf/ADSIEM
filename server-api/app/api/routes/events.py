@@ -4,7 +4,9 @@ from datetime import datetime
 from typing import Annotated
 from fastapi import APIRouter, Depends
 
-from app.services.telemetry_facets import facets as telemetry_facets, time_filter
+from app.services.telemetry_facets import (
+    facets as telemetry_facets, parse_fields, time_filter, value_suggestions,
+)
 
 from app.core.deps import get_scoped_group, require_permission
 from app.core.es_client import search as es_search
@@ -53,11 +55,34 @@ async def event_facets(
     source_ip: str | None = None, event_action: str | None = None,
     filter_tree: str | None = None,
     since: datetime | None = None, until: datetime | None = None,
+    fields: str | None = None,
 ):
     """Count histogram and top values for the same query as the list (default window: 24 h)."""
     filters = _filters(group_filter, source_ip, event_action, search, filter_tree)
     window = time_filter(since, until)
-    return await telemetry_facets(filters + ([window] if window else []), FACET_FIELDS, since, until)
+    chosen = parse_fields(fields, FACET_FIELDS)
+    aggregatable = None
+    if fields is not None:
+        aggregatable = {f["name"] for f in await list_fields() if f["aggregatable"]}
+    return await telemetry_facets(filters + ([window] if window else []), chosen, since, until,
+                                  aggregatable=aggregatable)
+
+
+@router.get("/suggest")
+async def event_value_suggest(
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    field: str,
+    _=Depends(Perm),
+    prefix: str | None = None,
+    search: str | None = None,
+    source_ip: str | None = None, event_action: str | None = None,
+    filter_tree: str | None = None,
+    since: datetime | None = None, until: datetime | None = None,
+):
+    """Top values of one field (optionally by prefix) within the current query, for filter autocomplete."""
+    filters = _filters(group_filter, source_ip, event_action, search, filter_tree)
+    window = time_filter(since, until)
+    return await value_suggestions(filters + ([window] if window else []), field, prefix, since, until)
 
 @router.get("", response_model=PaginatedResponse)
 async def list_events(
