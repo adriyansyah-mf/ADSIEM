@@ -1,6 +1,6 @@
 # Vulnerable drivers (BYOVD)
 
-Ransomware and "EDR killers" load a legitimately signed driver with a known flaw (MSI Afterburner `RTCore64.sys`, Dell `dbutil_2_3.sys`, Gigabyte `gdrv.sys`, ...) to reach the kernel. From there they kill security products, the agent included. Windows agents check every loaded driver against a list of these drivers and can take them out of service. No kernel driver, EV certificate or Defender is needed.
+Ransomware and "EDR killers" load a legitimately signed driver with a known flaw (MSI Afterburner `RTCore64.sys`, Dell `dbutil_2_3.sys`, Gigabyte `gdrv.sys`, ...) to reach the kernel. From there they kill security products, the agent included. Windows agents check every loaded driver against a list of these drivers and can take them out of service. Linux agents do the same for loaded kernel modules. No kernel driver, EV certificate or Defender is needed.
 
 ## Where the list comes from
 
@@ -20,7 +20,7 @@ The hashes are part of the known-malware set ([malware hashes](malware-hashes.md
 
 ## What the agent does
 
-Group policy **Vulnerable drivers (Windows)** (`vulnerable_drivers`):
+Group policy **Vulnerable drivers** (`vulnerable_drivers`) applies to Windows drivers and Linux kernel modules. The Windows rows below are the full story there; the Linux part follows the table.
 
 | Mode | What happens |
 |---|---|
@@ -33,7 +33,22 @@ Group policy **Vulnerable drivers (Windows)** (`vulnerable_drivers`):
 - **Boot-start drivers** (`Start=0`): these are reported, never disabled or quarantined, because the host might not boot without them. The line carries `error="boot-start driver: ..."`.
 - **Exclusions:** the group's exclusions with the malware scope apply (path or SHA-256).
 - **Sysmon:** when the ETW sensor is off because Sysmon is installed, new loads are not checked as they happen. The sweeps still run.
-- **Linux:** kernel modules are not checked. Module signing and kernel lockdown cover that ground.
+## Linux kernel modules
+
+The same policy and the same hash set apply. The agent reads the modules loaded now from `/proc/modules` and finds each module's `.ko` file under `/lib/modules/<running kernel>`. A module's hash is taken from that file (`.ko`, `.ko.xz`, `.ko.zst`, `.ko.gz`).
+
+| Mode | What happens |
+|---|---|
+| `off` | Nothing is checked. |
+| `detect` | Every loaded module is hashed at start, on each policy or set change, and on each sweep. A match raises **Known Malware On Endpoint** (critical) with `malware.trigger: driver_load`. |
+| `block` | Everything `detect` does. On a match the module gets a blacklist in `/etc/modprobe.d/90-siem-vulnerable-drivers.conf` (`blacklist <name>` and `install <name> /bin/false`), so it cannot load again, and `rmmod` is tried. This raises **Known Malware Stopped On Endpoint** (high) with action `disabled`. |
+
+**Limits:**
+- **A matching hash is needed.** The check compares a module's file hash with the set. Linux builds of a vulnerable driver have their own hashes, so only the ones LOLDrivers lists are caught. Most Linux modules are not in the feed.
+- **Modules loaded at boot** (listed in `/etc/modules` or `/etc/modules-load.d/`): these are reported, never blacklisted or removed, because the host might not boot without them. The line carries `error="boot-start driver: ..."`.
+- **Loaded modules:** `rmmod` refuses a module that is in use, and a module that is already loaded has done its damage if it was used. Isolate the host and investigate.
+- **The blacklist stays** when the policy goes back to `off`, as the Windows service setting does. Remove `/etc/modprobe.d/90-siem-vulnerable-drivers.conf` by hand to undo it.
+- **No Microsoft blocklist** on Linux: that setting is Windows only.
 
 ## Microsoft Vulnerable Driver Blocklist
 
