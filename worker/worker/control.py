@@ -3,7 +3,7 @@
 Every replica writes `siem:worker:hb:<hostname>` every few seconds with a short TTL, so the
 platform health page lists the replicas that are alive. The API's restart button sets
 `siem:control:worker-restart` to Redis' clock; a replica that started before that moment
-exits, and Docker (`restart: unless-stopped`) starts it again. Using Redis' own clock keeps
+exits, and Docker (`restart: unless-stopped`) or systemd (`Restart=always`) starts it again. Using Redis' own clock keeps
 the comparison correct when host clocks differ. A replica that started after the request
 ignores it, so it does not restart in a loop."""
 from __future__ import annotations
@@ -12,9 +12,10 @@ import asyncio
 import json
 import os
 import signal
-import socket
 
 import structlog
+
+from worker.instance import replica_name
 
 log = structlog.get_logger()
 
@@ -43,7 +44,7 @@ async def tick(redis, hostname: str, started_at: float) -> bool:
 
 
 async def control_loop(redis) -> None:
-    hostname = socket.gethostname()
+    hostname = replica_name()
     started_at = await _now(redis)
     while True:
         try:

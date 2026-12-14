@@ -1,23 +1,42 @@
 #!/usr/bin/env bash
-# ADSIEM installer entrypoint: dispatch to the installer image; `init` prompts on the host.
-# Usage: adsiem init | preflight | install --bundle <dir> | status | add-node <name> <address> [--bundle <dir>] [--ssh-port <port>] | upgrade <bundle-dir> [--restart-data]
-# Runs in the current directory: inventory.yml and vault/ live there (mounted at /work).
+# ADSIEM installer entrypoint; `init` prompts on the host.
+# Usage: adsiem init | preflight | install [--bundle <dir>] | status | add-node <name> <address> [--bundle <dir>] [--ssh-port <port>] | upgrade [<bundle-dir>] [--restart-data]
+# Runs in the current directory: inventory.yml and vault/ live there.
+#
+# runtime docker (default): every subcommand runs in the adsiem-installer image (cwd mounted at /work).
+# runtime native (inventory `runtime: native`): no Docker anywhere. A single node is installed
+# on this host by installer/native/install.sh (sudo); scale runs the installer CLI and Ansible
+# from a local venv (installer/.venv, or ADSIEM_PYTHON). Extra native install/upgrade flags:
+# --with-9router, --workers N, --api-workers N. Guide: docs/operations/native-install.md
 set -euo pipefail
 
 die() { echo "adsiem: $*" >&2; exit 2; }
 
-version=${ADSIEM_VERSION:-}
-if [ -z "$version" ]; then
-  vf="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/VERSION"
-  [ -f "$vf" ] && version=$(tr -d '[:space:]' < "$vf")
-fi
-[ -n "$version" ] || die "no version: set ADSIEM_VERSION or put a VERSION file next to this script"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cmd=${1:-}
-[ -n "$cmd" ] || die "usage: adsiem init|preflight|install --bundle <dir>|status|add-node <name> <address>|upgrade <bundle-dir>"
+[ -n "$cmd" ] || die "usage: adsiem init|preflight|install [--bundle <dir>]|status|add-node <name> <address>|upgrade [<bundle-dir>]"
 shift
 
+# The inventory's runtime (docker when absent). Plain YAML key at column 0.
+inv_value() { # key
+  [ -f inventory.yml ] || return 0
+  sed -n "s/^$1:[[:space:]]*//p" inventory.yml | head -n1 | tr -d "'\"[:space:]"
+}
+runtime=$(inv_value runtime)
+runtime=${runtime:-docker}
+topology=$(inv_value topology)
+case "$runtime" in docker|native) ;; *) die "inventory.yml: unknown runtime '$runtime' (expected docker or native)" ;; esac
+
+docker_version() {
+  local version=${ADSIEM_VERSION:-}
+  if [ -z "$version" ] && [ -f "$HERE/VERSION" ]; then version=$(tr -d '[:space:]' < "$HERE/VERSION"); fi
+  [ -n "$version" ] || die "no version: set ADSIEM_VERSION or put a VERSION file next to this script"
+  printf '%s' "$version"
+}
+
 container() {
+  local version; version=$(docker_version)
   local opts=(-v "$PWD:/work" -v /var/run/docker.sock:/var/run/docker.sock)
   [ -d "$HOME/.ssh" ] && opts+=(-v "$HOME/.ssh:/root/.ssh:ro")
   [ -z "${SSH_AUTH_SOCK:-}" ] || opts+=(-v "$SSH_AUTH_SOCK:/ssh-agent" -e SSH_AUTH_SOCK=/ssh-agent)
@@ -26,15 +45,62 @@ container() {
   docker run --rm "${opts[@]}" "adsiem-installer:$version" "$@"
 }
 
+# runtime native: the installer CLI (and ansible-playbook) from a venv on this host.
+native_python() {
+  if [ -n "${ADSIEM_PYTHON:-}" ]; then printf '%s' "$ADSIEM_PYTHON"; return; fi
+  local venv="$HERE/.venv"
+  if [ ! -x "$venv/bin/python" ]; then
+    command -v python3 >/dev/null || die "runtime native needs python3 (3.10+) on this controller"
+    echo "adsiem: creating $venv (installer CLI + ansible-core)" >&2
+    python3 -m venv "$venv" || die "python3 -m venv failed (Debian/Ubuntu: apt install python3-venv)"
+    "$venv/bin/pip" install -q -r "$HERE/requirements.txt" || die "pip install failed"
+  fi
+  printf '%s' "$venv/bin/python"
+}
+
+native_cli() { # subcommand args...
+  local py; py=$(native_python)
+  local sub=$1; shift
+  PATH="$(dirname "$py"):$PATH" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py" -m adsiem_installer.cli "$sub" --inventory "$PWD/inventory.yml" --vault "$PWD/vault" "$@"
+}
+
+# runtime native, topology single: this host, no Ansible.
+native_single() { # install.sh args...
+  local addr sudo=()
+  addr=$(sed -n "s/^[[:space:]]*address:[[:space:]]*//p" inventory.yml | head -n1 | tr -d "'\"[:space:]")
+  [ "$(id -u)" = 0 ] || sudo=(sudo)
+  "${sudo[@]}" bash "$HERE/native/install.sh" --roles data,app ${addr:+--server-name "$addr"} "$@"
+}
+
+native_flags() { # validate the flags native install/upgrade pass through
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --with-9router) shift ;;
+      --workers|--api-workers)
+        [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "$1 needs a number"
+        shift 2 ;;
+      --bundle) die "offline bundles are for runtime docker; a native install uses package repositories" ;;
+      *) die "unknown option $1 (native: --with-9router, --workers N, --api-workers N)" ;;
+    esac
+  done
+}
+
 ask() { # prompt, variable name
   local reply
   read -r -p "$1" reply || die "no input"
   printf -v "$2" '%s' "$reply"
 }
 
+ask_default() { # prompt, variable name, default (also on end of input)
+  local reply=""
+  read -r -p "$1" reply || true
+  printf -v "$2" '%s' "${reply:-$3}"
+}
+
 init() {
   [ ! -e inventory.yml ] || die "inventory.yml already exists; remove it first"
-  local topo sshu nodes="" name addr roles more=y
+  local topo sshu nodes="" name addr roles more=y rt
   ask "Topology (single|scale): " topo
   case "$topo" in
     single|scale) ;;
@@ -60,16 +126,61 @@ init() {
       more=n
     fi
   done
-  printf "topology: %s\nssh_user: '%s'\nnodes:\n%s" "$topo" "$sshu" "$nodes" > inventory.yml
-  if ! container init-vault; then
+  ask_default "Runtime (docker|native) [docker]: " rt docker
+  case "$rt" in docker|native) ;; *) die "unknown runtime '$rt' (expected docker or native)" ;; esac
+  printf "topology: %s\nruntime: %s\nssh_user: '%s'\nnodes:\n%s" "$topo" "$rt" "$sshu" "$nodes" > inventory.yml
+  if [ "$rt" = native ] && [ "$topo" = single ]; then
+    echo "Wrote inventory.yml. Next: ./adsiem install (installs on this host with sudo)."
+    return
+  fi
+  local ok=0
+  if [ "$rt" = native ]; then native_cli init-vault || ok=1; else container init-vault || ok=1; fi
+  if [ "$ok" != 0 ]; then
     rm -f inventory.yml
     exit 1
   fi
   echo "Wrote inventory.yml and vault/ (keep vault/ private)."
 }
 
+native_main() {
+  case "$cmd" in
+    install|upgrade)
+      if [ "$cmd" = upgrade ] && [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
+        die "runtime native: upgrade takes no bundle; update this checkout (git pull) and run ./adsiem upgrade"
+      fi
+      native_flags "$@"
+      if [ "$topology" = single ]; then native_single "$@"; else native_cli "$cmd" "$@"; fi ;;
+    preflight|status)
+      if [ "$topology" = single ]; then
+        if [ "$cmd" = status ]; then
+          systemctl list-units --all --no-pager 'adsiem*' 'postgresql*' 'redis*' 'elasticsearch*' 'nginx*'
+        else
+          echo "adsiem: a single native node is checked by installer/native/install.sh itself" >&2
+        fi
+      else
+        native_cli "$cmd" "$@"
+      fi ;;
+    add-node)
+      [ $# -ge 2 ] || die "usage: adsiem add-node <name> <address> [--ssh-port <port>]"
+      local rest=("${@:3}")
+      while [ ${#rest[@]} -gt 0 ]; do
+        [ ${#rest[@]} -ge 2 ] && [ -n "${rest[1]}" ] || die "usage: adsiem add-node <name> <address> [--ssh-port <port>]"
+        case "${rest[0]}" in
+          --ssh-port) case "${rest[1]}" in *[!0-9]*) die "--ssh-port must be a port number" ;; esac ;;
+          --bundle) die "offline bundles are for runtime docker" ;;
+          *) die "usage: adsiem add-node <name> <address> [--ssh-port <port>]" ;;
+        esac
+        rest=("${rest[@]:2}")
+      done
+      native_cli add-node "$@" ;;
+    *) die "unknown subcommand '$cmd'" ;;
+  esac
+}
+
+if [ "$cmd" = init ]; then init; exit 0; fi
+if [ "$runtime" = native ]; then native_main "$@"; exit $?; fi
+
 case "$cmd" in
-  init) init ;;
   install)
     [ $# -eq 2 ] && [ "$1" = "--bundle" ] && [ -n "$2" ] || die "install needs --bundle <dir>"
     container install "$@" ;;

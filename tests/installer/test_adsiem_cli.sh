@@ -92,4 +92,48 @@ rc=$(run env ADSIEM_ASK_BECOME=1 "$ADSIEM" status)
 check "ask become argv" "run --rm -v $W:/work -v /var/run/docker.sock:/var/run/docker.sock -w /work -it -e ADSIEM_ASK_BECOME=1 adsiem-installer:1.2.3 status" "$(cat "$T/calls")"
 printf 'single\n\n007\n192.0.2.10\n' | (cd "$W" && "$ADSIEM" init >/dev/null 2>&1)
 grep -q "name: '007'" "$W/inventory.yml"; check "numeric name quoted" 0 $?
+
+# runtime native: no docker at all. scale -> installer CLI from ADSIEM_PYTHON; single -> sudo install.sh
+cat > "$T/bin/sudo" <<STUB
+#!/usr/bin/env bash
+echo "sudo \$*" >> "$T/calls"
+STUB
+cat > "$T/py" <<STUB
+#!/usr/bin/env bash
+echo "py \$*" >> "$T/calls"
+STUB
+chmod +x "$T/bin/sudo" "$T/py"
+export ADSIEM_PYTHON="$T/py"
+unset ADSIEM_VERSION
+CLI="py -m adsiem_installer.cli"
+INV="--inventory $W/inventory.yml --vault $W/vault"
+printf "topology: scale\nruntime: native\nnodes: []\n" > "$W/inventory.yml"
+rc=$(run "$ADSIEM" install); check "native scale install rc" 0 "$rc"
+check "native scale install argv" "$CLI install $INV" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" install --with-9router --workers 3); check "native install flags rc" 0 "$rc"
+check "native install flags argv" "$CLI install $INV --with-9router --workers 3" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" install --bundle b0); check "native refuses bundle" 2 "$rc"
+check "native refuses bundle no call" "" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" install --workers x); check "native bad workers" 2 "$rc"
+rc=$(run "$ADSIEM" upgrade); check "native upgrade rc" 0 "$rc"
+check "native upgrade argv" "$CLI upgrade $INV" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" upgrade bundle); check "native upgrade refuses bundle" 2 "$rc"
+rc=$(run "$ADSIEM" status); check "native status argv" "$CLI status $INV" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" add-node app3 192.0.2.30 --ssh-port 2222); check "native add-node rc" 0 "$rc"
+check "native add-node argv" "$CLI add-node $INV app3 192.0.2.30 --ssh-port 2222" "$(cat "$T/calls")"
+rc=$(run "$ADSIEM" add-node app3 192.0.2.30 --bundle b1); check "native add-node refuses bundle" 2 "$rc"
+printf "topology: single\nruntime: native\nnodes:\n  - name: 'n1'\n    address: '192.0.2.10'\n" > "$W/inventory.yml"
+rc=$(run "$ADSIEM" install --with-9router); check "native single rc" 0 "$rc"
+check "native single argv" "sudo bash $ROOT/installer/native/install.sh --roles data,app --server-name 192.0.2.10 --with-9router" "$(cat "$T/calls")"
+printf "topology: single\nruntime: podman\nnodes: []\n" > "$W/inventory.yml"
+rc=$(run "$ADSIEM" status); check "unknown runtime" 2 "$rc"
+rm -f "$W/inventory.yml"
+printf 'scale\n\ndb1\n192.0.2.10\ndata\ny\napp1\n192.0.2.11\napp\nn\nnative\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
+check "native init rc" 0 "$rc"
+grep -qx "runtime: native" "$W/inventory.yml"; check "native init runtime" 0 $?
+check "native init argv" "$CLI init-vault $INV" "$(tail -1 "$T/calls")"
+rm -f "$W/inventory.yml"
+printf 'single\n\nn1\n192.0.2.10\nnative\n' | (cd "$W" && "$ADSIEM" init >"$T/out" 2>&1); rc=$?
+check "native single init rc" 0 "$rc"
+grep -q "./adsiem install" "$T/out"; check "native single init hint" 0 $?
 exit $fail

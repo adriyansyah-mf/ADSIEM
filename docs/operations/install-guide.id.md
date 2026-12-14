@@ -11,6 +11,9 @@ dua cara instalasi:
 | `scale`  | 1 node **data** + 1 atau lebih node **app** | Installer `installer/adsiem` (Bagian B) | Ratusan endpoint, ingest dan worker perlu ditambah |
 | `ha`     | - | Belum didukung di rilis ini | - |
 
+Kedua topologi bisa dijalankan **tanpa Docker** (runtime `native`): semua layanan menjadi unit
+systemd di host. Lihat [Bagian C](#bagian-c-native-tanpa-docker).
+
 Semua alamat di dokumen ini adalah contoh dokumentasi: `192.0.2.x` (RFC 5737) dan
 `adsiem.example.test`. Ganti dengan alamat server Anda.
 
@@ -617,6 +620,102 @@ sudo docker compose logs --tail=100 <layanan>
 - Upgrade tidak menerapkan ulang konfigurasi node data.
 
 ---
+
+## Bagian C. Native (tanpa Docker)
+
+Runtime `native` memasang semua layanan langsung di host sebagai unit systemd: PostgreSQL 16 +
+pgvector, Redis 7, Elasticsearch 8.15.3, nginx dari repo distro/vendor, lalu server-api, worker,
+syslog, netflow dan dashboard dibangun dari repo ini. Docker tidak diperlukan, baik di server
+maupun di controller. Referensi teknis: [native-install.md](native-install.md).
+
+### C.1 Persyaratan
+
+- Debian 12, Ubuntu 22.04/24.04, atau RHEL/Rocky/AlmaLinux 8/9, x86_64, systemd
+- 4 vCPU, 8 GB RAM, 50 GB disk (sama dengan Docker)
+- Akses HTTPS keluar ke repo paket (PGDG, Elastic, packages.redis.io, nodejs.org, go.dev, GitHub).
+  Bundle offline belum tersedia untuk native.
+- Port 80/443 (dan 514 untuk syslog) belum dipakai. Jangan jalankan bersamaan dengan stack Docker.
+
+### C.2 Single server
+
+```bash
+git clone <repo> && cd ADSIEM
+sudo installer/native/install.sh --server-name 192.0.2.10
+```
+
+`--server-name` adalah IP atau nama yang dipakai agent untuk menghubungi server; nilainya masuk ke
+sertifikat self-signed. Opsi lain: `--with-9router` (pasang 9router untuk fitur AI),
+`--workers 3`, `--api-workers 4`, `--skip-agent-packages`.
+
+Cara lain lewat installer:
+
+```bash
+installer/adsiem init      # Topology: single, ..., Runtime: native
+installer/adsiem install   # menjalankan install.sh dengan sudo
+```
+
+Instalasi pertama butuh 10-20 menit. Secret dibuat sekali di `/etc/adsiem/adsiem.env` (simpan
+baik-baik). Setelah selesai buka `https://192.0.2.10`, login `admin` / `admin123`, lalu segera ganti
+password.
+
+### C.3 Multi-node (scale)
+
+Sama dengan Bagian B, dengan perbedaan:
+
+1. Node **tidak perlu Docker** (lewati B.2.2). Kernel, waktu, user SSH dan firewall tetap seperti B.2.
+2. Controller cukup punya `python3` + `python3-venv`. `./adsiem` membuat `installer/.venv` (CLI
+   installer + ansible-core) saat pertama dipakai. Tidak perlu bundle atau image installer (lewati
+   B.4).
+3. Di `init`, jawab `native` pada pertanyaan terakhir, atau tambahkan `runtime: native` di
+   `inventory.yml`:
+
+   ```yaml
+   topology: scale
+   runtime: native
+   ssh_user: adsiem
+   nodes:
+     - {name: db1,  address: 192.0.2.10, roles: [data]}
+     - {name: app1, address: 192.0.2.11, roles: [app]}
+   ```
+
+4. Perintahnya:
+
+   ```bash
+   installer/adsiem preflight
+   installer/adsiem install            # tanpa --bundle; opsional --with-9router, --workers N
+   installer/adsiem status
+   installer/adsiem add-node app2 192.0.2.12
+   ```
+
+Urutannya: node data dulu, lalu node app pertama sendirian (menjalankan migrasi skema), lalu node
+app lain satu per satu. Koneksi antar node tetap TLS dengan CA privat dari vault.
+
+### C.4 Upgrade
+
+Perbarui kode (`git pull` atau ekstrak rilis baru), lalu:
+
+- single: `sudo installer/native/install.sh` (atau `installer/adsiem upgrade`)
+- scale: `installer/adsiem upgrade`
+
+Installer aman dijalankan ulang: secret, sertifikat dan data tidak diubah.
+
+### C.5 Operasi harian
+
+```bash
+systemctl list-units 'adsiem*' 'postgresql*' 'redis*' 'elasticsearch*' nginx.service
+journalctl -u adsiem-server-api -u 'adsiem-worker@*' -f
+sudo systemctl restart adsiem.target      # setelah mengubah /etc/adsiem/adsiem.env
+```
+
+Backup Postgres ada di `/var/lib/adsiem/backups/postgres`, snapshot Elasticsearch di
+`/var/lib/adsiem/backups/elasticsearch`.
+
+### C.6 Batasan
+
+- Belum ada bundle offline untuk native.
+- SearXNG tidak dipasang (enrichment pencarian web mati). 9router hanya dengan `--with-9router`.
+- Tidak ada migrasi otomatis dari Docker ke native: dump database, hentikan stack Docker, pasang
+  native, lalu restore dump.
 
 ## Lampiran. Lokasi file penting
 

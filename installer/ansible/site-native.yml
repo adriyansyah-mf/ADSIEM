@@ -1,0 +1,66 @@
+---
+# runtime native: systemd units instead of compose (installer/native/install.sh on every
+# node). Install and upgrade are this one idempotent playbook. Extra vars from the CLI
+# (never secret values): inventory_file, vault_dir, source_dir, runtime=native, and
+# optionally with_9router, workers, api_workers, archive_s3_external, archive_s3_ca.
+- name: Preflight
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - role: preflight
+
+- name: Render the native environment of every node on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Clear stale rendered output
+      ansible.builtin.file:
+        path: "{{ render_dir }}"
+        state: absent
+    - name: Render adsiem.env (and the per-client env files) for every node
+      ansible.builtin.command:
+        argv: [python, -m, adsiem_installer.cli, render-native, --inventory, "{{ inventory_file }}", --out, "{{ render_dir }}"]
+      changed_when: true
+    - name: Pack the source tree once
+      ansible.builtin.command:
+        argv: [tar, -C, "{{ source_dir }}", --exclude=./.git, --exclude=node_modules, --exclude=./.venv,
+               --exclude=./installer/.venv, --exclude=./dashboard/dist, --exclude=./agent/dist,
+               --exclude=./backups, --exclude=./.claude, --exclude=./.env, --exclude=./vault,
+               --exclude=./inventory.yml, --exclude=__pycache__, -czf, "{{ render_dir }}/source.tgz", .]
+      changed_when: true
+
+# The data node first: the stores must be up before any app node starts.
+- name: Data node
+  hosts: data
+  become: true
+  gather_facts: false
+  roles:
+    - role: native
+
+# server-api applies the schema migrations at startup: one app node first, alone.
+- name: First app node
+  hosts: "app[0]"
+  become: true
+  gather_facts: false
+  roles:
+    - role: native
+      when: "'data' not in group_names"
+
+# The rest one at a time, so an upgrade never takes every app node down together.
+- name: Other app nodes
+  hosts: "app[1:]:!data"
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  roles:
+    - role: native
+
+- name: Status
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: status_native

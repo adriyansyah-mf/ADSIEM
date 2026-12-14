@@ -1,0 +1,14 @@
+# Fetch GeoLite2 City/ASN into /var/lib/adsiem/mmdb when missing or older than
+# GEOIP_MAX_AGE_DAYS. Soft fail: an offline host keeps running without it.
+[Unit]
+Description=ADSIEM GeoIP database refresh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=adsiem
+Group=adsiem
+EnvironmentFile=/etc/adsiem/adsiem.env
+Environment=GEOIP_SOFT_FAIL=1
+ExecStart=/bin/sh -c 'GEOIP_MAX_AGE_DAYS="$${GEOIP_MAX_AGE_DAYS:-30}" exec sh /opt/adsiem/app/scripts/update-geoip.sh /var/lib/adsiem/mmdb'

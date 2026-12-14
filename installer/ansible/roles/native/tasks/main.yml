@@ -1,0 +1,85 @@
+---
+# One node of a native scale install: stage the source, this node's environment (vault
+# values substituted) and certificate, then run installer/native/install.sh with the
+# node's roles. Secrets live in the stage only while the installer runs.
+- name: Node facts
+  ansible.builtin.set_fact:
+    stage: /var/tmp/adsiem-install
+    node_roles: "{{ ['data', 'app'] | select('in', group_names) | join(',') }}"
+
+- name: Stage, secrets removed afterwards
+  block:
+    - name: Stage directories (0700)
+      ansible.builtin.file:
+        path: "{{ stage }}/{{ item }}"
+        state: directory
+        mode: "0700"
+      loop: ["", src, env, tls]
+
+    - name: Unpack the source tree
+      ansible.builtin.unarchive:
+        src: "{{ render_dir }}/source.tgz"
+        dest: "{{ stage }}/src"
+
+    - name: Read the vault secrets on the controller
+      ansible.builtin.set_fact:
+        vault_secrets: >-
+          {{ dict((lookup('file', vault_dir ~ '/secrets.env').splitlines()
+                   + ((lookup('file', vault_dir ~ '/archive-s3.env', errors='ignore') or '').splitlines()
+                      if archive_s3_external | default(false) else []))
+                  | select('search', '=') | map('split', '=', 1)) }}
+      no_log: true
+
+    - name: Write the env files with the vault values filled in (0600)
+      ansible.builtin.copy:
+        dest: "{{ stage }}/env/{{ item }}"
+        mode: "0600"
+        content: |
+          {% set ns = namespace(t=lookup('file', render_dir ~ '/' ~ node_name ~ '/' ~ item)) %}
+          {% for k, v in vault_secrets.items() %}{% set ns.t = ns.t | replace('${' ~ k ~ '}', v) %}{% endfor %}
+          {{ ns.t }}
+      loop: "{{ ['adsiem.env'] + (['server-api.env', 'worker.env'] if 'app' in group_names else []) }}"
+      no_log: true
+
+    # Fail closed, as the compose files do with ${VAR:?}: never start with an empty secret.
+    - name: Every placeholder has a vault value
+      ansible.builtin.command:
+        argv: [grep, -rlF, "${", "{{ stage }}/env"]
+      register: unfilled
+      changed_when: false
+      failed_when: unfilled.rc == 0
+
+    - name: Copy the CA and this node's certificate
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ stage }}/tls/{{ item.dest }}"
+        mode: "0600"
+      loop: "{{ files + extra }}"
+      vars:
+        files:
+          - {src: "{{ vault_dir }}/ca/ca.crt", dest: ca.crt}
+          - {src: "{{ vault_dir }}/nodes/{{ node_name }}/tls.crt", dest: tls.crt}
+          - {src: "{{ vault_dir }}/nodes/{{ node_name }}/tls.key", dest: tls.key}
+        extra: "{{ [{'src': vault_dir ~ '/archive-s3-ca.crt', 'dest': 'archive-s3-ca.crt'}]
+                   if archive_s3_ca | default(false) and 'app' in group_names else [] }}"
+      no_log: true
+
+    - name: Run installer/native/install.sh --roles {{ node_roles }}
+      ansible.builtin.command:
+        argv: >-
+          {{ ['bash', stage ~ '/src/installer/native/install.sh',
+              '--roles', node_roles,
+              '--env', stage ~ '/env/adsiem.env',
+              '--tls-dir', stage ~ '/tls',
+              '--source', stage ~ '/src']
+             + (['--with-9router'] if with_9router | default(false) else [])
+             + (['--workers', workers | string] if workers is defined else [])
+             + (['--api-workers', api_workers | string] if api_workers is defined else []) }}
+      async: 5400
+      poll: 15
+      changed_when: true
+  always:
+    - name: Remove the stage (it holds secrets)
+      ansible.builtin.file:
+        path: "{{ stage }}"
+        state: absent
