@@ -10,7 +10,7 @@ import { AgentConfigEditor, pruneAgentConfig } from './policies/AgentConfigEdito
 import PolicyRollout, { type StagedPolicy } from './policies/PolicyRollout'
 import { useAuthStore } from '@/stores/auth'
 
-type Scope = 'prevention' | 'malware' | 'yara' | 'ransomware' | 'script' | 'ml' | 'ioa' | 'alerts'
+type Scope = 'prevention' | 'malware' | 'yara' | 'ransomware' | 'script' | 'ml' | 'ioa' | 'persistence' | 'alerts'
 type Kind = 'path_prefix' | 'image' | 'sha256' | 'command_line'
 
 interface Exclusion { kind: Kind; value: string; scopes: Scope[]; comment: string }
@@ -30,6 +30,7 @@ interface Settings {
   yara_quarantine_level: 'high' | 'critical'
   exec_scan: 'on' | 'off'
   ioa: 'off' | 'detect'
+  persistence?: 'off' | 'detect' | 'block'
   ip_ioc: 'off' | 'detect' | 'block'
   app_control: 'off' | 'audit' | 'enforce'
   usb_storage: 'off' | 'audit' | 'block'
@@ -65,6 +66,7 @@ const SCOPES: { value: Scope; label: string }[] = [
   { value: 'script', label: 'Script scanning' },
   { value: 'ml', label: 'Static ML' },
   { value: 'ioa', label: 'Behaviour (IOA)' },
+  { value: 'persistence', label: 'Persistence' },
   { value: 'alerts', label: 'Alerts' },
 ]
 
@@ -274,6 +276,22 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
           </select>
           <span className="block text-xs cv-muted">
             Follows a process tree for attack chains (Office starting PowerShell that reaches the internet, a web server's shell running recon, a downloaded file being run). Nothing is stopped yet. Exclude false positives with the Behaviour (IOA) scope.
+          </span>
+        </label>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">Persistence</span>
+          <select value={s.persistence ?? 'detect'}
+            onChange={e => set({ persistence: e.target.value as Settings['persistence'] })}
+            className="cv-select w-full">
+            <option value="detect">Detect: alert on suspicious entries</option>
+            <option value="block">Block: take suspicious entries out again</option>
+            <option value="off">Off</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            New Run keys, services, scheduled tasks and startup files (Windows), cron entries, systemd units, profiles and
+            ld.so.preload (Linux) that run a script host, a download, a reverse shell or an unsigned program from a user
+            folder. Block deletes or puts back the entry and keeps a copy; undo it with the persistence_restore task.
+            Exclude false positives with the Persistence scope.
           </span>
         </label>
         <label className="cv-card">

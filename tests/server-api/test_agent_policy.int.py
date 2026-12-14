@@ -100,6 +100,14 @@ def test_lateral_movement_validation():
             agent_policy.PolicySettings.model_validate(bad)
     assert agent_policy.PolicySettings.model_validate({"lateral_movement": "audit"}).lateral_movement == "audit"
 
+def test_persistence_validation():
+    assert agent_policy.PolicySettings.model_validate({}).persistence == "detect"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"persistence": "revert"})
+    p = agent_policy.PolicySettings.model_validate({"persistence": "block", "exclusions": [
+        {"kind": "command_line", "value": "vendor-updater.ps1", "scopes": ["persistence"]}]})
+    assert p.persistence == "block" and p.exclusions[0].scopes == ["persistence"]
+
 
 def test_browser_policy_validation():
     assert agent_policy.PolicySettings.model_validate({}).browser_policy == "off"

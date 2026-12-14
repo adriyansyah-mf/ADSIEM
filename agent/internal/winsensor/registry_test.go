@@ -88,3 +88,29 @@ func TestRegSpecValueFilter(t *testing.T) {
 		t.Fatal("value filter")
 	}
 }
+
+func TestRegSetsNewAndChangedValues(t *testing.T) {
+	run := `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\`
+	key := `SOFTWARE\Microsoft\Windows\CurrentVersion\Run`
+	old := newSnapshot()
+	old.values[run+"Same"] = `C:\a.exe`
+	old.values[run+"Tray"] = `C:\Program Files\tray.exe`
+	old.meta[run+"Tray"] = regValue{hive: "HKLM", key: key, name: "Tray", typ: regExpandSZ}
+	cur := newSnapshot()
+	cur.values[run+"Same"] = `C:\a.exe`
+	cur.values[run+"Tray"] = `C:\Users\Public\tray.exe`
+	cur.meta[run+"Tray"] = regValue{hive: "HKLM", key: key, name: "Tray", typ: regSZ}
+	cur.values[run+"New"] = `powershell -enc A`
+	cur.meta[run+"New"] = regValue{hive: "HKLM", key: key, name: "New", typ: regSZ}
+
+	got := regSets(old, cur)
+	if len(got) != 2 {
+		t.Fatalf("sets: %+v", got)
+	}
+	if n := got[0]; n.Name != "New" || n.Existed || n.New != `powershell -enc A` || n.Hive != "HKLM" || n.Key != key || n.Target != run+"New" {
+		t.Errorf("new value: %+v", n)
+	}
+	if c := got[1]; c.Name != "Tray" || !c.Existed || c.Old != `C:\Program Files\tray.exe` || c.OldType != regExpandSZ || c.NewType != regSZ {
+		t.Errorf("changed value: %+v", c)
+	}
+}

@@ -37,6 +37,9 @@ const (
 	ScopeML         = "ml"
 	// ScopeIOA: the behaviour chains of internal/ioa.
 	ScopeIOA = "ioa"
+	// ScopePersistence: the persistence guard (internal/persist); Image is
+	// the program an entry starts, Path its location, CommandLine what it runs.
+	ScopePersistence = "persistence"
 )
 
 // Exclusion: Kind path_prefix, image (full path, or a file name in any
@@ -89,6 +92,10 @@ type Settings struct {
 	LateralMovement string   `json:"lateral_movement"`
 	LateralAllow    []string `json:"lateral_allow"`
 	LateralPorts    []int    `json:"lateral_ports"`
+	// Persistence: the persistence guard (internal/persist): off, detect
+	// or block (take suspicious Run keys, services, tasks, cron entries,
+	// units ... out again); empty (a server from before it) is detect.
+	Persistence string `json:"persistence"`
 	// QuickScanTime "HH:MM" (every day) and FullScanSchedule "<day> HH:MM"
 	// or "daily HH:MM": scheduled file scans (internal/fullscan); "" is off.
 	// USBStorage: USB mass storage (internal/usbguard): off, audit (report
@@ -147,6 +154,15 @@ func (s Settings) YaraOutcome() (action, minLevel string) {
 		return "quarantine", "high"
 	}
 	return "quarantine", "critical"
+}
+
+// PersistenceMode is the persistence guard's mode (empty: detect).
+func (s Settings) PersistenceMode() string {
+	switch s.Persistence {
+	case "off", "block":
+		return s.Persistence
+	}
+	return "detect"
 }
 
 // ExecScanOn reports whether programs are scanned before they run (Linux).

@@ -36,3 +36,12 @@ func StartRegistry(*buffer.Buffer) *RegistryWatcher { return &RegistryWatcher{} 
 
 // Close is a no-op off Windows.
 func (*RegistryWatcher) Close() {}
+
+// RegistryOptions: see the Windows watcher.
+type RegistryOptions struct {
+	OnSet func(RegSet)
+	Quiet bool
+}
+
+// StartRegistryWith does nothing off Windows.
+func StartRegistryWith(*buffer.Buffer, RegistryOptions) *RegistryWatcher { return &RegistryWatcher{} }
