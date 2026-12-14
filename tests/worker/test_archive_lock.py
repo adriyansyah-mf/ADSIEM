@@ -108,3 +108,35 @@ def test_timeout_when_another_process_holds_it_and_nothing_leaks(tmp_path):
         async with archive_lock(tmp_path, "logs", timeout=5):
             return True
     assert asyncio.run(again())  # the timed-out waiter left no file lock behind
+
+
+class _RemoteStore:
+    name = "fake-remote"
+
+
+def test_s3_archive_lock_uses_lease(monkeypatch):
+    from contextlib import asynccontextmanager
+    from worker import singleton
+    events: list[str] = []
+
+    @asynccontextmanager
+    async def fake_hold(name, *, timeout, lease=None, poll=1.0):
+        events.append(f"in:{name}")
+        try:
+            yield
+        finally:
+            events.append(f"out:{name}")
+
+    monkeypatch.setattr(singleton, "hold", fake_hold)
+
+    async def job(tag):
+        async with archive_lock(_RemoteStore(), "logs"):
+            events.append(f"start:{tag}")
+            await asyncio.sleep(0.02)
+            events.append(f"end:{tag}")
+
+    async def main():
+        await asyncio.gather(job(1), job(2))
+    asyncio.run(main())
+    assert events == ["in:archive:logs", "start:1", "end:1", "out:archive:logs",
+                      "in:archive:logs", "start:2", "end:2", "out:archive:logs"]

@@ -2,13 +2,11 @@
 
 Order: export every finished UTC day that has no file, then purge logs through
 a gate that lets a day go only when the archive holds every document ES
-counted for it. Every writer of a chain holds archive_lock(root, chain), across
+counted for it. Every writer of a chain holds archive_lock(store, chain), across
 worker replicas, so two of them never pick the same seq."""
 from __future__ import annotations
 
 import asyncio
-import os
-import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -17,8 +15,10 @@ import structlog
 
 from worker import config, es_client
 from worker.archive import chain
+from worker.archive import store as archive_store
 from worker.archive.es import day_bounds, day_count, delete_day, export_day, export_late
 from worker.archive.lock import LockTimeout, archive_lock
+from worker.archive.store import Store, as_store
 from worker.es_disk_guard import oldest_log
 from worker.settings_cache import get_setting
 
@@ -33,8 +33,8 @@ async def enabled() -> bool:
     return str(await get_setting("archive_enabled", "true")).strip().lower() != "false"
 
 
-def root_usable(root: Path) -> bool:
-    return root.is_dir() and os.access(root, os.W_OK)
+def root_usable(store: Store | Path) -> bool:
+    return as_store(store).usable()
 
 
 async def report(event: str, **fields) -> None:
@@ -72,11 +72,14 @@ async def _estimate_bytes(client: httpx.AsyncClient, day: date) -> int:
     return int(store * await day_count(client, day) / total / GZIP_RATIO)
 
 
-async def _room(root: Path, client: httpx.AsyncClient, day: date) -> tuple[bool, int, int]:
+async def _room(store: Store | Path, client: httpx.AsyncClient, day: date) -> tuple[bool, int, int]:
     """Whether the backup disk can take the day's file: (room, estimate, free bytes).
-    The archive may share its disk with Elasticsearch, so it keeps ROOM_MARGIN spare."""
+    The archive may share its disk with Elasticsearch, so it keeps ROOM_MARGIN spare.
+    A store with no disk limit (free_bytes() is None) always has room: free is -1."""
     estimate = await _estimate_bytes(client, day)
-    free = (await asyncio.to_thread(shutil.disk_usage, root)).free
+    free = await asyncio.to_thread(as_store(store).free_bytes)
+    if free is None:
+        return True, estimate, -1
     return free >= estimate + ROOM_MARGIN, estimate, free
 
 
@@ -85,7 +88,7 @@ async def archive_before_delete(day: date) -> None:
     why it could not. Never raises: under disk pressure the delete happens regardless."""
     iso = day.isoformat()
     try:
-        root = Path(config.ARCHIVE_DIR)
+        root = archive_store.from_config()
         if not root_usable(root):
             await _failed(reason="archive_dir_unavailable", day=iso)
             return
@@ -106,11 +109,11 @@ async def archive_before_delete(day: date) -> None:
         await _failed(day=iso, reason=str(exc) or type(exc).__name__)
 
 
-async def _day_sums(root: Path, day) -> list:
+async def _day_sums(root: Store | Path, day) -> list:
     return await asyncio.to_thread(chain.day_sums, root, "logs", day)
 
 
-async def archive_finished_days(root: Path, client: httpx.AsyncClient, now: datetime) -> int:
+async def archive_finished_days(root: Store | Path, client: httpx.AsyncClient, now: datetime) -> int:
     """Export, oldest first, every finished day that has no file yet. A failure
     is reported and ends the run: the purge gate then keeps the days that follow.
     So does a backup disk without room for the next day (the first-run backfill
@@ -139,7 +142,7 @@ async def archive_finished_days(root: Path, client: httpx.AsyncClient, now: date
     return written
 
 
-async def purge_logs_archived(root: Path, client: httpx.AsyncClient, cutoff: datetime) -> int:
+async def purge_logs_archived(root: Store | Path, client: httpx.AsyncClient, cutoff: datetime) -> int:
     """Delete whole days up to `cutoff`, oldest first, each only once the archive
     holds every document it has. A day with a file always gets export_late first
     (it compares ids, not counts: a late document can land in a day already purged).
@@ -176,7 +179,7 @@ async def _days(key: str, default: str) -> int:
     return await days(key, default)
 
 
-async def prune_archive(root: Path, now: datetime, client: httpx.AsyncClient) -> int:
+async def prune_archive(root: Store | Path, now: datetime, client: httpx.AsyncClient) -> int:
     """Delete archive files older than retention_archive_days (0 or a bad value keeps them all),
     but never a day that is still in Elasticsearch: the archive outlives the hot tier."""
     days = await _days("retention_archive_days", "365")
@@ -195,7 +198,7 @@ async def prune_archive(root: Path, now: datetime, client: httpx.AsyncClient) ->
             chain.prune(root, c, logs_before if c == "logs" else before) for c in chain.CHAINS))
 
 
-async def check_links(root: Path, now: datetime) -> None:
+async def check_links(root: Store | Path, now: datetime) -> None:
     """Links only, no .gz hashing: each chain with problems raises one archive_chain_broken."""
     yesterday = now.date() - timedelta(days=1)
     for name in chain.CHAINS:
@@ -209,7 +212,7 @@ async def check_links(root: Path, now: datetime) -> None:
             await report("archive_chain_broken", chain=name, problem=verdict.problems[0])
 
 
-def _late_parts(root: Path) -> int:
+def _late_parts(root: Store | Path) -> int:
     return sum(1 for s in chain.sums(root, "logs") if s.part > 1)
 
 
@@ -217,7 +220,7 @@ async def archive_and_purge(client: httpx.AsyncClient, now: datetime) -> dict:
     """Archive finished days, then purge logs past retention_logs_days through the gate.
     Locking is per day inside the two steps."""
     out = {"days_written": 0, "logs_deleted": 0, "late_parts": 0}
-    root = Path(config.ARCHIVE_DIR)
+    root = archive_store.from_config()
     if not root_usable(root):
         await _failed(reason="archive_dir_unavailable")
         return out  # the gate stays closed: nothing is purged

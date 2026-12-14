@@ -2,10 +2,11 @@
 
 Every replica runs maintenance and the disk guard against the same archive
 directory, so an in-process lock is not enough: two writers would read the same
-chain head and both write the next seq. `archive_lock(root, chain)` takes a
-per-chain asyncio.Lock (so tasks of one process queue up without threads), then
-an exclusive lock on `<root>/.lock-<chain>`: flock on POSIX, msvcrt.locking on
-Windows. The file lock is tried without blocking and polled from a thread, so
+chain head and both write the next seq. `archive_lock(store, chain)` takes a
+per-chain asyncio.Lock (so tasks of one process queue up without threads), then,
+for a LocalStore, an exclusive lock on `<root>/.lock-<chain>`: flock on POSIX, msvcrt.locking on
+Windows; any other store takes the Postgres lease `archive:<chain>` (worker.singleton.hold)
+so hosts sharing a bucket have one writer. The file lock is tried without blocking and polled from a thread, so
 the event loop never blocks and a timed-out or cancelled waiter leaves no lock
 behind. flock needs a filesystem that honours it: local disks do, NFS may not.
 
@@ -16,9 +17,12 @@ import asyncio
 import os
 import threading
 import weakref
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
+
+from worker import singleton
+from worker.archive.store import LocalStore, Store, as_store
 
 CHAIN_ORDER = ("alerts", "logs")
 POLL_SECONDS = 0.05
@@ -59,18 +63,20 @@ class LockTimeout(TimeoutError):
 _LOCAL: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict]" = weakref.WeakKeyDictionary()
 
 
-def _key(root: Path, chain: str) -> tuple[str, str]:
-    return os.path.normcase(os.path.abspath(root)), chain
+def _key(store: Store, chain: str) -> tuple[str, str]:
+    if isinstance(store, LocalStore):
+        return os.path.normcase(os.path.abspath(store.root)), chain
+    return f"store:{store.name}", chain  # one in-process lock per backend kind
 
 
-def _local(root: Path, chain: str) -> asyncio.Lock:
+def _local(store: Store, chain: str) -> asyncio.Lock:
     locks = _LOCAL.setdefault(asyncio.get_running_loop(), {})
-    return locks.setdefault(_key(root, chain), asyncio.Lock())
+    return locks.setdefault(_key(store, chain), asyncio.Lock())
 
 
-def locked(root: Path, chain: str) -> bool:
+def locked(store: Store | Path, chain: str) -> bool:
     """Whether a task of this process holds the chain's lock."""
-    return _local(root, chain).locked()
+    return _local(as_store(store), chain).locked()
 
 
 def _wait_file(fd: int, stop: threading.Event) -> bool:
@@ -109,16 +115,22 @@ async def _acquire_file(path: Path) -> int:
 
 
 @asynccontextmanager
-async def archive_lock(root: Path, chain: str, *, timeout: float | None = None) -> AsyncIterator[None]:
-    """Hold the chain's lock in this process and on disk. With `timeout`, raise
-    LockTimeout when it cannot be had in time."""
-    local = _local(root, chain)
+async def archive_lock(store: Store | Path, chain: str, *, timeout: float | None = None) -> AsyncIterator[None]:
+    """Hold the chain's lock in this process and, for a LocalStore, on disk. With
+    `timeout`, raise LockTimeout when it cannot be had in time."""
+    store = as_store(store)
+    local = _local(store, chain)
     held: dict = {}
 
     async def acquire() -> None:
         await local.acquire()
         try:
-            held["fd"] = await _acquire_file(Path(root) / f".lock-{chain}")
+            if isinstance(store, LocalStore):
+                held["fd"] = await _acquire_file(store.root / f".lock-{chain}")
+            else:  # one writer per chain across hosts: a Postgres lease
+                stack = AsyncExitStack()
+                await stack.enter_async_context(singleton.hold(f"archive:{chain}", timeout=None))
+                held["stack"] = stack
         except BaseException:
             local.release()
             raise
@@ -132,11 +144,19 @@ async def archive_lock(root: Path, chain: str, *, timeout: float | None = None) 
         if "fd" in held:  # acquired just as the timeout hit
             _release_file(held["fd"])
             local.release()
+        elif "stack" in held:
+            try:
+                await held["stack"].aclose()
+            finally:
+                local.release()
         raise LockTimeout(f"archive lock {chain} not acquired in {timeout}s") from None
     try:
         yield
     finally:
         try:
-            _release_file(held["fd"])
+            if "fd" in held:
+                _release_file(held["fd"])
+            if "stack" in held:
+                await held["stack"].aclose()
         finally:
             local.release()

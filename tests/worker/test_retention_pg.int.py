@@ -1,4 +1,4 @@
-# tests/worker/test_retention.int.py
+# tests/worker/test_retention_pg.int.py
 """Retention against PostgreSQL: closed alerts age out unless a case that is not
 resolved/closed holds them; the newest hygiene snapshot per host stays; only
 finished jobs go; 0 keeps everything.

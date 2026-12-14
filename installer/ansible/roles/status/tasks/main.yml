@@ -1,0 +1,19 @@
+---
+- name: Per-service state
+  ansible.builtin.command:
+    cmd: docker compose ps --format json
+    chdir: /opt/adsiem
+  register: svc
+  changed_when: false
+
+- name: Service health on {{ inventory_hostname }}
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} {{ item.Service }}: {{ item.State }} {{ item.Health | default('') }}"
+  loop: "{{ svc.stdout.splitlines() | map('from_json') | list }}"
+  loop_control: {label: "{{ item.Service }}"}
+
+- name: Dashboard address
+  ansible.builtin.debug:
+    msg: "Dashboard: https://{{ domain | default(hostvars[groups['app'][0]].ansible_host) }}"
+  run_once: true
+  when: groups['app'] | default([]) | length > 0

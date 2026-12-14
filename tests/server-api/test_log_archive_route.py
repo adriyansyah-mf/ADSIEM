@@ -1,5 +1,6 @@
 """/api/archive: list, verify, download. Admin only, read-only, every download audited."""
 import asyncio
+import io
 import time
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -102,3 +103,54 @@ def test_a_second_verify_while_one_runs_is_refused_and_a_dead_run_is_not_shown_a
     del redis.kv[route.LOCK_KEY]
     redis.kv[route.STATUS_KEY] = '{"state": "running", "mode": "full", "started_at": "2026-12-06T00:00:00+00:00"}'
     assert client.get("/api/archive").json()["verify"]["state"] == "error"
+
+
+class CountingBody(io.RawIOBase):
+    def __init__(self, data):
+        self.buf, self.reads, self.closed_ = io.BytesIO(data), 0, False
+
+    def readable(self): return True
+    def readinto(self, b):
+        self.reads += 1
+        return self.buf.readinto(b)
+    def close(self):
+        self.closed_ = True
+        super().close()
+
+
+class FakeBucket:
+    name = "s3"
+
+    def __init__(self, key, body, sum_text):
+        self.key, self.body, self.sum_text, self.bodies = key, body, sum_text, []
+
+    def usable(self): return True
+    def sum_keys(self, chain): return ["2026/Dec/logs-05.sum"] if chain == "logs" else []
+    def read_bytes(self, key):
+        if key != "2026/Dec/logs-05.sum":
+            raise FileNotFoundError(key)
+        return self.sum_text
+    def open(self, key):
+        if key != self.key:
+            raise FileNotFoundError(key)
+        b = CountingBody(self.body)
+        self.bodies.append(b)
+        return b
+    def size(self, key): return len(self.body) if key == self.key else None
+    def exists(self, key): return key == self.key
+
+
+def test_download_streams_in_chunks_on_a_non_local_store(client, monkeypatch):
+    body = bytes(range(256)) * (5 * 4096)  # 5 MiB
+    lines = ["file: logs-05.ndjson.gz", f"day: {date.today()}", "seq: 1", "records: 1", "first: ", "last: ",
+             f"sha256: {'0' * 64}", "previous: ", "previous_sha256: "]
+    sum_text = "\n".join(lines).encode()
+    store = FakeBucket("2026/Dec/logs-05.ndjson.gz", body, sum_text)
+    monkeypatch.setattr(route, "_store", lambda: store)
+    res = client.get("/api/archive/files/logs/logs-05.ndjson.gz")
+    assert res.status_code == 200 and res.content == body
+    assert res.headers["content-length"] == str(len(body)) and res.headers["content-type"] == "application/gzip"
+    assert store.bodies[0].reads > 1 and store.bodies[0].closed_
+    assert [a[0] for a in client.audits] == ["archive_downloaded"] and client.audits[0][2]["bytes"] == len(body)
+    assert client.get("/api/archive/files/logs/logs-06.ndjson.gz").status_code == 404
+    assert [f["bytes"] for f in client.get("/api/archive").json()["chains"]["logs"]["files"]] == [len(body)]

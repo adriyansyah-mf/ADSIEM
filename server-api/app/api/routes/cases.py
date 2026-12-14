@@ -21,7 +21,7 @@ from app.api.routes.case_tasks import router as tasks_router
 from app.api.routes.case_graph import router as graph_router
 from worker.soar.case_outbox import CaseEvent, enqueue_case_event
 from worker import case_assign
-import redis.asyncio as aioredis
+from app.core.redis_factory import get_client
 
 router = APIRouter(tags=["cases"])
 router.include_router(evidence_router)
@@ -32,9 +32,7 @@ async def _push_rag_reindex(case_id: str) -> None:
     """Push case_id to Redis reindex queue so worker indexes it immediately."""
     import structlog
     try:
-        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
-        await redis.rpush("siem:rag:reindex", case_id)
-        await redis.aclose()
+        await (await get_client()).rpush("siem:rag:reindex", case_id)
     except Exception as exc:
         structlog.get_logger().warning("rag_reindex_push_failed", case_id=case_id, error=str(exc))
 
@@ -42,9 +40,7 @@ async def _push_feedback_reindex(feedback_id: str) -> None:
     """Push feedback_id to Redis queue so the worker embeds it for RAG retrieval."""
     import structlog
     try:
-        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
-        await redis.rpush("siem:rag:feedback-reindex", feedback_id)
-        await redis.aclose()
+        await (await get_client()).rpush("siem:rag:feedback-reindex", feedback_id)
     except Exception as exc:
         structlog.get_logger().warning("feedback_reindex_push_failed", feedback_id=feedback_id, error=str(exc))
 

@@ -9,6 +9,7 @@
 # loaded data into the AOF), check the rewrite succeeded, and only then write
 # the marker. An interrupted conversion leaves no marker and simply runs again.
 #
+# Extra arguments (the scale overlay passes --requirepass) go to redis-server.
 # The last step hands over to the image's own entrypoint, which owns /data and
 # drops to the redis user, exactly as with the stock `redis-server` command.
 set -eu
@@ -49,4 +50,4 @@ fi
 
 exec docker-entrypoint.sh redis-server --dir /data \
     --appendonly yes --appendfsync everysec \
-    --maxmemory "$MAXMEMORY" --maxmemory-policy noeviction
+    --maxmemory "$MAXMEMORY" --maxmemory-policy noeviction "$@"

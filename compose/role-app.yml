@@ -1,0 +1,90 @@
+# scale, app role. searxng and 9router are added only when the inventory
+# enables them (see render.OPTIONAL_APP_SERVICES). No watchtower on a scale node,
+# so 9router drops its opt-in label.
+#
+# Every secret reference is ${VAR:?msg} with no default (fail closed on scale).
+# The private CA certificate is mounted at /tls/ca.crt and used to verify
+# Postgres (PGSSLROOTCERT), Elasticsearch and MinIO. DATABASE_URL carries
+# sslmode=verify-full; the data node certificate names its address.
+x-adsiem:
+  services:
+    - nginx
+    - dashboard
+    - server-api
+    - worker
+    - syslog-receiver
+    - netflow-collector
+    - geoip-init
+    - package-builder
+    - backup-upload
+  optional: [searxng, 9router]
+services:
+  server-api:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty; run the secrets step}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}?sslmode=verify-full
+      PGSSLROOTCERT: /tls/ca.crt
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is empty; run the secrets step}@${DATA_HOST:?DATA_HOST is unset}:6379/0
+      ELASTICSEARCH_HOSTS: ${ELASTICSEARCH_HOSTS:-}
+      ELASTICSEARCH_CA_CERTS: /tls/ca.crt
+      ELASTICSEARCH_USERNAME: server-api
+      ELASTICSEARCH_PASSWORD: ${ES_SERVER_API_PASSWORD:?ES_SERVER_API_PASSWORD is empty; run the secrets step}
+      ARCHIVE_S3_CA_BUNDLE: /tls/ca.crt
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:?ARCHIVE_S3_ACCESS_KEY is empty; run the secrets step}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:?ARCHIVE_S3_SECRET_KEY is empty; run the secrets step}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is empty; run the secrets step}
+      AGENT_ENROLLMENT_TOKEN: ${AGENT_ENROLLMENT_TOKEN:?AGENT_ENROLLMENT_TOKEN is empty; run the secrets step}
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/tls/ca.crt:ro
+  worker:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty; run the secrets step}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}?sslmode=verify-full
+      PGSSLROOTCERT: /tls/ca.crt
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is empty; run the secrets step}@${DATA_HOST:?DATA_HOST is unset}:6379/0
+      ELASTICSEARCH_HOSTS: ${ELASTICSEARCH_HOSTS:-}
+      ELASTICSEARCH_CA_CERTS: /tls/ca.crt
+      ELASTICSEARCH_USERNAME: worker
+      ELASTICSEARCH_PASSWORD: ${ES_WORKER_PASSWORD:?ES_WORKER_PASSWORD is empty; run the secrets step}
+      ARCHIVE_S3_CA_BUNDLE: /tls/ca.crt
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:?ARCHIVE_S3_ACCESS_KEY is empty; run the secrets step}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:?ARCHIVE_S3_SECRET_KEY is empty; run the secrets step}
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/tls/ca.crt:ro
+  syslog-receiver:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty; run the secrets step}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}?sslmode=verify-full
+      PGSSLROOTCERT: /tls/ca.crt
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is empty; run the secrets step}@${DATA_HOST:?DATA_HOST is unset}:6379/0
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/tls/ca.crt:ro
+  netflow-collector:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-soc}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is empty; run the secrets step}@${DATABASE_HOST}:5432/${POSTGRES_DB:-soc_platform}?sslmode=verify-full
+      PGSSLROOTCERT: /tls/ca.crt
+      DATABASE_HOSTS: ${DATABASE_HOSTS:-}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is empty; run the secrets step}@${DATA_HOST:?DATA_HOST is unset}:6379/0
+      ELASTICSEARCH_HOSTS: ${ELASTICSEARCH_HOSTS:-}
+      ELASTICSEARCH_CA_CERTS: /tls/ca.crt
+      ELASTICSEARCH_USERNAME: worker
+      ELASTICSEARCH_PASSWORD: ${ES_WORKER_PASSWORD:?ES_WORKER_PASSWORD is empty; run the secrets step}
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/tls/ca.crt:ro
+  backup-upload:
+    environment:
+      ARCHIVE_S3_CA_BUNDLE: /tls/ca.crt
+      ARCHIVE_S3_ACCESS_KEY: ${ARCHIVE_S3_ACCESS_KEY:?ARCHIVE_S3_ACCESS_KEY is empty; run the secrets step}
+      ARCHIVE_S3_SECRET_KEY: ${ARCHIVE_S3_SECRET_KEY:?ARCHIVE_S3_SECRET_KEY is empty; run the secrets step}
+    volumes:
+      - ${ADSIEM_CA_FILE:?ADSIEM_CA_FILE is unset}:/tls/ca.crt:ro
+  9router:
+    environment:
+      JWT_SECRET: ${NINEROUTER_JWT_SECRET:?NINEROUTER_JWT_SECRET is empty; run the secrets step}
+      INITIAL_PASSWORD: ${NINEROUTER_INITIAL_PASSWORD:?NINEROUTER_INITIAL_PASSWORD is empty; run the secrets step}
+      API_KEY_SECRET: ${NINEROUTER_API_KEY_SECRET:?NINEROUTER_API_KEY_SECRET is empty; run the secrets step}
+    labels:
+      com.centurylinklabs.watchtower.enable: null
+  searxng:
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?SEARXNG_SECRET is empty; run the secrets step}

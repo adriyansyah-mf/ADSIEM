@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../worker"))
 
-from worker import consumer, redis_client  # noqa: E402
+from worker import consumer, redis_client, redis_factory  # noqa: E402
 
 
 def test_socket_timeout_outlasts_every_block():
@@ -17,11 +17,11 @@ def test_socket_timeout_outlasts_every_block():
 
 
 def test_client_is_built_with_the_timeouts(monkeypatch):
-    monkeypatch.setattr(redis_client, "_redis", None)
+    monkeypatch.setattr(redis_factory, "_client", None)
     client = asyncio.run(redis_client.get_redis())
     try:
         kwargs = client.connection_pool.connection_kwargs
         assert kwargs["socket_timeout"] == redis_client.SOCKET_TIMEOUT
         assert kwargs["health_check_interval"] == redis_client.HEALTH_CHECK_INTERVAL
     finally:
-        monkeypatch.setattr(redis_client, "_redis", None)
+        monkeypatch.setattr(redis_factory, "_client", None)

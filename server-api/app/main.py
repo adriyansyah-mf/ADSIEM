@@ -653,11 +653,11 @@ async def _migrate_hunt_workflow_columns() -> None:
 async def _ws_redis_listener():
     """Subscribe to Redis ws:alerts channel and broadcast to WebSocket clients."""
     import asyncio
-    import redis.asyncio as aioredis
-    redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    from app.core.redis_factory import get_client
+    redis = await get_client()
     pubsub = redis.pubsub()
-    await pubsub.subscribe("ws:alerts")
     try:
+        await pubsub.subscribe("ws:alerts")
         async for message in pubsub.listen():
             if message["type"] == "message":
                 try:
@@ -668,8 +668,21 @@ async def _ws_redis_listener():
     except asyncio.CancelledError:
         pass
     finally:
-        await pubsub.unsubscribe("ws:alerts")
-        await redis.aclose()
+        try:
+            await pubsub.unsubscribe("ws:alerts")
+        except Exception:
+            pass
+        await pubsub.aclose()  # always runs: the connection must go back to the shared pool
+
+
+async def _stop_task(task) -> None:
+    """Cancel `task` and wait until its cleanup (finally blocks) has run."""
+    import asyncio
+    task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        pass
 
 
 _STARTUP_LOCK_KEY = 727501001  # arbitrary fixed key for the session-level advisory lock below
@@ -754,10 +767,12 @@ async def lifespan(app: FastAPI):
     _evidence_index = asyncio.create_task(ensure_open_index())  # minutes on a large inbox: not on the startup path
     yield
     _evidence_index.cancel()
-    _listener_task.cancel()
     _investigation_scheduler.cancel()
     _report_scheduler.cancel()
     await investigator.shutdown()  # hand running investigations to another replica
+    await _stop_task(_listener_task)  # its finally closes the pubsub: before the client goes
+    from app.core.redis_client import close_redis
+    await close_redis()
 
 app = FastAPI(title="SIEM Platform API", version="1.0.0", lifespan=lifespan)
 
