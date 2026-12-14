@@ -86,6 +86,21 @@ def test_validation():
     assert p.ioa == "off" and p.exclusions[0].scopes == ["ioa"]
 
 
+def test_lateral_movement_validation():
+    p = agent_policy.PolicySettings.model_validate({})
+    assert p.lateral_movement == "off" and p.lateral_allow == [] and p.lateral_ports == []
+    p = agent_policy.PolicySettings.model_validate({
+        "lateral_movement": "block", "lateral_allow": [" 10.0.5.9/24", "192.0.2.7", "10.0.5.0/24", "fd00::/8"],
+        "lateral_ports": [3389, 22, 22]})
+    assert p.lateral_allow == ["10.0.5.0/24", "192.0.2.7/32", "fd00::/8"] and p.lateral_ports == [22, 3389]
+    for bad in ({"lateral_movement": "block"},  # would cut every admin off
+                {"lateral_allow": ["jump-host"]}, {"lateral_ports": [0]}, {"lateral_ports": [70000]},
+                {"lateral_movement": "deny"}):
+        with pytest.raises(ValidationError):
+            agent_policy.PolicySettings.model_validate(bad)
+    assert agent_policy.PolicySettings.model_validate({"lateral_movement": "audit"}).lateral_movement == "audit"
+
+
 def test_browser_policy_validation():
     assert agent_policy.PolicySettings.model_validate({}).browser_policy == "off"
     assert agent_policy.PolicySettings.model_validate({"browser_policy": "on"}).browser_policy == "on"

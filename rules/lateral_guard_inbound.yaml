@@ -1,0 +1,22 @@
+title: Admin Connection From Outside The Allowed Networks
+id: rule-lateral-guard-inbound
+description: >-
+  Another host reached this one on a remote administration port (SSH, SMB,
+  RPC, RDP, WinRM: network.protocol, destination.port) from an address
+  outside the group's lateral_allow (source.ip). An attacker moves between
+  hosts this way (T1021). If source.ip is a legitimate admin host, add it to
+  lateral_allow; if not, look at what else it reached. In block mode the
+  firewall should have dropped it: the block is not in force (see the
+  lateral guard's failed lines).
+logsource:
+  product: lateral
+  service: guard
+detection:
+  selection:
+    event.action: lateral_guard
+    lateral.action: inbound
+  condition: selection
+level: medium
+tags:
+  - attack.lateral_movement
+  - attack.t1021

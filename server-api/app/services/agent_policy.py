@@ -8,6 +8,7 @@ changes (POST /api/ingest/policy); the worker reads the alert exclusions."""
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import time
@@ -34,6 +35,8 @@ _ABS = re.compile(r"^(/|[A-Za-z]:\\)")
 _USB_ID = re.compile(r"^([0-9A-F]{4}):([0-9A-F]{4})(?::([^\s:]{1,128}))?$")
 MAX_USB_ALLOW = 500
 MAX_ROLLBACK_PATHS = 50
+MAX_LATERAL_ALLOW = 500
+MAX_LATERAL_PORTS = 32
 
 
 class Exclusion(BaseModel):
@@ -104,6 +107,15 @@ class PolicySettings(BaseModel):
     usb_storage: Literal["off", "audit", "block"] = "audit"
     # VID:PID (every unit of a model) or VID:PID:SERIAL (one unit), hex as lsusb / Device Manager show it
     usb_allow: list[str] = Field(default_factory=list, max_length=MAX_USB_ALLOW)
+    # lateral movement (agent/internal/lateral): the remote administration ports (lateral_ports, empty:
+    # SSH 22, RPC 135, NetBIOS 139, SMB 445, RDP 3389, WinRM 5985/5986). audit reports inbound
+    # connections to them from outside lateral_allow; block drops them (nftables on Linux, WFP or netsh
+    # on Windows; open sessions stay up). The SIEM server, the gateway and loopback are always allowed.
+    lateral_movement: Literal["off", "audit", "block"] = "off"
+    # addresses or CIDRs that may reach those ports: jump hosts, admin subnets, backup and management
+    # servers, domain controllers (block needs at least one)
+    lateral_allow: list[str] = Field(default_factory=list, max_length=MAX_LATERAL_ALLOW)
+    lateral_ports: list[int] = Field(default_factory=list, max_length=MAX_LATERAL_PORTS)
     # managed browser policies (agent/internal/browserpolicy): on turns DNS over HTTPS off
     # (Chrome, Edge, Chromium, Brave, Firefox) and blocks extensions asking for the proxy
     # permission (VPN/proxy extensions, Chromium browsers), so the web block holds in the
@@ -173,6 +185,37 @@ class PolicySettings(BaseModel):
             if norm.upper() not in {x.upper() for x in out}:
                 out.append(norm)
         return out
+
+    @field_validator("lateral_allow")
+    @classmethod
+    def _lateral_allow(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for raw in v:
+            entry = raw.strip()
+            if not entry:
+                continue
+            try:
+                net = str(ipaddress.ip_network(entry, strict=False))
+            except ValueError:
+                raise ValueError(f"lateral_allow: {raw!r} is not an IP address or CIDR (10.0.5.0/24, 192.0.2.7)")
+            if net not in out:
+                out.append(net)
+        return out
+
+    @field_validator("lateral_ports")
+    @classmethod
+    def _lateral_ports(cls, v: list[int]) -> list[int]:
+        for p in v:
+            if not 1 <= p <= 65535:
+                raise ValueError(f"lateral_ports: {p} is not a TCP port")
+        return sorted(set(v))
+
+    @model_validator(mode="after")
+    def _lateral_block_needs_allow(self):
+        if self.lateral_movement == "block" and not self.lateral_allow:
+            raise ValueError("lateral_movement block needs lateral_allow: name the jump hosts and admin "
+                             "networks that manage these hosts, or they lose SSH / RDP / WinRM to them")
+        return self
 
     @field_validator("exclusions")
     @classmethod

@@ -1,0 +1,27 @@
+# The agent's lateral movement guard (agent/internal/lateral, group policy
+# lateral_movement): action inbound (a connection to a remote administration
+# port from outside lateral_allow: src, port, service, the process that
+# took it), enforced (block mode in force: ports, allow, backend), removed
+# (block lifted), failed (error).
+name: lateral_guard
+log_type: lateral_guard
+type: kv
+priority: 10
+enabled: true
+match: 'event=lateral_guard '
+fields:
+  lateral.action: action
+  lateral.mode: mode
+  source.ip: src
+  destination.port: port
+  network.protocol: service
+  process.pid: pid
+  process.executable: image
+  lateral.ports: ports
+  lateral.allow: allow
+  lateral.backend: backend
+  lateral.rejected: rejected
+  error.message: error
+static_fields:
+  event.category: network
+  event.action: lateral_guard

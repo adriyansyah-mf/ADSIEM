@@ -187,6 +187,7 @@ across crashes and reboots (`-evidence-list`, `-evidence-salvage`, …).
 | Execution prevention | Pre-exec (BPF LSM + fanotify) | Post-exec terminate on block rules, plus **App Control (WDAC)** in `audit` or `enforce` to block before start | `internal/prevent`, `appcontrol` |
 | Host isolation, block IP, firewall rules | nftables (anti-lockout guard, expiry; isolation lifts itself after a set time offline) | netsh | `internal/firewall` |
 | USB storage control (`off` / `audit` / `block`, allow list by vendor:product or serial) | kernel USB authorization via netlink uevents | SetupAPI watch, ejects blocked devices | `internal/usbguard` |
+| Lateral movement blocking (`off` / `audit` / `block`): only `lateral_allow` reaches SSH, SMB, RPC, RDP, WinRM ([runbook](docs/operations/lateral-movement-blocking.md)) | nftables `inet siem_lateral` | WFP dynamic session, netsh fallback | `internal/lateral`, `firewall` |
 | IP IoC blocklist (drop or report traffic to and from listed IPs/CIDRs) | nftables `inet siem_ioc` | WFP dynamic session, netsh fallback | `internal/ipblock`, `firewall` |
 | Quarantine / restore, kill process | ✓ stops the programs running the file (by inode, also inside PrivateTmp and containers) | ✓ protected DACL store, stops running programs | `internal/task` |
 | Web protection (domain block page, local CA) | ✓ | ✓ | `internal/webblock` |
@@ -1706,7 +1707,7 @@ Runbooks live in [`docs/operations/`](docs/operations/):
 |---|---|
 | Detection | `ioa`, `yara`, `static-ml`, `malware-hashes`, `ad-detections`, `ot-ics-detection`, `retro-hunt`, `detection-benchmark`, `policies`, `alert-statuses` |
 | Behaviour analytics | `behavior-baselines`, `entity-risk`, `lateral-movement` |
-| Endpoint protection | `anti-ransomware`, `exec-prevention`, `app-control`, `usb-control`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
+| Endpoint protection | `anti-ransomware`, `exec-prevention`, `app-control`, `usb-control`, `lateral-movement-blocking`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
 | AI | `ai-guardrails`, `ai-skills`, `ai-triage-retry` |
 | Ingest and agents | `agent-config-recommended`, `syslog-ingest`, `linux-sensor`, `windows-sensor`, `agent-self-update`, `agent-tamper` |
 | Agent evidence | `agent-evidence-recovery`, `agent-evidence-validation`, `agent-evidence-progress` |

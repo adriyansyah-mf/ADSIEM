@@ -1,0 +1,19 @@
+title: Agent Could Not Block Lateral Movement
+id: rule-lateral-guard-failed
+description: >-
+  The group policy blocks other hosts from the remote administration ports,
+  but the agent could not put the block in place (error.message): the
+  firewall is disabled or degraded, the backend refused it, or lateral_allow
+  is empty. The ports are open to every host until it is fixed.
+logsource:
+  product: lateral
+  service: guard
+detection:
+  selection:
+    event.action: lateral_guard
+    lateral.action: failed
+  condition: selection
+level: medium
+tags:
+  - attack.lateral_movement
+  - attack.defense_evasion

@@ -36,6 +36,9 @@ interface Settings {
   browser_policy: 'off' | 'on'
   dns_sinkhole: 'off' | 'on'
   usb_allow: string[]
+  lateral_movement?: 'off' | 'audit' | 'block'
+  lateral_allow?: string[]
+  lateral_ports?: number[]
   quick_scan_time: string
   full_scan_schedule: string
   exclusions: Exclusion[]
@@ -322,6 +325,33 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             systemd-resolved; other DNS is untouched. Feed domains stay exact.
           </span>
         </label>
+        <div className="cv-card">
+          <label htmlFor="lateral-movement" className="block text-sm font-medium">Lateral movement</label>
+          <select id="lateral-movement" value={s.lateral_movement ?? 'off'}
+            onChange={e => set({ lateral_movement: e.target.value as Settings['lateral_movement'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="audit">Audit: alert on admin connections from outside the allow list</option>
+            <option value="block">Block: only the allow list reaches the admin ports</option>
+          </select>
+          <label htmlFor="lateral-allow" className="block text-xs cv-muted pt-1">
+            Allowed sources, one per line: jump hosts, admin subnets, backup and management servers, domain controllers
+          </label>
+          <textarea id="lateral-allow" rows={3} value={(s.lateral_allow ?? []).join('\n')}
+            placeholder={'10.0.5.0/24\n10.0.1.10'}
+            onChange={e => set({ lateral_allow: e.target.value.split('\n') })}
+            onBlur={e => set({ lateral_allow: e.target.value.split('\n').map(x => x.trim()).filter(Boolean) })}
+            className="cv-textarea w-full font-mono" />
+          <label htmlFor="lateral-ports" className="block text-xs cv-muted pt-1">TCP ports (empty: 22, 135, 139, 445, 3389, 5985, 5986)</label>
+          <input id="lateral-ports" value={(s.lateral_ports ?? []).join(', ')} placeholder="22, 445, 3389"
+            onChange={e => set({ lateral_ports: e.target.value.split(/[\s,]+/).filter(Boolean).map(Number).filter(n => Number.isInteger(n)) })}
+            className="cv-input w-full font-mono" />
+          <span className="block text-xs cv-muted">
+            Keeps a compromised host from reaching this one over SSH, SMB, RPC, RDP and WinRM. Block drops new connections
+            from anywhere else (nftables on Linux, the Windows Filtering Platform on Windows); sessions already open stay up,
+            and the SIEM server and gateway are always allowed. Block needs at least one allowed source.
+          </span>
+        </div>
         <div className="cv-card">
           <label htmlFor="usb-storage" className="block text-sm font-medium">USB storage</label>
           <select id="usb-storage" value={s.usb_storage ?? 'audit'} onChange={e => set({ usb_storage: e.target.value as Settings['usb_storage'] })}

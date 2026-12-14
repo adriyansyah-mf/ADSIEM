@@ -37,6 +37,7 @@ import (
 	"github.com/siem-platform/agent/internal/hygiene"
 	"github.com/siem-platform/agent/internal/ioa"
 	"github.com/siem-platform/agent/internal/ipblock"
+	"github.com/siem-platform/agent/internal/lateral"
 	"github.com/siem-platform/agent/internal/linsensor"
 	"github.com/siem-platform/agent/internal/malhash"
 	"github.com/siem-platform/agent/internal/memscan"
@@ -344,11 +345,16 @@ func run(configPath string, stop <-chan struct{}) {
 	// IP IoCs: connections to or from a listed address become ioc_match lines
 	// (the list and its enforcement are wired after the firewall below).
 	var ipEnforced atomic.Bool
+	// Lateral movement: inbound connections to the remote administration
+	// ports from outside the group's lateral_allow are reported (audit) or
+	// dropped by the firewall (block); applied once the firewall is up.
+	latGuard := &lateral.Guard{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}
 	ipWatcher := ipblock.NewWatcher(func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		ipEnforced.Load)
 	buf.SetObserver(func(entry string) {
 		ioaEngine.Observe(entry)
 		ipWatcher.Observe(entry)
+		latGuard.Observe(entry)
 		sensorstat.Default.Observe(entry)
 		if notifier != nil {
 			logType, _, line := tailer.Decode(entry)
@@ -736,6 +742,11 @@ func run(configPath string, stop <-chan struct{}) {
 		}
 	}
 	ipStore.OnChange = func(*ipblock.List) { applyIP(ipStore.Current()) }
+	latGuard.FW = fwEngine
+	polStore.OnChange(func(p *policy.Policy) { // also runs it now
+		s := p.Settings
+		latGuard.Apply(lateral.NewPlan(s.LateralMovement, s.LateralPorts, s.LateralAllow))
+	})
 	go applyIP(ipStore.Current())
 	go ipStore.SyncLoop(flowCtx, c)
 	malFiles.Excluded = func(path, sha string) bool {

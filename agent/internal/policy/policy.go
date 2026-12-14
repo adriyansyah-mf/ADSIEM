@@ -82,6 +82,13 @@ type Settings struct {
 	// prevention block rules: off, audit or enforce; empty (a server from
 	// before it) is off.
 	AppControl string `json:"app_control"`
+	// LateralMovement: the remote administration ports (internal/lateral):
+	// off, audit (report inbound connections from outside LateralAllow) or
+	// block (drop them; needs LateralAllow); empty (a server from before
+	// it) is off. LateralPorts: TCP ports (empty: lateral.DefaultPorts).
+	LateralMovement string   `json:"lateral_movement"`
+	LateralAllow    []string `json:"lateral_allow"`
+	LateralPorts    []int    `json:"lateral_ports"`
 	// QuickScanTime "HH:MM" (every day) and FullScanSchedule "<day> HH:MM"
 	// or "daily HH:MM": scheduled file scans (internal/fullscan); "" is off.
 	// USBStorage: USB mass storage (internal/usbguard): off, audit (report

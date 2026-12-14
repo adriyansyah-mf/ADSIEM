@@ -190,6 +190,7 @@ evidence yang durable menjaga deteksi tetap ada walaupun agen crash atau host re
 | Pencegahan eksekusi | Sebelum exec (BPF LSM + fanotify) | Terminate setelah exec untuk block rule, plus **App Control (WDAC)** mode `audit` atau `enforce` untuk memblokir sebelum program jalan | `internal/prevent`, `appcontrol` |
 | Isolasi host, blok IP, rule firewall | nftables (pengaman anti-lockout, kedaluwarsa; isolasi lepas sendiri setelah offline selama waktu tertentu) | netsh | `internal/firewall` |
 | Kontrol USB storage (`off` / `audit` / `block`, allow list per vendor:product atau serial) | otorisasi USB kernel lewat uevent netlink | pemantauan SetupAPI, perangkat yang diblokir di-eject | `internal/usbguard` |
+| Blokir lateral movement (`off` / `audit` / `block`): hanya `lateral_allow` yang bisa menjangkau SSH, SMB, RPC, RDP, WinRM ([runbook](docs/operations/lateral-movement-blocking.md)) | nftables `inet siem_lateral` | sesi dinamis WFP, fallback netsh | `internal/lateral`, `firewall` |
 | Blocklist IoC IP (drop atau laporkan trafik ke/dari IP/CIDR yang terdaftar) | nftables `inet siem_ioc` | sesi dinamis WFP, fallback netsh | `internal/ipblock`, `firewall` |
 | Karantina / restore, kill proses | ✓ menghentikan program yang menjalankan file tersebut (per inode, juga di dalam PrivateTmp dan container) | ✓ penyimpanan dengan DACL terlindungi, menghentikan program yang sedang berjalan | `internal/task` |
 | Web protection (halaman blokir domain, CA lokal) | ✓ | ✓ | `internal/webblock` |
@@ -1294,7 +1295,7 @@ Runbook ada di [`docs/operations/`](docs/operations/) (berbahasa Inggris):
 |---|---|
 | Deteksi | `ioa`, `yara`, `static-ml`, `malware-hashes`, `ad-detections`, `ot-ics-detection`, `retro-hunt`, `detection-benchmark`, `policies`, `alert-statuses` |
 | Analitik perilaku | `behavior-baselines`, `entity-risk`, `lateral-movement` |
-| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `app-control`, `usb-control`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
+| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `app-control`, `usb-control`, `lateral-movement-blocking`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
 | AI | `ai-guardrails`, `ai-skills`, `ai-triage-retry` |
 | Ingest dan agen | `agent-config-recommended`, `syslog-ingest`, `linux-sensor`, `windows-sensor`, `agent-self-update`, `agent-tamper` |
 | Evidence agen | `agent-evidence-recovery`, `agent-evidence-validation`, `agent-evidence-progress` |
