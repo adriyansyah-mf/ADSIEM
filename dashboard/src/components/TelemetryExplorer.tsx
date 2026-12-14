@@ -221,6 +221,7 @@ function TelemetryResults({ kind, search, filterTree, timeWindow, cols, agentNam
   readonly initialPageSize: number; readonly onPageSizeChange: (size: number) => void
 }) {
   const pagination = useCursorPagination(initialPageSize)
+  const resolveCell = (field: string, value: unknown) => field === 'agent_id' ? agentName(value as string | null | undefined) : undefined
   const { page, pageSize, after, onPageData, goToPage, changePageSize } = pagination
   const [selected, setSelected] = useState<TelemetryRecord | null>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -234,7 +235,7 @@ function TelemetryResults({ kind, search, filterTree, timeWindow, cols, agentNam
 
   return <>
     <DocTable rows={items} cols={cols} onToggleColumn={onToggleColumn} onMoveColumn={onMoveColumn}
-      onFilter={onFilter} onSelect={row => setOpen(open === row.id ? null : row.id)} />
+      onFilter={onFilter} onSelect={row => setOpen(open === row.id ? null : row.id)} resolveCell={resolveCell} />
     {query.isError && (
       <div className="cv-empty">
         Could not load {kind}. Your query is kept; check its syntax and try again.{' '}

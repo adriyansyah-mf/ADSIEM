@@ -30,9 +30,11 @@ interface Props {
   readonly onMoveColumn: (field: string, direction: 'left' | 'right') => void
   readonly onFilter: (field: string, value: string, negate: boolean) => void
   readonly onSelect?: (row: DocRow) => void
+  /** Optional display override for a cell (e.g. agent_id → hostname). The raw value is still used for filtering. */
+  readonly resolveCell?: (field: string, value: unknown) => string | undefined
 }
 
-export function DocTable({ rows, cols, onToggleColumn, onMoveColumn, onFilter, onSelect }: Props) {
+export function DocTable({ rows, cols, onToggleColumn, onMoveColumn, onFilter, onSelect, resolveCell }: Props) {
   return (
     <div className="cv-tablewrap">
       <table className="cv-table">
@@ -57,10 +59,12 @@ export function DocTable({ rows, cols, onToggleColumn, onMoveColumn, onFilter, o
             <tr key={row.id} onClick={onSelect ? () => onSelect(row) : undefined}>
               <td><time dateTime={rowTime(row)}>{rowTime(row)}</time></td>
               {cols.map(col => {
-                const text = formatValue(lookupField(row, col))
+                const raw = lookupField(row, col)
+                const text = formatValue(raw)
+                const display = resolveCell?.(col, raw) ?? text
                 return (
                   <td key={col} className={text ? undefined : 'cv-muted'}>
-                    {text}
+                    {display}
                     {text && (
                       <>
                         {' '}
