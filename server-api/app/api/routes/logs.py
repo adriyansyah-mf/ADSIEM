@@ -68,6 +68,9 @@ async def list_logs(
             log_type=h.get("log_type"),
             raw_message=h.get("raw_message", ""),
             received_at=h["created_at"],
+            decoded_fields=h.get("decoded_fields"),
+            decoder=h.get("decoder"),
+            location=h.get("location"),
         )
         for h in hits
     ]
