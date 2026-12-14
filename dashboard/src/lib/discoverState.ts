@@ -57,3 +57,21 @@ export function toPill(child: Condition | Group): { label: string; editable: 'co
   const label = [child.negate ? 'NOT' : '', child.field, op, value].filter(Boolean).join(' ')
   return { label, editable: 'condition' }
 }
+
+const MAX_FLATTEN_DEPTH = 8
+
+export function flatten(obj: unknown, prefix = '', depth = 0): Array<[string, unknown]> {
+  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
+    return prefix ? [[prefix, Array.isArray(obj) ? JSON.stringify(obj) : obj]] : []
+  }
+  const out: Array<[string, unknown]> = []
+  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+    const path = prefix ? `${prefix}.${key}` : key
+    if (Array.isArray(value)) out.push([path, JSON.stringify(value)])
+    else if (value !== null && typeof value === 'object') {
+      if (depth + 1 >= MAX_FLATTEN_DEPTH) out.push([path, JSON.stringify(value)])
+      else out.push(...flatten(value, path, depth + 1))
+    } else out.push([path, value])
+  }
+  return out
+}
