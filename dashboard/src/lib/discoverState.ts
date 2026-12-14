@@ -3,7 +3,7 @@ import type { Condition, Group } from '@/components/QueryBuilder'
 const MAX_COLS = 20
 
 export function quoteValue(value: string): string {
-  return /^[\w.:\/-]+$/.test(value) ? value : `"${value.replace(/[\\"]/g, '\$&')}"`
+  return /^[\w.:\\/-]+$/.test(value) ? value : `"${value.replace(/[\\"]/g, '\\$&')}"`
 }
 
 function isGroup(node: Condition | Group): node is Group {
