@@ -123,6 +123,13 @@ def test_dns_sinkhole_validation():
         agent_policy.PolicySettings.model_validate({"dns_sinkhole": "all"})
 
 
+def test_vulnerable_drivers_validation():
+    assert agent_policy.PolicySettings.model_validate({}).vulnerable_drivers == "detect"
+    assert agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "block"}).vulnerable_drivers == "block"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "on"})
+
+
 def test_yara_action_and_exec_scan_validation():
     # a YARA match is only reported unless a group quarantines; critical is the default threshold
     d = agent_policy.PolicySettings.model_validate({})

@@ -135,6 +135,10 @@ type Options struct {
 	// OnScript, if set, gets what AMSI scanned (the script scanner); the
 	// AMSI session only runs when it is set.
 	OnScript func(AMSIScript)
+	// OnDriver, if set, gets the path of each newly loaded kernel driver
+	// (the vulnerable driver check). It runs on the sensor's goroutine and
+	// must not block.
+	OnDriver func(path string)
 }
 
 // FileEvent is one file create, rename or delete, before rate limiting, or a
@@ -169,6 +173,8 @@ type fileTracker struct {
 	now      func() time.Time
 	// onFile, when set, sees every file event before the budget.
 	onFile func(FileEvent)
+	// onDriver, when set, gets each driver load that is reported.
+	onDriver func(path string)
 
 	objects map[string]string      // FileObject -> device path of its open
 	writes  map[writeKey]time.Time // a write reported to onFile -> when
@@ -585,6 +591,9 @@ func (t *fileTracker) image(ev *etw.Event) []out {
 	if pid == 0 || pid == 4 {
 		if !t.firstSeen("driver|" + strings.ToLower(loaded)) {
 			return nil
+		}
+		if t.onDriver != nil {
+			t.onDriver(loaded)
 		}
 		return []out{{LogTypeImage, line(6, [][2]string{
 			{"Channel", "ETW"}, {"Provider", "Microsoft-Windows-Kernel-Process"}, {"ImageLoaded", loaded},

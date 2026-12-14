@@ -34,6 +34,9 @@ type Event struct {
 	Match     string
 	SimilarTo string
 	Distance  int
+	// Service is the driver service a vulnerable driver check disabled
+	// (internal/drivers).
+	Service string
 }
 
 func kv(s string) string {
@@ -63,6 +66,9 @@ func (e Event) Line() string {
 	}
 	if e.Match != "" {
 		fmt.Fprintf(&sb, " match=%s similar_to=%s distance=%d", e.Match, e.SimilarTo, e.Distance)
+	}
+	if e.Service != "" {
+		fmt.Fprintf(&sb, " service=%s", kv(e.Service))
 	}
 	if e.Error != "" {
 		fmt.Fprintf(&sb, " error=%s", kv(e.Error))
