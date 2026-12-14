@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 
 from app.core.deps import require_permission, get_scoped_group
 from app.core.es_client import search as es_search
+from app.services.field_catalog import list_fields
 from app.core.query_builder import text_search, tree_to_query
 from app.schemas.schemas import PaginatedResponse, RawLogOut
 from app.services.telemetry_facets import facets as telemetry_facets, time_filter
@@ -72,6 +73,15 @@ async def list_logs(
         total=total, page=1, page_size=page_size, items=items,
         next_after=json.dumps(next_cursor) if next_cursor else None,
     )
+
+
+@router.get("/fields")
+async def log_fields(
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    _=Depends(Perm),
+):
+    """Every indexed field (name, type, aggregatable) for the Search sidebar."""
+    return await list_fields()
 
 
 @router.get("/facets")

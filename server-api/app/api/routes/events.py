@@ -8,6 +8,7 @@ from app.services.telemetry_facets import facets as telemetry_facets, time_filte
 
 from app.core.deps import get_scoped_group, require_permission
 from app.core.es_client import search as es_search
+from app.services.field_catalog import list_fields
 from app.core.query_builder import text_search, tree_to_query
 from app.schemas.schemas import EventOut, PaginatedResponse
 
@@ -33,6 +34,15 @@ def _filters(group_filter: str | None, source_ip: str | None, event_action: str 
         if q:
             filters.append(q)
     return filters
+
+
+@router.get("/fields")
+async def event_fields(
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+    _=Depends(Perm),
+):
+    """Every indexed field (name, type, aggregatable) for the Search sidebar."""
+    return await list_fields()
 
 
 @router.get("/facets")
