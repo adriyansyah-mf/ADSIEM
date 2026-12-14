@@ -92,8 +92,9 @@ def _app_lines(inv: Inventory, data: str) -> list[str]:
     ]
 
 
-def _client_env(user: str, secret: str) -> str:
-    return f"ELASTICSEARCH_USERNAME={user}\nELASTICSEARCH_PASSWORD={_ph(secret)}\n"
+def _client_env(user: str, vault_key: str) -> str:
+    # Only a placeholder is written; the value comes from the vault at install time.
+    return f"ELASTICSEARCH_USERNAME={user}\nELASTICSEARCH_PASSWORD={_ph(vault_key)}\n"
 
 
 def render_native(inv: Inventory, out: Path) -> dict[str, Path]:

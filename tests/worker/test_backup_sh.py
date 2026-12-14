@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,7 +26,9 @@ def _run(tmp_path, *, enabled=None, upload_ok=True, default_cmd=False):
         p.chmod(0o755)
     root = tmp_path / "b"
     # backup.sh hardcodes /backups; run a copy with the paths rewritten and chown stripped
-    text = SCRIPT.read_text().replace("/backups", root.as_posix()).replace("chown 1000:0", "true")
+    text = SCRIPT.read_text().replace("/backups", root.as_posix())
+    text, n = re.subn(r'chown "\$\{ES_SNAPSHOT_OWNER:-1000:0\}"', "true", text)
+    assert n == 1, "backup.sh chown line changed; update this test"
     script = tmp_path / "backup.sh"
     script.write_text(text)
     env = {**os.environ, "PATH": f"{bin_.as_posix()}:{os.environ['PATH']}",
