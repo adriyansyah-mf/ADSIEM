@@ -1,7 +1,6 @@
 # worker/worker/consumer.py
 import asyncio
 import json
-import socket
 import time
 import uuid
 from datetime import datetime, timezone
@@ -28,8 +27,10 @@ from worker.policy_exclusions import excluded as excluded_by_policy
 from worker.malware_feed import learn_from_event
 from worker import behavior, lateral, phishing
 
+from worker.instance import replica_name
+
 log = structlog.get_logger()
-CONSUMER_NAME = f"worker-{socket.gethostname()}"
+CONSUMER_NAME = f"worker-{replica_name()}"
 
 logs_ingested   = Counter("siem_logs_ingested_total", "Total logs ingested")
 events_decoded  = Counter("siem_events_decoded_total", "Total events decoded")

@@ -82,6 +82,26 @@ jobs:
             --deselect worker/tests/test_rag.py::test_embed_text_returns_384_dimensions \
             --deselect worker/tests/test_rag.py::test_embed_text_different_inputs_differ
 
+  installer-tests:
+    name: Installer tests (docker + native)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install installer dependencies
+        run: pip install -r installer/requirements.txt pytest pytest-asyncio
+
+      - name: Shellcheck the installer scripts
+        run: shellcheck -S warning installer/adsiem installer/native/install.sh
+
+      - name: Run installer tests
+        run: PYTHONPATH=installer pytest tests/installer
+
   go-tests:
     name: Go agent tests
     runs-on: ubuntu-latest

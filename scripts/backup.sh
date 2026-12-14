@@ -18,8 +18,9 @@
 # Restore: docs/operations/backup-restore.md
 set -eu
 
-DUMPS=/backups/postgres
-SNAPSHOTS=/backups/elasticsearch
+BACKUP_ROOT="${BACKUP_ROOT:-/backups}"  # native installs: /var/lib/adsiem/backups
+DUMPS="$BACKUP_ROOT/postgres"
+SNAPSHOTS="$BACKUP_ROOT/elasticsearch"
 INTERVAL_HOURS="${BACKUP_INTERVAL_HOURS:-24}"
 KEEP="${BACKUP_KEEP:-14}"
 START_DELAY="${BACKUP_START_DELAY_SECONDS:-900}"
@@ -27,7 +28,7 @@ START_DELAY="${BACKUP_START_DELAY_SECONDS:-900}"
 MIGRATION_LOCK_KEY=727501001
 
 mkdir -p "$DUMPS" "$SNAPSHOTS"
-chown 1000:0 "$SNAPSHOTS"
+chown "${ES_SNAPSHOT_OWNER:-1000:0}" "$SNAPSHOTS"  # native: elasticsearch:elasticsearch
 chmod 0770 "$SNAPSHOTS"
 
 # BACKUP_KEEP from the environment is the fallback; the UI setting (backup_keep) wins

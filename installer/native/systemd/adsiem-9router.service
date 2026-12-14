@@ -1,0 +1,24 @@
+# LLM router for the AI analyst (opt-in: install.sh --with-9router).
+# npm installs it under /opt/adsiem/node; the unit runs its bundled Next.js
+# server directly (the 9router CLI detaches, opens a browser and self-updates,
+# none of which suits a service). Re-run the installer to update it.
+[Unit]
+Description=ADSIEM 9router (LLM router)
+PartOf=adsiem.target
+After=network-online.target
+
+[Service]
+User=adsiem
+Group=adsiem
+EnvironmentFile=/etc/adsiem/adsiem.env
+Environment=HOME=/var/lib/adsiem/9router DATA_DIR=/var/lib/adsiem/9router/data PORT=20128 HOSTNAME=127.0.0.1 REQUIRE_API_KEY=false NODE_ENV=production
+WorkingDirectory=/opt/adsiem/node/lib/node_modules/9router/app
+ExecStart=/bin/sh -c 'JWT_SECRET="$${NINEROUTER_JWT_SECRET}" INITIAL_PASSWORD="$${NINEROUTER_INITIAL_PASSWORD}" API_KEY_SECRET="$${NINEROUTER_API_KEY_SECRET}" exec /opt/adsiem/node/bin/node --max-old-space-size=512 "$$(test -f custom-server.js && echo custom-server.js || echo server.js)"'
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=adsiem.target

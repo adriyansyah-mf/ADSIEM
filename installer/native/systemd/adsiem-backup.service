@@ -1,0 +1,19 @@
+# Scheduled pg_dump into /var/lib/adsiem/backups/postgres (scripts/backup.sh),
+# plus ownership of the Elasticsearch snapshot directory. Data node only.
+[Unit]
+Description=ADSIEM Postgres backups
+PartOf=adsiem.target
+After=postgresql.service postgresql-16.service
+
+[Service]
+EnvironmentFile=/etc/adsiem/adsiem.env
+Environment=BACKUP_ROOT=/var/lib/adsiem/backups ES_SNAPSHOT_OWNER=elasticsearch:elasticsearch PGHOST=127.0.0.1
+# PGDG RPMs keep pg_dump/psql/pg_isready in /usr/pgsql-16/bin; Debian has them in /usr/bin
+Environment=PATH=/usr/pgsql-16/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WorkingDirectory=/opt/adsiem/app/worker
+ExecStart=/bin/sh -c 'PGUSER="$${POSTGRES_USER:-soc}" PGDATABASE="$${POSTGRES_DB:-soc_platform}" PGPASSWORD="$${POSTGRES_PASSWORD}" exec sh /opt/adsiem/app/scripts/backup.sh'
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=adsiem.target

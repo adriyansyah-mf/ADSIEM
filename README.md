@@ -533,7 +533,9 @@ indicator.
 
 **Server host:**
 - Linux x86_64 (tested on Debian/Kali; anything Docker-supported works)
-- Docker Engine 24+ and the Docker Compose plugin (`docker compose`, not the old `docker-compose`)
+- Docker Engine 24+ and the Docker Compose plugin (`docker compose`, not the old `docker-compose`),
+  or no Docker at all with the native install (Debian/Ubuntu/RHEL family, systemd units:
+  [docs/operations/native-install.md](docs/operations/native-install.md))
 - 4 vCPU / 8 GB RAM minimum (Elasticsearch + Postgres + 2× server-api + 2× worker); more for real traffic volumes
 - Ports 80/443 free (nginx), plus 514 UDP/TCP for agentless syslog (configurable with `SYSLOG_PORT`)
 
@@ -565,6 +567,10 @@ indicator.
 | `geoip-init` | One-shot: downloads the GeoIP database | — |
 
 ## Server Installation
+
+> **Without Docker:** `sudo installer/native/install.sh --server-name <server-ip>` installs the
+> same stack as systemd units (PostgreSQL, Redis, Elasticsearch and nginx from the distro and
+> vendor repositories). Single node and multi-node: [docs/operations/native-install.md](docs/operations/native-install.md).
 
 ```bash
 git clone <repo>

@@ -22,10 +22,12 @@
       - (ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first | default(0)) / 1073741824 >= min_disk_gb | int
     fail_msg: "Needs {{ min_cpu }} CPU, {{ min_ram_mb }} MB RAM, {{ min_disk_gb }} GB free on /"
 
+# runtime native (no Docker): installer/native/install.sh installs what each node needs.
 - name: Docker is installed
   ansible.builtin.command: docker version --format '{{ '{{' }}.Server.Version{{ '}}' }}'
   register: docker_ver
   changed_when: false
+  when: runtime | default('docker') == 'docker'
 
 # Compose 2.21 or later: earlier releases print a JSON array from `ps --format json`, not NDJSON.
 - name: Docker Compose v2
@@ -33,6 +35,15 @@
   register: compose_ver
   changed_when: false
   failed_when: compose_ver.rc != 0 or compose_ver.stdout | trim is version('2.21', '<')
+  when: runtime | default('docker') == 'docker'
+
+- name: Native runtime needs systemd and x86_64
+  ansible.builtin.assert:
+    that:
+      - ansible_service_mgr == 'systemd'
+      - ansible_architecture == 'x86_64'
+    fail_msg: "runtime native needs systemd on x86_64 ({{ ansible_service_mgr }}, {{ ansible_architecture }})"
+  when: runtime | default('docker') == 'native'
 
 - name: Read vm.max_map_count
   ansible.builtin.command: sysctl -n vm.max_map_count
@@ -64,7 +75,8 @@
     fail_msg: "NTP is not synchronized on {{ inventory_hostname }} (install systemd-timesyncd or chrony and wait for sync)"
 
 - name: Is this a re-run (project already deployed)
-  ansible.builtin.stat: {path: /opt/adsiem/docker-compose.yml}
+  ansible.builtin.stat:
+    path: "{{ '/etc/adsiem/adsiem.env' if runtime | default('docker') == 'native' else '/opt/adsiem/docker-compose.yml' }}"
   register: deployed
 
 # app_ports: the inventory's ports.http and ports.https (default 80 and 443)

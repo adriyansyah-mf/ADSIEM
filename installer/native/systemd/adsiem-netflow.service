@@ -1,0 +1,25 @@
+# NetFlow v5/v9 (NETFLOW_HOST_PORT, 2055/udp) and IPFIX (IPFIX_HOST_PORT, 4739/udp).
+[Unit]
+Description=ADSIEM NetFlow / IPFIX collector
+PartOf=adsiem.target
+After=network-online.target adsiem-server-api.service
+
+[Service]
+User=adsiem
+Group=adsiem
+EnvironmentFile=/etc/adsiem/adsiem.env
+EnvironmentFile=-/etc/adsiem/worker.env
+Environment=HOME=/var/lib/adsiem PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/adsiem/app/worker
+ExecStart=/bin/sh -c 'NETFLOW_PORT="$${NETFLOW_HOST_PORT:-2055}" IPFIX_PORT="$${IPFIX_HOST_PORT:-4739}" exec /opt/adsiem/venv/worker/bin/python -m worker.netflow.collector'
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=adsiem.target

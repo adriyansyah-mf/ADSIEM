@@ -1,0 +1,21 @@
+# Archive object store on the scale data node (unless inventory archive.s3 is set).
+[Unit]
+Description=ADSIEM MinIO (archive store)
+PartOf=adsiem.target
+After=network-online.target
+
+[Service]
+User=minio
+Group=minio
+EnvironmentFile=/etc/adsiem/adsiem.env
+ExecStart=/bin/sh -c 'MINIO_SERVER_URL="https://$${DATA_HOST}:9000" exec /opt/adsiem/bin/minio server /var/lib/adsiem/minio --certs-dir /etc/adsiem/minio-certs --address :9000 --console-address 127.0.0.1:9001'
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=adsiem.target

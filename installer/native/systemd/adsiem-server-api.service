@@ -1,0 +1,26 @@
+# REST API, agent ingest, WebSocket/SSE. Applies schema migrations at startup.
+# API_WORKERS (adsiem.env) replaces the 2 server-api replicas of the Docker stack.
+[Unit]
+Description=ADSIEM server-api
+PartOf=adsiem.target
+After=network-online.target postgresql.service postgresql-16.service redis.service redis-server.service elasticsearch.service
+
+[Service]
+User=adsiem
+Group=adsiem
+EnvironmentFile=/etc/adsiem/adsiem.env
+EnvironmentFile=-/etc/adsiem/server-api.env
+Environment=HOME=/var/lib/adsiem PYTHONPATH=/opt/adsiem/app/worker PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/adsiem/app/server-api
+ExecStart=/opt/adsiem/venv/server-api/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers ${API_WORKERS}
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=adsiem.target

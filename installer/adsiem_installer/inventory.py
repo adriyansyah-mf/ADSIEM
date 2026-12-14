@@ -11,6 +11,9 @@ import yaml
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 ROLES = frozenset({"data", "app"})
 SUPPORTED_TOPOLOGIES = ("single", "scale")
+# docker: compose projects (default). native: systemd units on the host, no Docker
+# (installer/native/install.sh, docs/operations/native-install.md).
+RUNTIMES = ("docker", "native")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
 _HOSTNAME_RE = re.compile(
@@ -31,6 +34,7 @@ class Node:
 class Inventory:
     topology: Literal["single", "scale"]
     nodes: list[Node]
+    runtime: str = "docker"
     domain: str | None = None
     vip: str | None = None
     ssh_user: str | None = None
@@ -107,6 +111,7 @@ def load_inventory(path: str) -> Inventory:
     return Inventory(
         topology=topology,
         nodes=nodes,
+        runtime="docker" if raw.get("runtime") is None else str(raw.get("runtime")),
         domain=raw.get("domain"),
         vip=vip,
         ssh_user=raw.get("ssh_user"),
@@ -184,6 +189,8 @@ def validate(inv: Inventory) -> list[str]:
     if inv.topology not in SUPPORTED_TOPOLOGIES:
         return errors + [f"unknown topology {inv.topology!r} (expected single or scale)"]
 
+    if inv.runtime not in RUNTIMES:
+        errors.append(f"unknown runtime {inv.runtime!r} (expected docker or native)")
     if inv.ssh_user is not None and not (isinstance(inv.ssh_user, str) and NAME_RE.fullmatch(inv.ssh_user)):
         errors.append(f"ssh_user {inv.ssh_user!r} must match [a-z0-9][a-z0-9-]*")
     if inv.ssh_key is not None and not (
@@ -236,6 +243,7 @@ def add_app_node(inv: Inventory, name: str, address: str,
         raise ValueError(f"duplicate node name {name}")
     new = Inventory(
         topology=inv.topology,
+        runtime=inv.runtime,
         nodes=[*inv.nodes, Node(name=name, address=address, roles=frozenset({"app"}), ssh_port=ssh_port)],
         domain=inv.domain, vip=inv.vip, ssh_user=inv.ssh_user, ssh_key=inv.ssh_key,
         storage=dict(inv.storage), archive_s3=dict(inv.archive_s3), ports=dict(inv.ports),

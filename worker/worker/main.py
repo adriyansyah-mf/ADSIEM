@@ -14,6 +14,7 @@ from worker.database import AsyncSessionLocal, engine
 from worker.decoder_engine import DecoderEngine
 from worker.redis_client import get_redis
 from worker.control import control_loop
+from worker.instance import health_host, health_port
 from worker.loop_modes import MODES
 from worker.singleton import run_singleton
 from worker.seeder import seed_if_empty
@@ -150,9 +151,10 @@ async def health_probe_loop():
 
 
 def start_health_server():
-    server = HTTPServer(("0.0.0.0", 8001), HealthHandler)
+    port = health_port()
+    server = HTTPServer((health_host(), port), HealthHandler)
     Thread(target=server.serve_forever, daemon=True).start()
-    log.info("health_server_started", port=8001)
+    log.info("health_server_started", port=port)
 
 async def main():
     log.info("worker_starting")

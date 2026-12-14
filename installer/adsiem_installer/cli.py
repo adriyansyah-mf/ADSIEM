@@ -18,11 +18,15 @@ import yaml
 from .bundle import BundleError, verify_manifest
 from .inventory import Inventory, add_app_node, load_inventory, validate
 from .render import render
+from .render_native import render_native
 from .secrets import ensure_vault
 
 ANSIBLE_DIR = Path(__file__).resolve().parents[1] / "ansible"
 PLAYBOOKS = {"preflight": "preflight.yml", "install": "site.yml", "status": "status.yml",
              "upgrade": "upgrade.yml"}
+# runtime native: systemd units on the hosts (installer/native/install.sh), no images
+NATIVE_PLAYBOOKS = {"preflight": "preflight.yml", "install": "site-native.yml",
+                    "status": "status-native.yml", "upgrade": "site-native.yml"}
 NOT_IMPLEMENTED = ()
 
 
@@ -99,6 +103,10 @@ def _record_bundle_tag(path: str, tag: str) -> None:
 
 def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None) -> int:
     inv = _load_valid(args.inventory)
+    if inv.runtime == "native":
+        return _run_native_playbook(name, args, inv, limit)
+    if name == "upgrade" and not getattr(args, "bundle", None):
+        raise ValueError("upgrade needs <bundle-dir> (runtime docker)")
     if name == "upgrade" and inv.topology != "scale":
         raise ValueError("upgrade needs topology scale")
     if name == "install" and limit is None:
@@ -136,6 +144,44 @@ def _run_playbook(name: str, args: argparse.Namespace, limit: str | None = None)
     return rc
 
 
+def _run_native_playbook(name: str, args: argparse.Namespace, inv: Inventory,
+                         limit: str | None) -> int:
+    """runtime native: the same inventory and vault, systemd instead of compose.
+    install and upgrade are one idempotent playbook (no bundle: packages come from the
+    distro and vendor repositories)."""
+    if inv.topology == "single" and name in ("install", "upgrade"):
+        raise ValueError("a single native node is installed on the host itself: "
+                         "sudo installer/native/install.sh (./adsiem install does this)")
+    if getattr(args, "bundle", None):
+        raise ValueError("offline bundles are for runtime docker; a native install uses package repositories")
+    if name in ("install", "upgrade"):
+        ensure_vault(Path(args.vault), inv)  # missing secrets and certificates only; never rotates
+    extra = {"inventory_file": str(Path(args.inventory).resolve()),
+             "vault_dir": str(Path(args.vault).resolve()),
+             "app_ports": [inv.ports["http"], inv.ports["https"]],
+             "runtime": "native",
+             # the controller's checkout is what every node installs
+             "source_dir": str(ANSIBLE_DIR.parents[1])}
+    if inv.archive_s3:
+        extra["archive_s3_external"] = True
+        extra["archive_s3_ca"] = bool(inv.archive_s3.get("ca_file"))
+    for key in ("with_9router", "workers", "api_workers"):
+        val = getattr(args, key, None)
+        if val not in (None, False):
+            extra[key] = val
+    with tempfile.TemporaryDirectory() as tmp:
+        hosts = Path(tmp) / "hosts.yml"
+        hosts.write_text(yaml.safe_dump(_ansible_inventory(inv)), encoding="utf-8")
+        argv = ["ansible-playbook", "-i", str(hosts), "-e", json.dumps(extra),
+                str(ANSIBLE_DIR / NATIVE_PLAYBOOKS[name])]
+        if limit:
+            argv[1:1] = ["--limit", limit]
+        if os.environ.get("ADSIEM_ASK_BECOME"):
+            argv.insert(1, "--ask-become-pass")
+        env = {**os.environ, "PYTHONPATH": str(ANSIBLE_DIR.parent)}
+        return subprocess.call(argv, cwd=ANSIBLE_DIR, env=env)
+
+
 def write_node(path: str, name: str, address: str, roles=("app",),
                ssh_port: int | None = None) -> Inventory:
     """Add an app node to the inventory file atomically (temp file in the same dir, then rename)."""
@@ -166,6 +212,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--out", required=True)
     sp.add_argument("--bundle")
     sp.add_argument("--bundle-tag")
+    sp = sub.add_parser("render-native")
+    common(sp, vault=False)
+    sp.add_argument("--out", required=True)
     sp = sub.add_parser("init-vault")
     common(sp)
     for name in PLAYBOOKS:
@@ -173,8 +222,13 @@ def main(argv: list[str] | None = None) -> int:
         common(sp)
         if name == "install":
             sp.add_argument("--bundle")
+        if name in ("install", "upgrade"):
+            # runtime native only; passed through to installer/native/install.sh
+            sp.add_argument("--with-9router", action="store_true", help="native: also install 9router")
+            sp.add_argument("--workers", type=int, help="native: worker processes per app node (1-9)")
+            sp.add_argument("--api-workers", type=int, help="native: uvicorn workers per app node")
         if name == "upgrade":
-            sp.add_argument("bundle")
+            sp.add_argument("bundle", nargs="?", help="bundle directory (runtime docker)")
             sp.add_argument("--restart-data", action="store_true",
                             help="also recreate data stores whose image changed")
     sp = sub.add_parser("add-node")
@@ -210,6 +264,12 @@ def main(argv: list[str] | None = None) -> int:
             return rc
         if args.cmd == "validate":
             _load_valid(args.inventory)
+            return 0
+        if args.cmd == "render-native":
+            out = Path(args.out)
+            if out.is_dir() and any(out.iterdir()):
+                raise ValueError(f"--out {args.out} is not empty")
+            render_native(_load_valid(args.inventory), out)
             return 0
         if args.cmd == "init-vault":
             ensure_vault(Path(args.vault), _load_valid(args.inventory))

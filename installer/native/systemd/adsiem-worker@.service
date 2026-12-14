@@ -1,0 +1,27 @@
+# Pipeline worker; one instance per replica (adsiem-worker@1, @2, ...).
+# WORKER_INSTANCE keeps the Redis consumer name unique on this host and the
+# health server moves to 1800<i> (instance 1: 18001). Instances 1-9.
+[Unit]
+Description=ADSIEM worker %i
+PartOf=adsiem.target
+After=network-online.target adsiem-server-api.service
+
+[Service]
+User=adsiem
+Group=adsiem
+EnvironmentFile=/etc/adsiem/adsiem.env
+EnvironmentFile=-/etc/adsiem/worker.env
+Environment=HOME=/var/lib/adsiem PYTHONDONTWRITEBYTECODE=1 WORKER_INSTANCE=%i WORKER_HEALTH_PORT=1800%i WORKER_HEALTH_HOST=127.0.0.1
+WorkingDirectory=/opt/adsiem/app/worker
+ExecStart=/opt/adsiem/venv/worker/bin/python -m worker.main
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=adsiem.target

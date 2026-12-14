@@ -1,0 +1,17 @@
+---
+- name: Unit states
+  ansible.builtin.command:
+    argv: [systemctl, list-units, --all, --no-pager, --plain, --no-legend,
+           "adsiem*", "postgresql*", "redis*", "elasticsearch*", "nginx*"]
+  register: units
+  changed_when: false
+
+- name: Service health on {{ inventory_hostname }}
+  ansible.builtin.debug:
+    msg: "{{ units.stdout_lines }}"
+
+- name: Dashboard address
+  ansible.builtin.debug:
+    msg: "Dashboard: https://{{ domain | default(hostvars[groups['app'][0]].ansible_host) }}"
+  run_once: true
+  when: groups['app'] | default([]) | length > 0
