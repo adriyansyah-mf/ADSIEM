@@ -85,6 +85,12 @@ type Settings struct {
 	// prevention block rules: off, audit or enforce; empty (a server from
 	// before it) is off.
 	AppControl string `json:"app_control"`
+	// ExploitProtection: the OS's own exploit mitigations
+	// (internal/exploitguard): off, audit or enforce; empty (a server from
+	// before it) is off. ExploitProtectionApps: more Windows programs (file
+	// names) for the per-program mitigations.
+	ExploitProtection     string   `json:"exploit_protection"`
+	ExploitProtectionApps []string `json:"exploit_protection_apps"`
 	// LateralMovement: the remote administration ports (internal/lateral):
 	// off, audit (report inbound connections from outside LateralAllow) or
 	// block (drop them; needs LateralAllow); empty (a server from before

@@ -1,0 +1,30 @@
+# Microsoft-Windows-Security-Mitigations/KernelMode and /UserMode: what
+# Windows Exploit Protection stopped (even event IDs) or would have stopped
+# in audit (odd IDs). The agent reads these channels while the group policy
+# exploit_protection is on (agent/internal/exploitguard).
+# Input: the Windows agent's EventID=... key=value line (agent/internal/winevent).
+name: windows_mitigation
+log_type: windows_mitigation
+type: kv
+priority: 85
+enabled: true
+match: EventID=
+fields:
+  EventID: EventID
+  winlog.event_id: EventID
+  winlog.channel: Channel
+  winlog.provider_name: Provider
+  host.hostname: Computer
+  winlog.record_id: RecordID
+  process.executable: ProcessPath
+  process.command_line: ProcessCommandLine
+  process.pid: ProcessId
+  mitigation.child.executable: ChildImagePathName
+  mitigation.child.command_line: ChildCommandLine
+  mitigation.module: ModuleFullPath
+  mitigation.api: APIName
+  mitigation.hooked_api: HookedAPI
+  mitigation.return_module: ReturnAddressModuleFullPath
+static_fields:
+  event.category: intrusion_detection
+  event.action: exploit_mitigation

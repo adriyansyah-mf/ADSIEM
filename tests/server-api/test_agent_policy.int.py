@@ -86,6 +86,16 @@ def test_validation():
     assert p.ioa == "off" and p.exclusions[0].scopes == ["ioa"]
 
 
+def test_exploit_protection_validation():
+    p = agent_policy.PolicySettings.model_validate({})
+    assert p.exploit_protection == "off" and p.exploit_protection_apps == []
+    p = agent_policy.PolicySettings.model_validate({"exploit_protection": "enforce",
+                                                    "exploit_protection_apps": [" Notepad++.EXE ", "notepad++.exe", ""]})
+    assert p.exploit_protection == "enforce" and p.exploit_protection_apps == ["notepad++.exe"]
+    for bad in ({"exploit_protection": "block"}, {"exploit_protection_apps": [r"C:\Tools\x.exe"]},
+                {"exploit_protection_apps": ["x.dll"]}):
+        with pytest.raises(ValidationError):
+            agent_policy.PolicySettings.model_validate(bad)
 def test_lateral_movement_validation():
     p = agent_policy.PolicySettings.model_validate({})
     assert p.lateral_movement == "off" and p.lateral_allow == [] and p.lateral_ports == []

@@ -13,6 +13,11 @@ def test_agent_script_run_is_recognised():
     assert is_agent_script_run({"ParentImage": r"C:\Program Files\SIEMAgent\siem-agent.exe", "CommandLine": RUN})
 
 
+def test_exploit_protection_script_run_is_recognised():
+    run = RUN.replace("\\appcontrol\\", "\\exploitguard\\")
+    assert is_agent_script_run({"ParentImage": r"C:\Program Files\SIEMAgent\siem-agent.exe", "CommandLine": run})
+
+
 def test_process_name_only_parent_is_recognised():
     assert is_agent_script_run({"process.parent.name": "siem-agent.exe", "process.command_line": RUN})
 

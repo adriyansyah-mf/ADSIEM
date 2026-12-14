@@ -189,6 +189,7 @@ evidence yang durable menjaga deteksi tetap ada walaupun agen crash atau host re
 | Pemantauan akses credential store | ✓ fanotify | — | `internal/credwatch` |
 | Scan kompromi developer/proyek | ✓ | ✓ | `internal/projscan` |
 | File Integrity Monitoring | ✓ SHA-256, dengan debounce | ✓ | `internal/fim` |
+| Exploit protection (`off` / `audit` / `enforce`): mitigasi bawaan OS, dikembalikan saat off ([runbook](docs/operations/exploit-protection.md)) | hardening sysctl kernel (ptrace scope, kptr/dmesg restrict, BPF unprivileged, protected links, ...) | Exploit Protection (DEP, SEHOP, ASLR, CFG, blokir image-load; EAF/IAF/ROP tetap audit) untuk Office, PDF reader, Java, archiver; event mitigasi | `internal/exploitguard` |
 | Pencegahan eksekusi | Sebelum exec (BPF LSM + fanotify) | Terminate setelah exec untuk block rule, plus **App Control (WDAC)** mode `audit` atau `enforce` untuk memblokir sebelum program jalan | `internal/prevent`, `appcontrol` |
 | Isolasi host, blok IP, rule firewall | nftables (pengaman anti-lockout, kedaluwarsa; isolasi lepas sendiri setelah offline selama waktu tertentu) | netsh | `internal/firewall` |
 | Kontrol USB storage (`off` / `audit` / `block`, allow list per vendor:product atau serial) | otorisasi USB kernel lewat uevent netlink | pemantauan SetupAPI, perangkat yang diblokir di-eject | `internal/usbguard` |
@@ -1297,7 +1298,7 @@ Runbook ada di [`docs/operations/`](docs/operations/) (berbahasa Inggris):
 |---|---|
 | Deteksi | `ioa`, `yara`, `static-ml`, `malware-hashes`, `ad-detections`, `ot-ics-detection`, `retro-hunt`, `detection-benchmark`, `policies`, `alert-statuses` |
 | Analitik perilaku | `behavior-baselines`, `entity-risk`, `lateral-movement` |
-| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `persistence-guard`, `app-control`, `usb-control`, `lateral-movement-blocking`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
+| Proteksi endpoint | `anti-ransomware`, `exec-prevention`, `persistence-guard`, `exploit-protection`, `app-control`, `usb-control`, `lateral-movement-blocking`, `ip-ioc-blocking`, `script-scan`, `file-scan`, `memory-scan`, `process-tree`, `host-isolation`, `web-protection` |
 | AI | `ai-guardrails`, `ai-skills`, `ai-triage-retry` |
 | Ingest dan agen | `agent-config-recommended`, `syslog-ingest`, `linux-sensor`, `windows-sensor`, `agent-self-update`, `agent-tamper` |
 | Evidence agen | `agent-evidence-recovery`, `agent-evidence-validation`, `agent-evidence-progress` |

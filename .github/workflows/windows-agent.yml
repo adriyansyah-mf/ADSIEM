@@ -94,6 +94,17 @@ jobs:
           $env:APPCONTROL_E2E = '1'
           go test ./agent/internal/appcontrol -run 'TestAppControlEnforcesAPathRule|TestAppControlEnforcesAPublisherRule' -count=1 -v
 
+      # Exploit Protection on the disposable runner: the real
+      # Set-ProcessMitigation sets audit then enforce mitigations for a dummy
+      # program in IFEO, Get-ProcessMitigation reads them back, off removes them.
+      - name: Exploit Protection end-to-end
+        shell: pwsh
+        run: |
+          go test ./agent/internal/exploitguard -count=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:EXPLOITGUARD_E2E = '1'
+          go test ./agent/internal/exploitguard -run TestExploitProtectionEndToEnd -count=1 -v
+
       # DNS sinkhole through NRPT and the DNS Client: a subdomain of the routed
       # domain resolves to the sink, other names as before, off removes the rule.
       - name: DNS sinkhole end-to-end

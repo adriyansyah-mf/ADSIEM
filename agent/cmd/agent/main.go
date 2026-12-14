@@ -430,6 +430,7 @@ func run(configPath string, stop <-chan struct{}) {
 	// Live-response flows: long-polls the server and runs artifact plugins
 	flowCtx, stopFlows := context.WithCancel(context.Background())
 	defer stopFlows()
+	startExploitGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 
 	// Persistence guard (internal/persist): new Run keys, services, tasks and
 	// startup files on Windows, cron entries, units, init scripts, profiles,

@@ -1,0 +1,40 @@
+title: Exploit Mitigation Blocked A Program
+id: rule-windows-mitigation-blocked
+description: >-
+  Windows Exploit Protection stopped something in process.executable: code
+  generated at run time, a child process, an image from a share or a
+  low-integrity folder, an Export or Import Address Table read, a
+  return-oriented call (ROP), a shadow stack mismatch. Outside a known
+  incompatibility, that is an exploit attempt in the program that opened a
+  document or page: find the file it had open, and check the host for what
+  ran before. mitigation.api, mitigation.module and mitigation.child say
+  what was stopped.
+logsource:
+  product: windows
+  service: mitigation
+detection:
+  selection:
+    EventID:
+      - 2
+      - 4
+      - 6
+      - 8
+      - 10
+      - 12
+      - 14
+      - 16
+      - 18
+      - 20
+      - 22
+      - 24
+      - 26
+      - 28
+      - 30
+      - 32
+      - 34
+      - 36
+  condition: selection
+level: high
+tags:
+  - attack.execution
+  - attack.t1203
