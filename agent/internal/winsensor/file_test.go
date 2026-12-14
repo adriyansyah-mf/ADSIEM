@@ -127,6 +127,23 @@ func TestImageAndDriverLoads(t *testing.T) {
 	}
 }
 
+// OnDriver (the vulnerable driver check) gets each newly loaded driver once,
+// as the line reports it; DLL loads never reach it.
+func TestOnDriverSeesDriverLoads(t *testing.T) {
+	tr, _ := newTestTracker()
+	var seen []string
+	tr.onDriver = func(path string) { seen = append(seen, path) }
+	load := func(pid, name string) {
+		tr.image(&etw.Event{ID: imageLoadEvent, PID: 5, Props: []etw.Property{{Name: "ProcessID", Value: pid}, {Name: "ImageName", Value: name}}})
+	}
+	load("4", vol+`\Temp\RTCore64.sys`)
+	load("4", vol+`\Temp\RTCore64.sys`) // deduplicated like the line
+	load("6796", vol+`\Users\a\evil.dll`)
+	if len(seen) != 1 || seen[0] != `C:\Temp\RTCore64.sys` {
+		t.Fatalf("onDriver saw %v", seen)
+	}
+}
+
 // OnFile (the anti-ransomware feed) sees every event, past the line budget.
 func TestOnFileSeesEveryEvent(t *testing.T) {
 	tr, _ := newTestTracker()

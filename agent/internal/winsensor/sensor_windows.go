@@ -134,6 +134,7 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 	j.onCommand = opts.OnCommandLine
 	files := newFileTracker(j, uint32(windows.GetCurrentProcessId()), longPathName)
 	files.onFile = opts.OnFile
+	files.onDriver = opts.OnDriver
 	access := newAccessTracker(j, uint32(windows.GetCurrentProcessId()))
 	s.onScript = opts.OnScript
 	go s.run(j, files, access, buf)
