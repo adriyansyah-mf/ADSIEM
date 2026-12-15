@@ -12,10 +12,6 @@ import { useAuthStore } from '@/stores/auth'
 // server's REFRESH_TOKEN_EXPIRE_DAYS; off, the session ends with the browser.
 const REMEMBER_DAYS = 7
 
-// Demo deployment: the account shown on the sign-in page.
-const DEMO_USER = 'admin'
-const DEMO_PASSWORD = 'admin123'
-
 interface Health { status: 'ok' | 'degraded'; postgres: string; redis: string; elasticsearch: string; uptime_seconds: number }
 type HealthState = { kind: 'loading' } | { kind: 'down' } | { kind: 'ok'; data: Health }
 const SERVICE_LABEL: Readonly<Record<string, string>> = { postgres: 'database', redis: 'queue', elasticsearch: 'search' }
@@ -98,12 +94,6 @@ export default function LoginPage() {
     } finally {
       setLoading(false)
     }
-  }
-
-  const useDemo = () => {
-    setUsername(DEMO_USER)
-    setPassword(DEMO_PASSWORD)
-    setError('')
   }
 
   const backToPassword = () => {
@@ -190,17 +180,6 @@ export default function LoginPage() {
               <p className="login-hint"><Info size={14} aria-hidden="true" />If two-step verification is on for your account, a code from your authenticator app is asked next.</p>
             )}
           </form>
-
-          {!mfaRequired && (
-            <div className="login-demo" role="note" aria-label="Demo access">
-              <Info size={16} aria-hidden="true" />
-              <div className="login-demo__body">
-                <strong>Demo access</strong>
-                <span>Username <code>{DEMO_USER}</code> · Password <code>{DEMO_PASSWORD}</code></span>
-              </div>
-              <button type="button" onClick={useDemo} disabled={loading}>Use demo account</button>
-            </div>
-          )}
 
           <p className="login-access">Need access or a password reset? Ask your AD-SIEM administrator.</p>
         </div>
