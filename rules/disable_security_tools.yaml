@@ -29,3 +29,6 @@ level: high
 tags:
   - attack.defense_evasion
   - attack.t1562.001
+  - pci_dss.5.3.5
+  - iso27001.a.8.7
+  - nist.si-3

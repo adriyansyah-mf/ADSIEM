@@ -11,3 +11,6 @@ level: medium
 tags:
   - attack.persistence
   - attack.t1136.001
+  - pci_dss.10.2.1.5
+  - iso27001.a.5.18
+  - nist.ac-2

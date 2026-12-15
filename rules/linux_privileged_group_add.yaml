@@ -22,3 +22,6 @@ tags:
   - attack.persistence
   - attack.privilege_escalation
   - attack.t1098
+  - pci_dss.7.2.1
+  - iso27001.a.8.2
+  - nist.ac-6

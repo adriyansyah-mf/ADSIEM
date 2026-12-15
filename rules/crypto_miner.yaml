@@ -23,3 +23,6 @@ level: high
 tags:
   - attack.impact
   - attack.t1496
+  - pci_dss.5.2.1
+  - iso27001.a.8.7
+  - nist.si-3

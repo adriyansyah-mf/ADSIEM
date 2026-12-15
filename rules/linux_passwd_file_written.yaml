@@ -50,3 +50,6 @@ tags:
   - attack.persistence
   - attack.t1136.001
   - attack.t1098
+  - pci_dss.10.2.1.2
+  - iso27001.a.8.9
+  - nist.cm-6

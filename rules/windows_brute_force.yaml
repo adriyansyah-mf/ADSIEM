@@ -19,3 +19,6 @@ level: high
 tags:
   - attack.credential_access
   - attack.t1110.001
+  - pci_dss.8.3.4
+  - iso27001.a.8.5
+  - nist.ac-7
