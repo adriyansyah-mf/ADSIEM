@@ -200,7 +200,7 @@ function DocumentTable({ doc, onPivot }: { doc: Record<string, DocValue>; onPivo
 function Overview({ a, d, onPivot, wide }: { a: Alert; d?: AlertDetail; onPivot: (q: string) => void; wide?: boolean }) {
   const ctx = a.context ?? {}
   const data = d?.event?.data ?? {}
-  const complianceRows = Object.entries(d?.compliance ?? {}).map(([fw, c]) => [fw, Object.entries(c)] as const).filter(([, c]) => c.length > 0)
+  const complianceRows = Object.entries(d?.compliance ?? {}).map(([fw, c]) => [fw, Object.entries(c).sort(([a, ba], [b, bb]) => ba === bb ? a.localeCompare(b, undefined, { numeric: true }) : ba === 'explicit' ? -1 : 1)] as const).filter(([, c]) => c.length > 0)
   const keyFields = ['source.ip', 'user.name', 'user.target', 'http.request.method', 'url.path', 'http.response.status_code',
     'user_agent.original', 'event.action', 'process.command_line', 'process.name', 'destination.ip', 'destination.port']
     .filter(k => data[k] !== undefined && data[k] !== null && data[k] !== '')
@@ -303,7 +303,7 @@ function Overview({ a, d, onPivot, wide }: { a: Alert; d?: AlertDetail; onPivot:
                     {cid}
                   </Link>
                 ))}
-                {controls.length > 8 && <span className="cv-muted cv-small">+{controls.length - 8} more</span>}
+                {controls.length > 8 && <Link to={`/compliance?fw=${encodeURIComponent(fw)}`} className="cv-muted cv-small">+{controls.length - 8} more</Link>}
               </div>
             ))}
           </div>

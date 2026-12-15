@@ -1,3 +1,4 @@
+import re
 from app.core.compliance.mapping import (
     FRAMEWORKS,
     catalog,
@@ -72,3 +73,10 @@ def test_alert_detail_schema_has_compliance():
     from app.schemas.schemas import AlertDetailOut
 
     assert AlertDetailOut.model_fields["compliance"].default == {}
+
+
+def test_controls_for_alert_keys_sorted_naturally():
+    res = controls_for_alert([{"id": "T1110"}, {"id": "T1078"}], ["nist.ac-2", "nist.ac-10", "nist.ac-3"])
+    keys = list(res["nist_800_53"])
+    assert keys == sorted(keys, key=lambda c: [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", c) if p])
+    assert keys.index("AC-2") < keys.index("AC-10")

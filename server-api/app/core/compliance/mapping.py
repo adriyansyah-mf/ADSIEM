@@ -91,6 +91,10 @@ def derived_controls(techniques: list) -> dict[str, set[str]]:
     return out
 
 
+def _natural_key(cid: str) -> list:
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", cid) if p]
+
+
 def controls_for_alert(
     mitre_techniques: list | None, rule_tags: list[str] | None
 ) -> dict[str, dict[str, str]]:
@@ -100,5 +104,5 @@ def controls_for_alert(
     for fw in FRAMEWORKS:
         basis = {c: "derived" for c in derived[fw]}
         basis.update({c: "explicit" for c in explicit[fw]})
-        result[fw] = basis
+        result[fw] = {c: basis[c] for c in sorted(basis, key=_natural_key)}
     return result
