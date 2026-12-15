@@ -21,7 +21,7 @@
 - Every data file carries a `_meta` object with `source`, `version`, `license`, and `retrieved` (date).
 - Group scoping via `get_scoped_group` on every route, same as `mitre.py`.
 - No DB migration; no change under `worker/`.
-- Git: identity `-c user.name=adriyansyah-mf -c user.email=adriyansyahmf0@gmail.com`; commit messages end with `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`. Never put server IPs/hostnames in commits. Do not commit `.claude/settings.json` or `.claude/worktrees/`. Work on branch `feat/compliance-mapping` cut from `feature/siem-implementation`; first commit on it is the spec file.
+- Git: commit with the repo owner's identity; commit messages end with `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`. Never put server IPs/hostnames in commits. Do not commit `.claude/settings.json` or `.claude/worktrees/`. Work on branch `feat/compliance-mapping` cut from `feature/siem-implementation`; first commit on it is the spec file.
 
 ## Review Focus
 
