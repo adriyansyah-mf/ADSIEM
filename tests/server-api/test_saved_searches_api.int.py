@@ -246,3 +246,14 @@ async def test_dashboard_query_bar_filters_and_inline_widgets(env):
     assert (await env.api.post("/api/dashboards/widget-data", json=bad)).status_code == 422
     env.user = await env.person("rudi", group="red")
     assert (await env.api.post("/api/dashboards/widget-data", json=body)).status_code == 404
+
+
+async def test_columns_round_trip_and_are_validated(env):
+    saved = await _save(env, columns=["log_type", "decoded_fields.user.name"])
+    got = await env.api.get("/api/saved-searches")
+    row = next(s for s in got.json() if s["id"] == saved["id"])
+    assert row["columns"] == ["log_type", "decoded_fields.user.name"]
+    assert (await _save(env, name="no columns"))["columns"] is None
+
+    r = await env.api.post("/api/saved-searches", json={"name": "bad", "columns": ["_id"]})
+    assert r.status_code == 422

@@ -524,6 +524,9 @@ class RawLogOut(BaseModel):
     log_type: str | None
     raw_message: str
     received_at: datetime
+    decoded_fields: dict[str, Any] | None = None
+    decoder: str | None = None
+    location: str | None = None
     model_config = {"from_attributes": True}
 
 class EventOut(BaseModel):

@@ -1,17 +1,24 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
+import { RefreshCw, Search } from 'lucide-react'
 import { format } from 'date-fns'
-import QueryBuilder, { EMPTY_GROUP, isEmptyTree, type Group } from '@/components/QueryBuilder'
+import { decodeCols, decodeFilters, encodeCols, encodeFilters, flatten } from '@/lib/discoverState'
+import QueryBuilder, { EMPTY_GROUP, type Group } from '@/components/QueryBuilder'
+import { FieldSidebar } from '@/components/FieldSidebar'
+import FilterPills from '@/components/FilterPills'
+import { DocTable, type DocRow } from '@/components/DocTable'
+import { DocDetail } from '@/components/DocDetail'
 import { TelemetryDetails, type TelemetryRecord } from '@/components/TelemetryDetails'
 import { useCursorPagination } from '@/hooks/useCursorPagination'
 import { useTelemetryFacets, useTelemetryRecords, type TimeWindow } from '@/hooks/useTelemetryRecords'
 import { useAgents } from '@/hooks/useAgents'
+import { useSearchFields } from '@/hooks/useSearchFields'
+import { api } from '@/api/client'
 import SavedSearchBar from '@/components/SavedSearchBar'
 import QueryInput from '@/components/QueryInput'
 import AddToCaseDialog from '@/components/AddToCaseDialog'
 import { useAuthStore } from '@/stores/auth'
-import { CanvasHeader, CanvasPage, Empty, Meter } from '@/components/canvas/Canvas'
+import { CanvasHeader, CanvasPage, Empty } from '@/components/canvas/Canvas'
 
 type Kind = 'logs' | 'events'
 const FIELDS: Readonly<Record<Kind, string[]>> = {
@@ -34,25 +41,27 @@ const MODES = [
   { to: '/live-events', label: 'Live tail' },
 ]
 
-function quote(value: string) {
-  return /^[\w.:\\/-]+$/.test(value) ? value : `"${value.replace(/[\\"]/g, '\\$&')}"`
-}
-
 export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
   const [params, setParams] = useSearchParams()
   const search = params.get('q') ?? ''
   const range = RANGES.find(item => item.value === params.get('range')) ?? RANGES[3]
   const from = params.get('from')
   const to = params.get('to')
+  const filtersParam = params.get('filters')
+  const colsParam = params.get('cols')
   const [draft, setDraft] = useState(search)
   const [showBuilder, setShowBuilder] = useState(false)
-  const [tree, setTree] = useState<Group>(EMPTY_GROUP)
-  const [applied, setApplied] = useState<Group>(EMPTY_GROUP)
+  const [builderDraft, setBuilderDraft] = useState<Group>(EMPTY_GROUP)
   const [preferredPageSize, setPreferredPageSize] = useState(50)
   // The relative window is anchored when the query changes, so pages and the chart agree.
   const [anchor, setAnchor] = useState(() => Date.now())
   useEffect(() => { setDraft(search) }, [search])
-  const filterTree = isEmptyTree(applied) ? undefined : JSON.stringify(applied)
+
+  // Applied filters and columns live in the URL — a Discover view is a shareable link.
+  const defaultCols = useMemo(() => FIELDS[kind].slice(0, 2), [kind])
+  const applied = useMemo(() => decodeFilters(filtersParam), [filtersParam])
+  const cols = useMemo(() => decodeCols(colsParam, defaultCols), [colsParam, defaultCols])
+  const filterTree = encodeFilters(applied) ?? undefined
   const timeWindow: TimeWindow = useMemo(() => from
     ? { since: from, until: to ?? undefined }
     : { since: new Date(anchor - range.ms).toISOString() }, [from, to, anchor, range.ms])
@@ -66,12 +75,54 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
     return next
   })
   const runSearch = (value: string) => { setAnchor(Date.now()); patch({ q: value.trim() || null }) }
-  const addTerm = (field: string, value: string) => {
-    const term = `${field}:${quote(value)}`
-    const next = search.trim() ? `${search.trim()} AND ${term}` : term
-    setDraft(next)
-    runSearch(next)
+  const setFilters = (next: Group) => patch({ filters: encodeFilters(next) })
+  const setCols = (next: string[]) => patch({ cols: encodeCols(next) })
+
+  // A facet/column value click appends one condition to the top-level group.
+  const onFilter = (field: string, value: string, negate: boolean) =>
+    setFilters({ ...applied, children: [...applied.children, { field, operator: 'equals', value, negate }] })
+  const onExists = (field: string) =>
+    setFilters({ ...applied, children: [...applied.children, { field, operator: 'exists', value: '' }] })
+
+  const toggleColumn = (field: string) =>
+    setCols(cols.includes(field) ? cols.filter(c => c !== field) : [...cols, field])
+  const moveColumn = (field: string, direction: 'left' | 'right') => {
+    const i = cols.indexOf(field)
+    const j = direction === 'left' ? i - 1 : i + 1
+    if (i < 0 || j < 0 || j >= cols.length) return
+    const next = [...cols]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    setCols(next)
   }
+
+  // Query-bar autocomplete: field names until the token has ':', then values of that field.
+  const { data: searchFields = [] } = useSearchFields(kind)
+  const suggest = async (token: string): Promise<string[]> => {
+    const colon = token.indexOf(':')
+    if (colon < 0) {
+      const needle = token.replace(/^[-+]/, '').toLowerCase()
+      if (!needle) return []
+      const names = searchFields.map(f => f.name)
+      const starts = names.filter(n => n.toLowerCase().startsWith(needle))
+      const contains = names.filter(n => !n.toLowerCase().startsWith(needle) && n.toLowerCase().includes(needle))
+      return [...starts, ...contains].slice(0, 10).map(n => `${n}:`)
+    }
+    const lead = /^[-+]/.exec(token)?.[0] ?? ''
+    const field = token.slice(lead.length, colon)
+    const prefix = token.slice(colon + 1)
+    if (!searchFields.some(f => f.name === field && f.aggregatable)) return []
+    // Quotes, wildcards, escapes and comparison/range operators are not plain value text: skip rather than ask the server.
+    if (prefix.length > 64 || /["\\<>@&~#*?[\]{}()^!=]/.test(prefix)) return []
+    const response = await api.get(`/api/${kind}/suggest`, {
+      params: { field, prefix: prefix || undefined, search: search || undefined, filter_tree: filterTree, since: timeWindow.since, until: timeWindow.until },
+    })
+    const rows: { value: string }[] = Array.isArray(response.data) ? response.data : []
+    return rows.map(r => r.value).filter(Boolean)
+      .map(v => `${lead}${field}:${/^[A-Za-z0-9_.\-/]+$/.test(v) ? v : `"${v.replace(/(["\\])/g, '\\$1')}"`}`)
+  }
+
+  const toggleBuilder = () => { if (!showBuilder) setBuilderDraft(applied); setShowBuilder(value => !value) }
+
   const agents = useAgents(1, 500)
   const agentName = useMemo(() => {
     const map = new Map((agents.data?.items ?? []).map(agent => [agent.id, agent.hostname || agent.name]))
@@ -101,10 +152,11 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
         sub={kind === 'logs' ? 'Original messages from agents and syslog devices' : 'Decoded endpoint activity: process, network, logon and DNS events'}
         tabs={MODES}
         actions={<>
-          <SavedSearchBar kind={kind} query={search} filterTree={filterTree} onLoad={saved => {
-            setDraft(saved.query); runSearch(saved.query)
+          <SavedSearchBar kind={kind} query={search} filterTree={filterTree} columns={cols} onLoad={saved => {
+            setDraft(saved.query); setAnchor(Date.now())
             const loaded = (saved.filter_tree as Group | null) ?? EMPTY_GROUP
-            setTree(loaded); setApplied(loaded)
+            const savedCols = saved.columns && saved.columns.length ? saved.columns : defaultCols
+            patch({ q: saved.query.trim() || null, filters: encodeFilters(loaded), cols: encodeCols(savedCols) })
           }} />
           <Link className="cv-btn" to={ruleHref}>Save as rule</Link>
           <Link className="cv-btn" to="/dashboards">Add to dashboard</Link>
@@ -114,7 +166,7 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
           <label htmlFor="telemetry-query" className="sr-only">Query</label>
           <div className="cv-querybar__input">
             <Search size={16} aria-hidden="true" />
-            <QueryInput id="telemetry-query" value={draft} onChange={setDraft} spellCheck={false} autoComplete="off"
+            <QueryInput id="telemetry-query" value={draft} onChange={setDraft} suggest={suggest} spellCheck={false} autoComplete="off"
               placeholder={kind === 'logs' ? 'log_type:linux_auth AND raw_message:"Failed password"' : 'event_action:login_failed AND user_name:root'} />
           </div>
           <select className="cv-select cv-querybar__range" aria-label="Time range" value={from ? 'custom' : range.value}
@@ -124,50 +176,28 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
           </select>
           <button type="submit" className="cv-btn cv-btn--primary cv-querybar__go">Search</button>
         </form>
-        <div className="cv-filters" style={{ paddingBottom: 4 }}>
+        <div className="cv-filters" style={{ paddingBottom: 4, flexWrap: 'wrap' }}>
           <span className="cv-muted">Filters</span>
           {from && <span className="cv-filter">time = {rangeLabel}<button type="button" aria-label="Remove time zoom" onClick={() => patch({ from: null, to: null })}>×</button></span>}
-          {filterTree && <span className="cv-filter">{applied.children.length} advanced condition{applied.children.length === 1 ? '' : 's'} ({applied.logic})
-            <button type="button" aria-label="Remove advanced filters" onClick={() => { setTree(EMPTY_GROUP); setApplied(EMPTY_GROUP) }}>×</button></span>}
           {search && <span className="cv-filter">query<button type="button" aria-label="Clear query" onClick={() => { setDraft(''); runSearch('') }}>×</button></span>}
-          <button type="button" className="cv-filter cv-filter--add" aria-expanded={showBuilder} onClick={() => setShowBuilder(value => !value)}>+ Add filter</button>
+          <button type="button" className="cv-filter cv-filter--add" aria-expanded={showBuilder} onClick={toggleBuilder}>+ Add filter</button>
           <span className="cv-muted" style={{ marginLeft: 'auto' }}>Lucene: field:value, AND / OR / NOT, quoted phrases, wildcards</span>
         </div>
+        <FilterPills kind={kind} tree={applied} onChange={setFilters} />
         {showBuilder && (
-          <div className="cv-card" style={{ marginBottom: 12 }}>
-            <QueryBuilder node={tree} onChange={setTree} fields={FIELDS[kind]} />
+          <div className="cv-card" style={{ marginBottom: 12, marginTop: 8 }}>
+            <QueryBuilder node={builderDraft} onChange={setBuilderDraft} fields={FIELDS[kind]} />
             <div className="cv-row">
-              <button type="button" className="cv-btn cv-btn--primary" onClick={() => { setApplied(tree); setShowBuilder(false) }}>Apply filters</button>
-              <button type="button" className="cv-btn" onClick={() => { setTree(EMPTY_GROUP); setApplied(EMPTY_GROUP) }}>Reset</button>
+              <button type="button" className="cv-btn cv-btn--primary" onClick={() => { setFilters(builderDraft); setShowBuilder(false) }}>Apply filters</button>
+              <button type="button" className="cv-btn" onClick={() => { setBuilderDraft(EMPTY_GROUP); setFilters(EMPTY_GROUP) }}>Reset</button>
             </div>
           </div>
         )}
       </CanvasHeader>
 
       <div className="cv-split">
-        <aside className="cv-list cv-facets" aria-label="Fields">
-          {(facets.data?.facets ?? []).map(facet => {
-            const max = Math.max(1, ...facet.values.map(value => value.count))
-            return (
-              <div key={facet.field} className="cv-facet">
-                <h3>{facet.field}</h3>
-                {facet.values.length === 0 && <span className="cv-muted cv-small">No values</span>}
-                {facet.values.map(value => (
-                  <button key={value.value} type="button" className="cv-facet__value" title={`Add ${facet.field}:${value.value} to the query`}
-                    onClick={() => addTerm(facet.field, value.value)}>
-                    <span className="cv-row cv-row--between" style={{ width: '100%', flexWrap: 'nowrap' }}>
-                      <span className="cv-facet__label">{facet.field === 'agent_id' ? agentName(value.value) : value.value}</span>
-                      <span className="cv-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>{value.count.toLocaleString('en-US')}</span>
-                    </span>
-                    <Meter value={(value.count / max) * 100} />
-                  </button>
-                ))}
-              </div>
-            )
-          })}
-          {facets.isError && <Empty>Field summary unavailable.</Empty>}
-          {facets.isPending && <Empty>Summarising fields…</Empty>}
-        </aside>
+        <FieldSidebar kind={kind} columns={cols} onToggleColumn={toggleColumn} onFilter={onFilter} onExists={onExists}
+          query={search || undefined} filterTree={filterTree} window={timeWindow} />
 
         <section className="cv-pane" aria-label="Results">
           <div className="cv-row cv-row--between" style={{ alignItems: 'baseline' }}>
@@ -185,28 +215,12 @@ export default function TelemetryExplorer({ kind }: { readonly kind: Kind }) {
             ))}
           </div>
           <TelemetryResults key={JSON.stringify([kind, search, filterTree, timeWindow])} kind={kind} search={search} filterTree={filterTree}
-            timeWindow={timeWindow} agentName={agentName} onFilter={addTerm}
+            timeWindow={timeWindow} cols={cols} agentName={agentName} onFilter={onFilter} onToggleColumn={toggleColumn} onMoveColumn={moveColumn}
             initialPageSize={preferredPageSize} onPageSizeChange={setPreferredPageSize} />
         </section>
       </div>
     </CanvasPage>
   )
-}
-
-function flatten(value: unknown, prefix = '', out: [string, string][] = []): [string, string][] {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    for (const [key, inner] of Object.entries(value as Record<string, unknown>)) flatten(inner, prefix ? `${prefix}.${key}` : key, out)
-  } else if (prefix) {
-    out.push([prefix, Array.isArray(value) ? value.join(', ') : String(value ?? '')])
-  }
-  return out
-}
-
-function summary(row: TelemetryRecord): string {
-  if ('raw_message' in row) return row.raw_message
-  const fields = flatten(row.decoded_fields).filter(([, value]) => value)
-  const preferred = fields.filter(([key]) => /command|image|process|query|dest|destination|target|path|message/i.test(key))
-  return (preferred.length ? preferred : fields).slice(0, 3).map(([key, value]) => `${key.split('.').pop()}=${value}`).join(' · ')
 }
 
 /** A case note that pins one log line or event: when, where, the key fields and its id. */
@@ -225,95 +239,49 @@ function caseNote(row: TelemetryRecord, kind: Kind, agentName: (id: string | nul
 }
 
 /** A new query remounts this boundary so old search_after cursors cannot leak. */
-function TelemetryResults({ kind, search, filterTree, timeWindow, agentName, onFilter, initialPageSize, onPageSizeChange }: {
+function TelemetryResults({ kind, search, filterTree, timeWindow, cols, agentName, onFilter, onToggleColumn, onMoveColumn, initialPageSize, onPageSizeChange }: {
   readonly kind: Kind; readonly search: string; readonly filterTree?: string; readonly timeWindow: TimeWindow
+  readonly cols: readonly string[]
   readonly agentName: (id: string | null | undefined) => string
-  readonly onFilter: (field: string, value: string) => void
+  readonly onFilter: (field: string, value: string, negate: boolean) => void
+  readonly onToggleColumn: (field: string) => void
+  readonly onMoveColumn: (field: string, direction: 'left' | 'right') => void
   readonly initialPageSize: number; readonly onPageSizeChange: (size: number) => void
 }) {
   const pagination = useCursorPagination(initialPageSize)
+  const resolveCell = (field: string, value: unknown) => field === 'agent_id' ? agentName(value as string | null | undefined) : undefined
   const { page, pageSize, after, onPageData, goToPage, changePageSize } = pagination
   const [selected, setSelected] = useState<TelemetryRecord | null>(null)
   const [open, setOpen] = useState<string | null>(null)
-  const [rawOpen, setRawOpen] = useState(false)
   const [addingToCase, setAddingToCase] = useState<TelemetryRecord | null>(null)
   const canAddToCase = useAuthStore(state => state.hasRole('analyst'))
-  const query = useTelemetryRecords<TelemetryRecord>(kind, pageSize, after, search || undefined, filterTree, timeWindow)
+  const query = useTelemetryRecords<TelemetryRecord>(kind, pageSize, after, search || undefined, filterTree, timeWindow, cols)
   useEffect(() => { if (!query.isPlaceholderData) onPageData(query.data?.next_after) }, [query.data?.next_after, query.isPlaceholderData, onPageData])
   const loading = query.isPending || query.isPlaceholderData
-  const items = query.data?.items ?? []
+  const items = (query.data?.items ?? []) as DocRow[]
+  const openRow = items.find(row => row.id === open) ?? null
 
   return <>
-    <div className="cv-tablewrap">
-      <table className="cv-table" style={{ minWidth: 720 }}>
-        <thead><tr>
-          <th style={{ width: 28 }}><span className="sr-only">Expand</span></th>
-          <th>Time</th>
-          <th>{kind === 'logs' ? 'Type' : 'Event'}</th>
-          <th>{kind === 'logs' ? 'Agent' : 'User'}</th>
-          <th>Detail</th>
-        </tr></thead>
-        <tbody>
-          {items.map(row => {
-            const isOpen = open === row.id
-            const at = 'raw_message' in row ? row.received_at : row.created_at
-            const type = 'raw_message' in row ? row.log_type ?? 'unknown' : row.event_action ?? row.event_category ?? 'event'
-            const who = 'raw_message' in row ? agentName(row.agent_id) : row.user_name ?? agentName(row.agent_id)
-            const fields = 'raw_message' in row
-              ? [['log_type', row.log_type], ['agent', agentName(row.agent_id)], ['agent_id', row.agent_id]] as [string, string | null][]
-              : [['event_action', row.event_action], ['event_category', row.event_category], ['user_name', row.user_name],
-                ['source_ip', row.source_ip], ['agent', agentName(row.agent_id)], ...flatten(row.decoded_fields).slice(0, 12)] as [string, string | null][]
-            return (
-              <Fragment key={row.id}>
-                <tr className={isOpen ? 'is-active' : undefined}>
-                  <td>
-                    <button type="button" className="cv-btn--link" aria-label={isOpen ? 'Collapse event' : 'Expand event'} aria-expanded={isOpen}
-                      style={{ border: 0, background: 'transparent', color: '#8A94A6', padding: 0, cursor: 'pointer' }}
-                      onClick={() => { setOpen(isOpen ? null : row.id); setRawOpen(false) }}>
-                      {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    </button>
-                  </td>
-                  <td className="cv-mono cv-dim" style={{ whiteSpace: 'nowrap' }}><time dateTime={at} title={at}>{format(new Date(at), 'dd MMM HH:mm:ss.SSS')}</time></td>
-                  <td><span className="cv-chip cv-chip--muted" style={{ fontWeight: 500 }}>{type}</span></td>
-                  <td className="cv-mono" style={{ whiteSpace: 'nowrap' }}>{who}</td>
-                  <td className="cv-mono cv-trunc" style={{ color: '#C9D0DB' }} title={summary(row)}>{summary(row)}</td>
-                </tr>
-                {isOpen && (
-                  <tr className="is-active">
-                    <td />
-                    <td colSpan={4} style={{ paddingTop: 0 }}>
-                      <div className="cv-eventgrid">
-                        {fields.filter(([, value]) => value).map(([key, value]) => (
-                          <span key={key}><span className="cv-muted">{key}</span> {value}</span>
-                        ))}
-                      </div>
-                      {'raw_message' in row && <pre className="cv-pre" style={{ marginTop: 8 }}>{row.raw_message}</pre>}
-                      {rawOpen && !('raw_message' in row) && <pre className="cv-pre" style={{ marginTop: 8 }}>{JSON.stringify(row.decoded_fields, null, 2)}</pre>}
-                      <div className="cv-row" style={{ gap: 12, marginTop: 8, fontSize: 12.5 }}>
-                        {'source_ip' in row && row.source_ip && <button type="button" className="cv-btn cv-btn--link" onClick={() => onFilter('source_ip', row.source_ip!)}>Filter on this IP</button>}
-                        {row.agent_id && <button type="button" className="cv-btn cv-btn--link" onClick={() => onFilter('agent_id', row.agent_id!)}>Filter on this host</button>}
-                        {'user_name' in row && row.user_name && <button type="button" className="cv-btn cv-btn--link" onClick={() => onFilter('user_name', row.user_name!)}>Filter on this user</button>}
-                        {!('raw_message' in row) && <button type="button" className="cv-btn cv-btn--link" onClick={() => setRawOpen(value => !value)}>{rawOpen ? 'Hide raw JSON' : 'View raw JSON'}</button>}
-                        <button type="button" className="cv-btn cv-btn--link" onClick={() => setSelected(row)}>Open evidence view</button>
-                        {canAddToCase && <button type="button" className="cv-btn cv-btn--link" onClick={() => setAddingToCase(row)}>Add to case</button>}
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            )
-          })}
-        </tbody>
-      </table>
-      {query.isError && (
-        <div className="cv-empty">
-          Could not load {kind}. Your query is kept; check its syntax and try again.{' '}
-          <button type="button" className="cv-btn cv-btn--link" onClick={() => { void query.refetch() }}>Retry</button>
+    <DocTable rows={items} cols={cols} onToggleColumn={onToggleColumn} onMoveColumn={onMoveColumn}
+      onFilter={onFilter} onSelect={row => setOpen(open === row.id ? null : row.id)} resolveCell={resolveCell} />
+    {query.isError && (
+      <div className="cv-empty">
+        Could not load {kind}. Your query is kept; check its syntax and try again.{' '}
+        <button type="button" className="cv-btn cv-btn--link" onClick={() => { void query.refetch() }}>Retry</button>
+      </div>
+    )}
+    {!query.isError && loading && <Empty>Loading {kind}…</Empty>}
+    {!query.isError && !loading && items.length === 0 && <Empty>{search || filterTree ? 'Nothing matches. Widen the time range or remove a filter.' : `No ${kind} in this time range.`}</Empty>}
+    {openRow && (
+      <div className="cv-card" style={{ marginTop: 12 }}>
+        <div className="cv-row" style={{ gap: 12, marginBottom: 8, fontSize: 12.5 }}>
+          <button type="button" className="cv-btn cv-btn--link" onClick={() => setSelected(openRow)}>Open evidence view</button>
+          {canAddToCase && <button type="button" className="cv-btn cv-btn--link" onClick={() => setAddingToCase(openRow)}>Add to case</button>}
+          <button type="button" className="cv-btn cv-btn--link" style={{ marginLeft: 'auto' }} onClick={() => setOpen(null)}>Close detail</button>
         </div>
-      )}
-      {!query.isError && loading && <Empty>Loading {kind}…</Empty>}
-      {!query.isError && !loading && items.length === 0 && <Empty>{search || filterTree ? 'Nothing matches. Widen the time range or remove a filter.' : `No ${kind} in this time range.`}</Empty>}
-    </div>
+        <DocDetail row={openRow} cols={cols} onToggleColumn={onToggleColumn} onFilter={onFilter} />
+      </div>
+    )}
     <div className="cv-row cv-row--between cv-small cv-muted">
       <span>
         {query.isFetching ? 'Updating…' : query.data ? `Page ${page} · ${items.length} shown · updated ${format(new Date(query.dataUpdatedAt), 'HH:mm:ss')}` : ''}

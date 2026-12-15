@@ -1,8 +1,8 @@
 import { Plus, X } from 'lucide-react'
 import { useId } from 'react'
 
-export type Operator = 'contains' | 'equals' | 'not_equals' | 'starts_with' | 'exists' | 'not_exists' | 'gt' | 'gte' | 'lt' | 'lte'
-export type Condition = { field: string; operator: Operator; value: string }
+export type Operator = 'contains' | 'equals' | 'not_equals' | 'starts_with' | 'exists' | 'not_exists' | 'gt' | 'gte' | 'lt' | 'lte' | 'one_of' | 'not_one_of' | 'between'
+export type Condition = { field: string; operator: Operator; value: string | string[]; negate?: boolean; disabled?: boolean }
 export type Group = { logic: 'AND' | 'OR'; children: (Condition | Group)[] }
 
 export const EMPTY_GROUP: Group = { logic: 'AND', children: [] }
@@ -25,6 +25,9 @@ const OPERATORS: { value: Operator; label: string; needsValue: boolean }[] = [
   { value: 'gte', label: '>=', needsValue: true },
   { value: 'lt', label: '<', needsValue: true },
   { value: 'lte', label: '<=', needsValue: true },
+  { value: 'one_of', label: 'is one of', needsValue: true },
+  { value: 'not_one_of', label: 'is not one of', needsValue: true },
+  { value: 'between', label: 'between', needsValue: true },
   { value: 'exists', label: 'exists', needsValue: false },
   { value: 'not_exists', label: 'does not exist', needsValue: false },
 ]
@@ -92,7 +95,7 @@ export default function QueryBuilder({ node, onChange, fields, depth = 0 }: Prop
               </select>
               {OPERATORS.find((o) => o.value === child.operator)?.needsValue && (
                 <input
-                  value={child.value}
+                  value={Array.isArray(child.value) ? child.value.join(', ') : child.value}
                   onChange={(e) => updateChild(i, { ...child, value: e.target.value })}
                   placeholder="value"
                   aria-label={`Value ${i + 1}`} className="ui-input"

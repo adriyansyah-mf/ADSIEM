@@ -12,6 +12,7 @@ export interface SavedSearch {
   kind: 'logs' | 'events'
   query: string
   filter_tree: Record<string, unknown> | null
+  columns: string[] | null
   log_type: string | null
   shared: boolean
   mine: boolean
@@ -30,10 +31,11 @@ function apiError(err: unknown, fallback: string): string {
   return typeof d === 'string' ? d : fallback
 }
 
-export default function SavedSearchBar({ kind, query, filterTree, onLoad }: {
+export default function SavedSearchBar({ kind, query, filterTree, columns, onLoad }: {
   readonly kind: 'logs' | 'events'
   readonly query: string
   readonly filterTree?: string
+  readonly columns: readonly string[]
   readonly onLoad: (s: SavedSearch) => void
 }) {
   const qc = useQueryClient()
@@ -45,6 +47,7 @@ export default function SavedSearchBar({ kind, query, filterTree, onLoad }: {
   const save = useMutation({
     mutationFn: () => api.post('/api/saved-searches', {
       name: name.trim(), kind, query, shared, filter_tree: filterTree ? JSON.parse(filterTree) : null,
+      columns: columns.length ? [...columns] : null,
     }),
     onSuccess: () => { setJustSaved(name.trim()); setSaving(false); setName(''); setShared(false); void qc.invalidateQueries({ queryKey: ['saved-searches'] }) },
   })

@@ -280,6 +280,7 @@ async def _migrate_alerts_columns() -> None:
             ALTER TABLE cases
             ADD COLUMN IF NOT EXISTS ai_confidence FLOAT
         """))
+        await conn.execute(text("ALTER TABLE saved_searches ADD COLUMN IF NOT EXISTS columns JSONB"))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS alert_suppressions (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

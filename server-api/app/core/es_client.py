@@ -124,6 +124,13 @@ async def aggregate(
     }
 
 
+async def field_caps() -> dict[str, dict]:
+    """Field capabilities for every field in the logs index."""
+    resp = await _get_client().get(f"/{LOGS_INDEX}/_field_caps", params={"fields": "*"})
+    resp.raise_for_status()
+    return resp.json().get("fields", {})
+
+
 async def index_stats() -> dict:
     """Document count and store size for the logs index."""
     client = _get_client()

@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,15 @@ class SavedSearchIn(BaseModel):
     filter_tree: Optional[dict[str, Any]] = None
     log_type: Optional[str] = Field(None, max_length=100)
     shared: bool = False
+    columns: Optional[list[str]] = Field(None, max_length=20)
+
+    @field_validator("columns")
+    @classmethod
+    def _columns_searchable(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        bad = sorted({c for c in v or [] if not _field_allowed(c)})
+        if bad:
+            raise ValueError(f"these fields cannot be shown as columns: {', '.join(bad)}")
+        return v
 
 
 class SavedSearchOut(BaseModel):
@@ -41,6 +50,7 @@ class SavedSearchOut(BaseModel):
     filter_tree: Optional[dict[str, Any]] = None
     log_type: Optional[str] = None
     shared: bool
+    columns: Optional[list[str]] = None
     group_id: str
     owner_id: UUID
     mine: bool = False
