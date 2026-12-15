@@ -343,12 +343,6 @@ a.metric-card:hover { background: var(--bg-hover); }
 .login-hint svg { flex: none; margin-top: 2px; }
 .login-error { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 4px; background: #3A1C22; color: #FF8D98; font-size: 13px; }
 .login-error svg { flex-shrink: 0; margin-top: 2px; }
-.login-demo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 4px; border: 1px solid #262B36; background: #14171E; color: #A9B2C1; font-size: 13px; }
-.login-demo > svg { flex-shrink: 0; color: #8DB0FF; }
-.login-demo__body { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; min-width: 0; }
-.login-demo__body strong { color: #E8ECF2; font-weight: 600; }
-.login-demo code { font-family: var(--font-mono); color: #E8ECF2; }
-.login-demo button { height: 30px; padding: 0 10px; border: 1px solid #333A48; border-radius: 4px; background: transparent; color: #E8ECF2; font-size: 12px; }
 .login-access { margin: 0; padding-top: 16px; border-top: 1px solid #222733; color: #A9B2C1; }
 .login-footer { width: 100%; max-width: 400px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; color: #8A94A6; }
 .login-footer a { color: #A9B2C1; }
