@@ -13,11 +13,11 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, get_scoped_group
 
 
-def _client(monkeypatch, group="", calls=None):
+def _client(monkeypatch, group="", calls=None, truncated=False):
     async def fake_load(db, group_filter, days):
         if calls is not None:
             calls.append((group_filter, days))
-        return [], []
+        return [], [], truncated
 
     monkeypatch.setattr(route, "_load", fake_load)
     app = FastAPI()
@@ -84,9 +84,24 @@ def test_load_stringifies_ids_and_makes_created_at_aware():
               SimpleNamespace(id=uuid.uuid4(), title="b", severity="low",
                               created_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
                               mitre_techniques=["T1059"], rule_id=None)]
-    a, r = asyncio.run(route._load(_FakeDB(alerts, rules), None, 30))
+    a, r, truncated = asyncio.run(route._load(_FakeDB(alerts, rules), None, 30))
     assert r[0].id == str(rid) and a[0].rule_id == str(rid) and a[0].id == str(aid)
     assert a[0].rule_id == r[0].id
     assert a[1].rule_id is None
     assert all(x.created_at.tzinfo is not None for x in a)
     assert a[0].mitre_techniques == [] and r[0].tags == []
+    assert truncated is False
+
+
+def test_summary_truncated_flag(monkeypatch):
+    assert _client(monkeypatch).get("/api/compliance/pci_dss/summary").json()["truncated"] is False
+    c = _client(monkeypatch, truncated=True)
+    assert c.get("/api/compliance/pci_dss/summary").json()["truncated"] is True
+
+
+def test_load_reports_cap_hit(monkeypatch):
+    monkeypatch.setattr(route, "MAX_ALERTS", 2)
+    mk = lambda: SimpleNamespace(id=uuid.uuid4(), title="a", severity="low", created_at=datetime(2026, 1, 1),
+                                 mitre_techniques=["T1059"], rule_id=None)
+    _, _, truncated = asyncio.run(route._load(_FakeDB([mk(), mk()], []), None, 30))
+    assert truncated is True

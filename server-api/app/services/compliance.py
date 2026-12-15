@@ -5,7 +5,7 @@ from datetime import datetime
 from app.core.compliance.mapping import (
     FRAMEWORKS,
     catalog,
-    controls_for_alert,
+    _natural_key,
     derived_controls,
     explicit_controls,
 )
@@ -31,15 +31,24 @@ class RuleRow:
     mitre_tags: list[str] = field(default_factory=list)
 
 
+def _basis(framework: str, techniques: list, explicit: set[str]) -> dict[str, str]:
+    basis = {c: "derived" for c in derived_controls(techniques)[framework]}
+    basis.update({c: "explicit" for c in explicit})
+    return {c: basis[c] for c in sorted(basis, key=_natural_key)}
+
+
 def _rule_controls(framework: str, rule: RuleRow) -> dict[str, str]:
-    basis = {c: "derived" for c in derived_controls(rule.mitre_tags)[framework]}
-    basis.update({c: "explicit" for c in explicit_controls(rule.tags)[framework]})
-    return basis
+    return _basis(framework, rule.mitre_tags, explicit_controls(rule.tags)[framework])
 
 
-def _alert_controls(framework: str, alert: AlertRow, rules_by_id: dict) -> dict[str, str]:
-    rule = rules_by_id.get(alert.rule_id) if alert.rule_id else None
-    return controls_for_alert(alert.mitre_techniques, rule.tags if rule else [])[framework]
+def _explicit_by_rule(framework: str, rules: list[RuleRow]) -> dict[str, set[str]]:
+    """Parse each rule's explicit tags once, for the requested framework only."""
+    return {r.id: explicit_controls(r.tags)[framework] for r in rules}
+
+
+def _alert_controls(framework: str, alert: AlertRow, explicit_by_rule: dict) -> dict[str, str]:
+    explicit = explicit_by_rule.get(alert.rule_id, set()) if alert.rule_id else set()
+    return _basis(framework, alert.mitre_techniques, explicit)
 
 
 def _merge(kinds: set[str]) -> str | None:
@@ -48,16 +57,18 @@ def _merge(kinds: set[str]) -> str | None:
     return "both" if len(kinds) > 1 else next(iter(kinds))
 
 
-def summarize(framework: str, alerts: list[AlertRow], rules: list[RuleRow], period_days: int) -> dict:
+def summarize(
+    framework: str, alerts: list[AlertRow], rules: list[RuleRow], period_days: int, truncated: bool = False
+) -> dict:
     cat = catalog(framework)
     meta = FRAMEWORKS[framework]
-    rules_by_id = {r.id: r for r in rules}
+    explicit_by_rule = _explicit_by_rule(framework, rules)
     alert_n: dict[str, int] = {}
     rule_n: dict[str, int] = {}
     kinds: dict[str, set[str]] = {}
     mapped = 0
     for a in alerts:
-        ctrls = _alert_controls(framework, a, rules_by_id)
+        ctrls = _alert_controls(framework, a, explicit_by_rule)
         if ctrls:
             mapped += 1
         for cid, b in ctrls.items():
@@ -92,6 +103,7 @@ def summarize(framework: str, alerts: list[AlertRow], rules: list[RuleRow], peri
             "alerts_mapped": mapped,
         },
         "groups": groups,
+        "truncated": truncated,
     }
 
 
@@ -102,10 +114,10 @@ def control_detail(
     ctl = cat["controls"].get(control_id)
     if ctl is None:
         raise KeyError(control_id)
-    rules_by_id = {r.id: r for r in rules}
+    explicit_by_rule = _explicit_by_rule(framework, rules)
     out_alerts = []
     for a in alerts:
-        b = _alert_controls(framework, a, rules_by_id).get(control_id)
+        b = _alert_controls(framework, a, explicit_by_rule).get(control_id)
         if b:
             out_alerts.append({"id": a.id, "title": a.title, "severity": a.severity,
                                "created_at": a.created_at, "basis": b})

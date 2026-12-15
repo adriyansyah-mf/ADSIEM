@@ -14,6 +14,7 @@ interface Summary {
   period_days: number
   totals: { controls_total: number; controls_with_activity: number; controls_with_rules: number; alerts_mapped: number }
   groups: Group[]
+  truncated?: boolean
 }
 
 const FRAMEWORKS = [
@@ -113,6 +114,7 @@ export default function CompliancePage() {
           { label: 'Controls with detection rules', value: of(t?.controls_with_rules) },
           { label: 'Alerts mapped', value: t ? t.alerts_mapped.toLocaleString('en-US') : '–' },
         ]} />
+        {data?.truncated && <p className="cv-muted cv-small" style={{ margin: 0 }}>Showing the newest 200,000 alerts in this window.</p>}
         <label className="cv-row cv-small" style={{ gap: 6 }}>
           <input type="checkbox" checked={onlyActive} onChange={e => setOnlyActive(e.target.checked)} />
           Only controls with activity
@@ -133,6 +135,9 @@ export default function CompliancePage() {
               {open && (
                 <div className="cv-tablewrap">
                   <table className="cv-table">
+                    <thead>
+                      <tr><th>Control</th><th>Name</th><th>Alerts</th><th>Rules</th><th>Basis</th></tr>
+                    </thead>
                     <tbody>
                       {controls.map(c => (
                         <tr key={c.id} style={{ cursor: 'pointer' }} onClick={() => setParam({ control: c.id })}>

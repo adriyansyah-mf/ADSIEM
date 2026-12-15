@@ -15,7 +15,7 @@ interface ControlDetail {
 
 export function BasisBadge({ basis }: { readonly basis: Basis }) {
   if (!basis) return null
-  return <Chip tone={basis === 'derived' ? 'muted' : 'info'}>{basis}</Chip>
+  return <Chip tone={basis === 'derived' ? 'muted' : basis === 'both' ? 'good' : 'info'}>{basis}</Chip>
 }
 
 export default function ComplianceControlDrawer({ framework, controlId, days, onClose }: {
