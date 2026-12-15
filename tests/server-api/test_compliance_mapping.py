@@ -66,3 +66,9 @@ def test_ctid_targets_in_catalog():
     mp = json.loads(p.read_text(encoding="utf-8"))["map"]
     nist = catalog("nist_800_53")["controls"]
     assert mp and all(n in nist for v in mp.values() for n in v)
+
+
+def test_alert_detail_schema_has_compliance():
+    from app.schemas.schemas import AlertDetailOut
+
+    assert AlertDetailOut.model_fields["compliance"].default == {}
