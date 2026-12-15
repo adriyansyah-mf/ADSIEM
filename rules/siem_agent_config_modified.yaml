@@ -16,3 +16,6 @@ level: medium
 tags:
   - attack.defense_evasion
   - attack.t1562.001
+  - pci_dss.11.5.2
+  - iso27001.a.8.9
+  - nist.si-7

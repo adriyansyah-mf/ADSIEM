@@ -62,6 +62,7 @@ const PlatformHealthPage = lazy(() => import('@/pages/PlatformHealthPage'))
 const SoarPage = lazy(() => import('@/pages/SoarPage'))
 const SoarEditorPage = lazy(() => import('@/pages/SoarEditorPage'))
 const MitreHeatmapPage = lazy(() => import('@/pages/MitreHeatmapPage'))
+const CompliancePage = lazy(() => import('@/pages/CompliancePage'))
 
 export default function App() {
   const { accessToken, setUser, logout } = useAuthStore()
@@ -117,6 +118,7 @@ export default function App() {
             <Route path="/knowledge" element={<KnowledgePage />} />
             <Route path="/handover" element={<HandoverPage />} />
             <Route path="/mitre-heatmap" element={<MitreHeatmapPage />} />
+            <Route path="/compliance" element={<CompliancePage />} />
             <Route path="/live-response" element={<LiveResponsePage />} />
             <Route path="/artifacts" element={<Navigate to="/live-response" replace />} />
             <Route path="/yara" element={<YaraPage />} />

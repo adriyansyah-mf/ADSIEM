@@ -740,6 +740,7 @@ class AlertDetailOut(AlertOut):
     agent: AlertAgentInfo | None = None
     ueba: AlertUebaInfo | None = None
     mitre: list[dict] = []   # [{id, name, tactic, url}]
+    compliance: dict[str, dict[str, str]] = {}  # {framework: {control_id: 'explicit'|'derived'}}
     event: dict | None = None  # the triggering log document (full_log, location, decoder, decoded fields)
     related: list[AlertRelatedOut] = []
 

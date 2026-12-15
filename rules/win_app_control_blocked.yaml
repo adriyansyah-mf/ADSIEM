@@ -12,3 +12,6 @@ level: medium
 tags:
   - attack.execution
   - attack.t1204
+  - pci_dss.2.2.4
+  - iso27001.a.8.19
+  - nist.cm-7

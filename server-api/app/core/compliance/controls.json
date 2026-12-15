@@ -1,0 +1,2422 @@
+{
+ "_meta": {
+  "source": "NIST SP 800-53 Rev. 5 titles from NIST OSCAL catalog (usnistgov/oscal-content, v5.2.0); ISO and PCI control names are short names written by ADSIEM",
+  "version": "PCI DSS v4.0.1; ISO/IEC 27001:2022 (Annex A); NIST SP 800-53 Rev. 5",
+  "license": "NIST content public domain (17 USC 105); ISO/PCI names are original ADSIEM wording, no standard text reproduced",
+  "retrieved": "2026-12-15"
+ },
+ "pci_dss": {
+  "groups": [
+   {
+    "id": "1",
+    "name": "Network security controls"
+   },
+   {
+    "id": "2",
+    "name": "Secure configurations"
+   },
+   {
+    "id": "3",
+    "name": "Protect stored account data"
+   },
+   {
+    "id": "4",
+    "name": "Protect data in transit"
+   },
+   {
+    "id": "5",
+    "name": "Malware protection"
+   },
+   {
+    "id": "6",
+    "name": "Secure systems and software"
+   },
+   {
+    "id": "7",
+    "name": "Restrict access by need to know"
+   },
+   {
+    "id": "8",
+    "name": "Identify and authenticate users"
+   },
+   {
+    "id": "9",
+    "name": "Restrict physical access"
+   },
+   {
+    "id": "10",
+    "name": "Log and monitor all access"
+   },
+   {
+    "id": "11",
+    "name": "Test security regularly"
+   },
+   {
+    "id": "12",
+    "name": "Organizational policies"
+   }
+  ],
+  "controls": {
+   "1.1.1": {
+    "name": "Network control processes documented",
+    "group": "1"
+   },
+   "1.1.2": {
+    "name": "Network control roles assigned",
+    "group": "1"
+   },
+   "1.2.1": {
+    "name": "Traffic rule sets defined",
+    "group": "1"
+   },
+   "1.2.2": {
+    "name": "Network changes approved",
+    "group": "1"
+   },
+   "1.2.3": {
+    "name": "Network diagram maintained",
+    "group": "1"
+   },
+   "1.2.4": {
+    "name": "Data flow diagram maintained",
+    "group": "1"
+   },
+   "1.2.5": {
+    "name": "Allowed services justified",
+    "group": "1"
+   },
+   "1.2.6": {
+    "name": "Insecure services mitigated",
+    "group": "1"
+   },
+   "1.2.7": {
+    "name": "Rule sets reviewed",
+    "group": "1"
+   },
+   "1.2.8": {
+    "name": "Config files secured",
+    "group": "1"
+   },
+   "1.3.1": {
+    "name": "Inbound CDE traffic limited",
+    "group": "1"
+   },
+   "1.3.2": {
+    "name": "Outbound CDE traffic limited",
+    "group": "1"
+   },
+   "1.3.3": {
+    "name": "Wireless isolated from CDE",
+    "group": "1"
+   },
+   "1.4.1": {
+    "name": "Trusted and untrusted network controls",
+    "group": "1"
+   },
+   "1.4.2": {
+    "name": "Inbound untrusted traffic restricted",
+    "group": "1"
+   },
+   "1.4.3": {
+    "name": "Anti-spoofing measures",
+    "group": "1"
+   },
+   "1.4.4": {
+    "name": "Stored data not exposed",
+    "group": "1"
+   },
+   "1.4.5": {
+    "name": "Internal addressing not disclosed",
+    "group": "1"
+   },
+   "1.5.1": {
+    "name": "Dual-network device controls",
+    "group": "1"
+   },
+   "2.1.1": {
+    "name": "Configuration processes documented",
+    "group": "2"
+   },
+   "2.1.2": {
+    "name": "Configuration roles assigned",
+    "group": "2"
+   },
+   "2.2.1": {
+    "name": "Configuration standards defined",
+    "group": "2"
+   },
+   "2.2.2": {
+    "name": "Vendor default accounts managed",
+    "group": "2"
+   },
+   "2.2.3": {
+    "name": "Differing security levels separated",
+    "group": "2"
+   },
+   "2.2.4": {
+    "name": "Only necessary services enabled",
+    "group": "2"
+   },
+   "2.2.5": {
+    "name": "Insecure services justified",
+    "group": "2"
+   },
+   "2.2.6": {
+    "name": "System parameters hardened",
+    "group": "2"
+   },
+   "2.2.7": {
+    "name": "Non-console admin encrypted",
+    "group": "2"
+   },
+   "2.3.1": {
+    "name": "Wireless defaults changed",
+    "group": "2"
+   },
+   "2.3.2": {
+    "name": "Wireless keys rotated",
+    "group": "2"
+   },
+   "3.5.1": {
+    "name": "Stored account data unreadable",
+    "group": "3"
+   },
+   "3.6.1": {
+    "name": "Key protection procedures",
+    "group": "3"
+   },
+   "3.7.1": {
+    "name": "Key management procedures",
+    "group": "3"
+   },
+   "4.2.1": {
+    "name": "Strong crypto for transmission",
+    "group": "4"
+   },
+   "4.2.2": {
+    "name": "End-user messaging protected",
+    "group": "4"
+   },
+   "5.1.1": {
+    "name": "Anti-malware processes documented",
+    "group": "5"
+   },
+   "5.1.2": {
+    "name": "Anti-malware roles assigned",
+    "group": "5"
+   },
+   "5.2.1": {
+    "name": "Anti-malware deployed",
+    "group": "5"
+   },
+   "5.2.2": {
+    "name": "Malware detected and handled",
+    "group": "5"
+   },
+   "5.2.3": {
+    "name": "Low-risk systems evaluated",
+    "group": "5"
+   },
+   "5.2.3.1": {
+    "name": "Evaluation frequency defined",
+    "group": "5"
+   },
+   "5.3.1": {
+    "name": "Anti-malware kept current",
+    "group": "5"
+   },
+   "5.3.2": {
+    "name": "Periodic scans or monitoring",
+    "group": "5"
+   },
+   "5.3.2.1": {
+    "name": "Scan frequency defined",
+    "group": "5"
+   },
+   "5.3.3": {
+    "name": "Removable media scanned",
+    "group": "5"
+   },
+   "5.3.4": {
+    "name": "Anti-malware logs retained",
+    "group": "5"
+   },
+   "5.3.5": {
+    "name": "Anti-malware cannot be disabled",
+    "group": "5"
+   },
+   "5.4.1": {
+    "name": "Anti-phishing mechanisms",
+    "group": "5"
+   },
+   "6.1.1": {
+    "name": "Secure software processes documented",
+    "group": "6"
+   },
+   "6.1.2": {
+    "name": "Secure software roles assigned",
+    "group": "6"
+   },
+   "6.2.1": {
+    "name": "Bespoke software developed securely",
+    "group": "6"
+   },
+   "6.2.2": {
+    "name": "Developer security training",
+    "group": "6"
+   },
+   "6.2.3": {
+    "name": "Code reviewed before release",
+    "group": "6"
+   },
+   "6.2.3.1": {
+    "name": "Manual code review controls",
+    "group": "6"
+   },
+   "6.2.4": {
+    "name": "Software attacks prevented",
+    "group": "6"
+   },
+   "6.3.1": {
+    "name": "Vulnerabilities identified and ranked",
+    "group": "6"
+   },
+   "6.3.2": {
+    "name": "Software inventory maintained",
+    "group": "6"
+   },
+   "6.3.3": {
+    "name": "Patches applied timely",
+    "group": "6"
+   },
+   "6.4.1": {
+    "name": "Public web apps protected",
+    "group": "6"
+   },
+   "6.4.2": {
+    "name": "Automated web attack protection",
+    "group": "6"
+   },
+   "6.4.3": {
+    "name": "Payment page scripts managed",
+    "group": "6"
+   },
+   "6.5.1": {
+    "name": "Change procedures followed",
+    "group": "6"
+   },
+   "6.5.2": {
+    "name": "Post-change compliance confirmed",
+    "group": "6"
+   },
+   "6.5.3": {
+    "name": "Pre-production separated",
+    "group": "6"
+   },
+   "6.5.4": {
+    "name": "Duties separated across environments",
+    "group": "6"
+   },
+   "6.5.5": {
+    "name": "Live PANs not in pre-production",
+    "group": "6"
+   },
+   "6.5.6": {
+    "name": "Test data removed",
+    "group": "6"
+   },
+   "7.1.1": {
+    "name": "Access control processes documented",
+    "group": "7"
+   },
+   "7.1.2": {
+    "name": "Access control roles assigned",
+    "group": "7"
+   },
+   "7.2.1": {
+    "name": "Access model defined",
+    "group": "7"
+   },
+   "7.2.2": {
+    "name": "Access by job and least privilege",
+    "group": "7"
+   },
+   "7.2.3": {
+    "name": "Privileges approved",
+    "group": "7"
+   },
+   "7.2.4": {
+    "name": "User accounts reviewed",
+    "group": "7"
+   },
+   "7.2.5": {
+    "name": "System accounts least privilege",
+    "group": "7"
+   },
+   "7.2.5.1": {
+    "name": "System account access reviewed",
+    "group": "7"
+   },
+   "7.2.6": {
+    "name": "Database query access restricted",
+    "group": "7"
+   },
+   "7.3.1": {
+    "name": "Access control system in place",
+    "group": "7"
+   },
+   "7.3.2": {
+    "name": "Access system enforces permissions",
+    "group": "7"
+   },
+   "7.3.3": {
+    "name": "Default deny set",
+    "group": "7"
+   },
+   "8.1.1": {
+    "name": "Identification processes documented",
+    "group": "8"
+   },
+   "8.1.2": {
+    "name": "Identification roles assigned",
+    "group": "8"
+   },
+   "8.2.1": {
+    "name": "Unique user IDs",
+    "group": "8"
+   },
+   "8.2.2": {
+    "name": "Shared IDs controlled",
+    "group": "8"
+   },
+   "8.2.3": {
+    "name": "Provider remote credentials unique",
+    "group": "8"
+   },
+   "8.2.4": {
+    "name": "ID changes authorized",
+    "group": "8"
+   },
+   "8.2.5": {
+    "name": "Terminated users revoked",
+    "group": "8"
+   },
+   "8.2.6": {
+    "name": "Inactive accounts removed",
+    "group": "8"
+   },
+   "8.2.7": {
+    "name": "Third-party accounts managed",
+    "group": "8"
+   },
+   "8.2.8": {
+    "name": "Idle sessions re-authenticated",
+    "group": "8"
+   },
+   "8.3.1": {
+    "name": "Strong user authentication",
+    "group": "8"
+   },
+   "8.3.2": {
+    "name": "Credentials unreadable in storage",
+    "group": "8"
+   },
+   "8.3.3": {
+    "name": "Identity verified before reset",
+    "group": "8"
+   },
+   "8.3.4": {
+    "name": "Lockout after failed attempts",
+    "group": "8"
+   },
+   "8.3.5": {
+    "name": "Initial passwords unique",
+    "group": "8"
+   },
+   "8.3.6": {
+    "name": "Password complexity",
+    "group": "8"
+   },
+   "8.3.7": {
+    "name": "Password reuse prevented",
+    "group": "8"
+   },
+   "8.3.8": {
+    "name": "Authentication policy communicated",
+    "group": "8"
+   },
+   "8.3.9": {
+    "name": "Password change or dynamic analysis",
+    "group": "8"
+   },
+   "8.3.10": {
+    "name": "Customer credential guidance",
+    "group": "8"
+   },
+   "8.3.10.1": {
+    "name": "Customer password rotation",
+    "group": "8"
+   },
+   "8.3.11": {
+    "name": "Authentication factors bound to user",
+    "group": "8"
+   },
+   "8.4.1": {
+    "name": "MFA for CDE admin access",
+    "group": "8"
+   },
+   "8.4.2": {
+    "name": "MFA for all CDE access",
+    "group": "8"
+   },
+   "8.4.3": {
+    "name": "MFA for remote access",
+    "group": "8"
+   },
+   "8.5.1": {
+    "name": "MFA systems configured securely",
+    "group": "8"
+   },
+   "8.6.1": {
+    "name": "Interactive system accounts managed",
+    "group": "8"
+   },
+   "8.6.2": {
+    "name": "No hard-coded credentials",
+    "group": "8"
+   },
+   "8.6.3": {
+    "name": "System credentials protected",
+    "group": "8"
+   },
+   "9.2.1": {
+    "name": "Facility entry controls",
+    "group": "9"
+   },
+   "10.1.1": {
+    "name": "Logging processes documented",
+    "group": "10"
+   },
+   "10.1.2": {
+    "name": "Logging roles assigned",
+    "group": "10"
+   },
+   "10.2.1": {
+    "name": "Audit logs enabled",
+    "group": "10"
+   },
+   "10.2.1.1": {
+    "name": "Log access to cardholder data",
+    "group": "10"
+   },
+   "10.2.1.2": {
+    "name": "Log administrative actions",
+    "group": "10"
+   },
+   "10.2.1.3": {
+    "name": "Log access to audit logs",
+    "group": "10"
+   },
+   "10.2.1.4": {
+    "name": "Log invalid access attempts",
+    "group": "10"
+   },
+   "10.2.1.5": {
+    "name": "Log credential and privilege changes",
+    "group": "10"
+   },
+   "10.2.1.6": {
+    "name": "Log audit log start and stop",
+    "group": "10"
+   },
+   "10.2.1.7": {
+    "name": "Log system object changes",
+    "group": "10"
+   },
+   "10.2.2": {
+    "name": "Log entry details recorded",
+    "group": "10"
+   },
+   "10.3.1": {
+    "name": "Log read access limited",
+    "group": "10"
+   },
+   "10.3.2": {
+    "name": "Logs protected from modification",
+    "group": "10"
+   },
+   "10.3.3": {
+    "name": "Logs backed up centrally",
+    "group": "10"
+   },
+   "10.3.4": {
+    "name": "Log integrity monitoring",
+    "group": "10"
+   },
+   "10.4.1": {
+    "name": "Daily log review",
+    "group": "10"
+   },
+   "10.4.1.1": {
+    "name": "Automated log review",
+    "group": "10"
+   },
+   "10.4.2": {
+    "name": "Other logs reviewed",
+    "group": "10"
+   },
+   "10.4.2.1": {
+    "name": "Review frequency defined",
+    "group": "10"
+   },
+   "10.4.3": {
+    "name": "Exceptions followed up",
+    "group": "10"
+   },
+   "10.5.1": {
+    "name": "Log retention",
+    "group": "10"
+   },
+   "10.6.1": {
+    "name": "Time sync in place",
+    "group": "10"
+   },
+   "10.6.2": {
+    "name": "Time settings configured",
+    "group": "10"
+   },
+   "10.6.3": {
+    "name": "Time data protected",
+    "group": "10"
+   },
+   "10.7.1": {
+    "name": "Critical control failures detected",
+    "group": "10"
+   },
+   "10.7.2": {
+    "name": "Control failure detection",
+    "group": "10"
+   },
+   "10.7.3": {
+    "name": "Control failures responded to",
+    "group": "10"
+   },
+   "11.1.1": {
+    "name": "Testing processes documented",
+    "group": "11"
+   },
+   "11.1.2": {
+    "name": "Testing roles assigned",
+    "group": "11"
+   },
+   "11.2.1": {
+    "name": "Wireless access point detection",
+    "group": "11"
+   },
+   "11.2.2": {
+    "name": "Authorized wireless inventory",
+    "group": "11"
+   },
+   "11.3.1": {
+    "name": "Internal vulnerability scans",
+    "group": "11"
+   },
+   "11.3.1.1": {
+    "name": "Other vulnerabilities managed",
+    "group": "11"
+   },
+   "11.3.1.2": {
+    "name": "Authenticated internal scans",
+    "group": "11"
+   },
+   "11.3.1.3": {
+    "name": "Rescans after changes",
+    "group": "11"
+   },
+   "11.3.2": {
+    "name": "External vulnerability scans",
+    "group": "11"
+   },
+   "11.3.2.1": {
+    "name": "External rescans after changes",
+    "group": "11"
+   },
+   "11.4.1": {
+    "name": "Pen testing methodology",
+    "group": "11"
+   },
+   "11.4.2": {
+    "name": "Internal pen test",
+    "group": "11"
+   },
+   "11.4.3": {
+    "name": "External pen test",
+    "group": "11"
+   },
+   "11.4.4": {
+    "name": "Pen test findings fixed",
+    "group": "11"
+   },
+   "11.4.5": {
+    "name": "Segmentation tested",
+    "group": "11"
+   },
+   "11.4.6": {
+    "name": "Segmentation tested for providers",
+    "group": "11"
+   },
+   "11.4.7": {
+    "name": "Multi-tenant testing support",
+    "group": "11"
+   },
+   "11.5.1": {
+    "name": "Intrusion detection and prevention",
+    "group": "11"
+   },
+   "11.5.1.1": {
+    "name": "Covert channel detection",
+    "group": "11"
+   },
+   "11.5.2": {
+    "name": "Change detection mechanism",
+    "group": "11"
+   },
+   "11.6.1": {
+    "name": "Payment page change detection",
+    "group": "11"
+   },
+   "12.1.1": {
+    "name": "Security policy maintained",
+    "group": "12"
+   },
+   "12.2.1": {
+    "name": "Acceptable use policies",
+    "group": "12"
+   },
+   "12.3.1": {
+    "name": "Targeted risk analysis",
+    "group": "12"
+   },
+   "12.6.1": {
+    "name": "Security awareness program",
+    "group": "12"
+   },
+   "12.8.1": {
+    "name": "Third-party provider list",
+    "group": "12"
+   },
+   "12.10.1": {
+    "name": "Incident response plan",
+    "group": "12"
+   },
+   "12.10.2": {
+    "name": "Plan reviewed and tested",
+    "group": "12"
+   },
+   "12.10.3": {
+    "name": "Responders available around the clock",
+    "group": "12"
+   },
+   "12.10.4": {
+    "name": "Responder training",
+    "group": "12"
+   },
+   "12.10.4.1": {
+    "name": "Training frequency defined",
+    "group": "12"
+   },
+   "12.10.5": {
+    "name": "Security alerts in response plan",
+    "group": "12"
+   },
+   "12.10.6": {
+    "name": "Plan updated from lessons",
+    "group": "12"
+   },
+   "12.10.7": {
+    "name": "Stored PAN procedures",
+    "group": "12"
+   }
+  }
+ },
+ "iso27001": {
+  "groups": [
+   {
+    "id": "A.5",
+    "name": "Organizational controls"
+   },
+   {
+    "id": "A.6",
+    "name": "People controls"
+   },
+   {
+    "id": "A.7",
+    "name": "Physical controls"
+   },
+   {
+    "id": "A.8",
+    "name": "Technological controls"
+   }
+  ],
+  "controls": {
+   "A.5.1": {
+    "name": "Information security policies",
+    "group": "A.5"
+   },
+   "A.5.2": {
+    "name": "Security roles and responsibilities",
+    "group": "A.5"
+   },
+   "A.5.3": {
+    "name": "Segregation of duties",
+    "group": "A.5"
+   },
+   "A.5.4": {
+    "name": "Management responsibilities",
+    "group": "A.5"
+   },
+   "A.5.5": {
+    "name": "Contact with authorities",
+    "group": "A.5"
+   },
+   "A.5.6": {
+    "name": "Contact with special interest groups",
+    "group": "A.5"
+   },
+   "A.5.7": {
+    "name": "Threat intelligence",
+    "group": "A.5"
+   },
+   "A.5.8": {
+    "name": "Security in project management",
+    "group": "A.5"
+   },
+   "A.5.9": {
+    "name": "Asset inventory",
+    "group": "A.5"
+   },
+   "A.5.10": {
+    "name": "Acceptable use of assets",
+    "group": "A.5"
+   },
+   "A.5.11": {
+    "name": "Return of assets",
+    "group": "A.5"
+   },
+   "A.5.12": {
+    "name": "Information classification",
+    "group": "A.5"
+   },
+   "A.5.13": {
+    "name": "Information labelling",
+    "group": "A.5"
+   },
+   "A.5.14": {
+    "name": "Information transfer",
+    "group": "A.5"
+   },
+   "A.5.15": {
+    "name": "Access control",
+    "group": "A.5"
+   },
+   "A.5.16": {
+    "name": "Identity management",
+    "group": "A.5"
+   },
+   "A.5.17": {
+    "name": "Authentication information",
+    "group": "A.5"
+   },
+   "A.5.18": {
+    "name": "Access rights",
+    "group": "A.5"
+   },
+   "A.5.19": {
+    "name": "Supplier relationship security",
+    "group": "A.5"
+   },
+   "A.5.20": {
+    "name": "Supplier agreements",
+    "group": "A.5"
+   },
+   "A.5.21": {
+    "name": "ICT supply chain security",
+    "group": "A.5"
+   },
+   "A.5.22": {
+    "name": "Supplier service monitoring",
+    "group": "A.5"
+   },
+   "A.5.23": {
+    "name": "Cloud services security",
+    "group": "A.5"
+   },
+   "A.5.24": {
+    "name": "Incident management planning",
+    "group": "A.5"
+   },
+   "A.5.25": {
+    "name": "Assessing security events",
+    "group": "A.5"
+   },
+   "A.5.26": {
+    "name": "Incident response",
+    "group": "A.5"
+   },
+   "A.5.27": {
+    "name": "Learning from incidents",
+    "group": "A.5"
+   },
+   "A.5.28": {
+    "name": "Evidence collection",
+    "group": "A.5"
+   },
+   "A.5.29": {
+    "name": "Security during disruption",
+    "group": "A.5"
+   },
+   "A.5.30": {
+    "name": "ICT readiness for continuity",
+    "group": "A.5"
+   },
+   "A.5.31": {
+    "name": "Legal and regulatory requirements",
+    "group": "A.5"
+   },
+   "A.5.32": {
+    "name": "Intellectual property rights",
+    "group": "A.5"
+   },
+   "A.5.33": {
+    "name": "Protection of records",
+    "group": "A.5"
+   },
+   "A.5.34": {
+    "name": "Privacy and PII protection",
+    "group": "A.5"
+   },
+   "A.5.35": {
+    "name": "Independent security review",
+    "group": "A.5"
+   },
+   "A.5.36": {
+    "name": "Policy and standards compliance",
+    "group": "A.5"
+   },
+   "A.5.37": {
+    "name": "Documented operating procedures",
+    "group": "A.5"
+   },
+   "A.6.1": {
+    "name": "Personnel screening",
+    "group": "A.6"
+   },
+   "A.6.2": {
+    "name": "Employment terms",
+    "group": "A.6"
+   },
+   "A.6.3": {
+    "name": "Security awareness and training",
+    "group": "A.6"
+   },
+   "A.6.4": {
+    "name": "Disciplinary process",
+    "group": "A.6"
+   },
+   "A.6.5": {
+    "name": "Post-employment responsibilities",
+    "group": "A.6"
+   },
+   "A.6.6": {
+    "name": "Confidentiality agreements",
+    "group": "A.6"
+   },
+   "A.6.7": {
+    "name": "Remote working",
+    "group": "A.6"
+   },
+   "A.6.8": {
+    "name": "Security event reporting",
+    "group": "A.6"
+   },
+   "A.7.1": {
+    "name": "Physical perimeters",
+    "group": "A.7"
+   },
+   "A.7.2": {
+    "name": "Physical entry",
+    "group": "A.7"
+   },
+   "A.7.3": {
+    "name": "Securing offices and rooms",
+    "group": "A.7"
+   },
+   "A.7.4": {
+    "name": "Physical security monitoring",
+    "group": "A.7"
+   },
+   "A.7.5": {
+    "name": "Physical and environmental threats",
+    "group": "A.7"
+   },
+   "A.7.6": {
+    "name": "Working in secure areas",
+    "group": "A.7"
+   },
+   "A.7.7": {
+    "name": "Clear desk and screen",
+    "group": "A.7"
+   },
+   "A.7.8": {
+    "name": "Equipment siting",
+    "group": "A.7"
+   },
+   "A.7.9": {
+    "name": "Off-premises asset security",
+    "group": "A.7"
+   },
+   "A.7.10": {
+    "name": "Storage media",
+    "group": "A.7"
+   },
+   "A.7.11": {
+    "name": "Supporting utilities",
+    "group": "A.7"
+   },
+   "A.7.12": {
+    "name": "Cabling security",
+    "group": "A.7"
+   },
+   "A.7.13": {
+    "name": "Equipment maintenance",
+    "group": "A.7"
+   },
+   "A.7.14": {
+    "name": "Secure equipment disposal",
+    "group": "A.7"
+   },
+   "A.8.1": {
+    "name": "User endpoint devices",
+    "group": "A.8"
+   },
+   "A.8.2": {
+    "name": "Privileged access rights",
+    "group": "A.8"
+   },
+   "A.8.3": {
+    "name": "Information access restriction",
+    "group": "A.8"
+   },
+   "A.8.4": {
+    "name": "Source code access",
+    "group": "A.8"
+   },
+   "A.8.5": {
+    "name": "Secure authentication",
+    "group": "A.8"
+   },
+   "A.8.6": {
+    "name": "Capacity management",
+    "group": "A.8"
+   },
+   "A.8.7": {
+    "name": "Malware protection",
+    "group": "A.8"
+   },
+   "A.8.8": {
+    "name": "Vulnerability management",
+    "group": "A.8"
+   },
+   "A.8.9": {
+    "name": "Configuration management",
+    "group": "A.8"
+   },
+   "A.8.10": {
+    "name": "Information deletion",
+    "group": "A.8"
+   },
+   "A.8.11": {
+    "name": "Data masking",
+    "group": "A.8"
+   },
+   "A.8.12": {
+    "name": "Data leakage prevention",
+    "group": "A.8"
+   },
+   "A.8.13": {
+    "name": "Information backup",
+    "group": "A.8"
+   },
+   "A.8.14": {
+    "name": "Redundancy",
+    "group": "A.8"
+   },
+   "A.8.15": {
+    "name": "Logging",
+    "group": "A.8"
+   },
+   "A.8.16": {
+    "name": "Monitoring activities",
+    "group": "A.8"
+   },
+   "A.8.17": {
+    "name": "Clock synchronization",
+    "group": "A.8"
+   },
+   "A.8.18": {
+    "name": "Privileged utility programs",
+    "group": "A.8"
+   },
+   "A.8.19": {
+    "name": "Software installation",
+    "group": "A.8"
+   },
+   "A.8.20": {
+    "name": "Network security",
+    "group": "A.8"
+   },
+   "A.8.21": {
+    "name": "Network service security",
+    "group": "A.8"
+   },
+   "A.8.22": {
+    "name": "Network segregation",
+    "group": "A.8"
+   },
+   "A.8.23": {
+    "name": "Web filtering",
+    "group": "A.8"
+   },
+   "A.8.24": {
+    "name": "Use of cryptography",
+    "group": "A.8"
+   },
+   "A.8.25": {
+    "name": "Secure development lifecycle",
+    "group": "A.8"
+   },
+   "A.8.26": {
+    "name": "Application security requirements",
+    "group": "A.8"
+   },
+   "A.8.27": {
+    "name": "Secure architecture principles",
+    "group": "A.8"
+   },
+   "A.8.28": {
+    "name": "Secure coding",
+    "group": "A.8"
+   },
+   "A.8.29": {
+    "name": "Security testing",
+    "group": "A.8"
+   },
+   "A.8.30": {
+    "name": "Outsourced development",
+    "group": "A.8"
+   },
+   "A.8.31": {
+    "name": "Environment separation",
+    "group": "A.8"
+   },
+   "A.8.32": {
+    "name": "Change management",
+    "group": "A.8"
+   },
+   "A.8.33": {
+    "name": "Test information",
+    "group": "A.8"
+   },
+   "A.8.34": {
+    "name": "Audit testing protection",
+    "group": "A.8"
+   }
+  }
+ },
+ "nist_800_53": {
+  "groups": [
+   {
+    "id": "AC",
+    "name": "Access Control"
+   },
+   {
+    "id": "AT",
+    "name": "Awareness and Training"
+   },
+   {
+    "id": "AU",
+    "name": "Audit and Accountability"
+   },
+   {
+    "id": "CA",
+    "name": "Assessment, Authorization, and Monitoring"
+   },
+   {
+    "id": "CM",
+    "name": "Configuration Management"
+   },
+   {
+    "id": "CP",
+    "name": "Contingency Planning"
+   },
+   {
+    "id": "IA",
+    "name": "Identification and Authentication"
+   },
+   {
+    "id": "IR",
+    "name": "Incident Response"
+   },
+   {
+    "id": "MA",
+    "name": "Maintenance"
+   },
+   {
+    "id": "MP",
+    "name": "Media Protection"
+   },
+   {
+    "id": "PE",
+    "name": "Physical and Environmental Protection"
+   },
+   {
+    "id": "PL",
+    "name": "Planning"
+   },
+   {
+    "id": "PM",
+    "name": "Program Management"
+   },
+   {
+    "id": "PS",
+    "name": "Personnel Security"
+   },
+   {
+    "id": "PT",
+    "name": "Personally Identifiable Information Processing and Transparency"
+   },
+   {
+    "id": "RA",
+    "name": "Risk Assessment"
+   },
+   {
+    "id": "SA",
+    "name": "System and Services Acquisition"
+   },
+   {
+    "id": "SC",
+    "name": "System and Communications Protection"
+   },
+   {
+    "id": "SI",
+    "name": "System and Information Integrity"
+   },
+   {
+    "id": "SR",
+    "name": "Supply Chain Risk Management"
+   }
+  ],
+  "controls": {
+   "AC-1": {
+    "name": "Policy and Procedures",
+    "group": "AC"
+   },
+   "AC-2": {
+    "name": "Account Management",
+    "group": "AC"
+   },
+   "AC-3": {
+    "name": "Access Enforcement",
+    "group": "AC"
+   },
+   "AC-4": {
+    "name": "Information Flow Enforcement",
+    "group": "AC"
+   },
+   "AC-5": {
+    "name": "Separation of Duties",
+    "group": "AC"
+   },
+   "AC-6": {
+    "name": "Least Privilege",
+    "group": "AC"
+   },
+   "AC-7": {
+    "name": "Unsuccessful Logon Attempts",
+    "group": "AC"
+   },
+   "AC-8": {
+    "name": "System Use Notification",
+    "group": "AC"
+   },
+   "AC-9": {
+    "name": "Previous Logon Notification",
+    "group": "AC"
+   },
+   "AC-10": {
+    "name": "Concurrent Session Control",
+    "group": "AC"
+   },
+   "AC-11": {
+    "name": "Device Lock",
+    "group": "AC"
+   },
+   "AC-12": {
+    "name": "Session Termination",
+    "group": "AC"
+   },
+   "AC-14": {
+    "name": "Permitted Actions Without Identification or Authentication",
+    "group": "AC"
+   },
+   "AC-16": {
+    "name": "Security and Privacy Attributes",
+    "group": "AC"
+   },
+   "AC-17": {
+    "name": "Remote Access",
+    "group": "AC"
+   },
+   "AC-18": {
+    "name": "Wireless Access",
+    "group": "AC"
+   },
+   "AC-19": {
+    "name": "Access Control for Mobile Devices",
+    "group": "AC"
+   },
+   "AC-20": {
+    "name": "Use of External Systems",
+    "group": "AC"
+   },
+   "AC-21": {
+    "name": "Information Sharing",
+    "group": "AC"
+   },
+   "AC-22": {
+    "name": "Publicly Accessible Content",
+    "group": "AC"
+   },
+   "AC-23": {
+    "name": "Data Mining Protection",
+    "group": "AC"
+   },
+   "AC-24": {
+    "name": "Access Control Decisions",
+    "group": "AC"
+   },
+   "AC-25": {
+    "name": "Reference Monitor",
+    "group": "AC"
+   },
+   "AT-1": {
+    "name": "Policy and Procedures",
+    "group": "AT"
+   },
+   "AT-2": {
+    "name": "Literacy Training and Awareness",
+    "group": "AT"
+   },
+   "AT-3": {
+    "name": "Role-based Training",
+    "group": "AT"
+   },
+   "AT-4": {
+    "name": "Training Records",
+    "group": "AT"
+   },
+   "AT-6": {
+    "name": "Training Feedback",
+    "group": "AT"
+   },
+   "AU-1": {
+    "name": "Policy and Procedures",
+    "group": "AU"
+   },
+   "AU-2": {
+    "name": "Event Logging",
+    "group": "AU"
+   },
+   "AU-3": {
+    "name": "Content of Audit Records",
+    "group": "AU"
+   },
+   "AU-4": {
+    "name": "Audit Log Storage Capacity",
+    "group": "AU"
+   },
+   "AU-5": {
+    "name": "Response to Audit Logging Process Failures",
+    "group": "AU"
+   },
+   "AU-6": {
+    "name": "Audit Record Review, Analysis, and Reporting",
+    "group": "AU"
+   },
+   "AU-7": {
+    "name": "Audit Record Reduction and Report Generation",
+    "group": "AU"
+   },
+   "AU-8": {
+    "name": "Time Stamps",
+    "group": "AU"
+   },
+   "AU-9": {
+    "name": "Protection of Audit Information",
+    "group": "AU"
+   },
+   "AU-10": {
+    "name": "Non-repudiation",
+    "group": "AU"
+   },
+   "AU-11": {
+    "name": "Audit Record Retention",
+    "group": "AU"
+   },
+   "AU-12": {
+    "name": "Audit Record Generation",
+    "group": "AU"
+   },
+   "AU-13": {
+    "name": "Monitoring for Information Disclosure",
+    "group": "AU"
+   },
+   "AU-14": {
+    "name": "Session Audit",
+    "group": "AU"
+   },
+   "AU-16": {
+    "name": "Cross-organizational Audit Logging",
+    "group": "AU"
+   },
+   "CA-1": {
+    "name": "Policy and Procedures",
+    "group": "CA"
+   },
+   "CA-2": {
+    "name": "Control Assessments",
+    "group": "CA"
+   },
+   "CA-3": {
+    "name": "Information Exchange",
+    "group": "CA"
+   },
+   "CA-5": {
+    "name": "Plan of Action and Milestones",
+    "group": "CA"
+   },
+   "CA-6": {
+    "name": "Authorization",
+    "group": "CA"
+   },
+   "CA-7": {
+    "name": "Continuous Monitoring",
+    "group": "CA"
+   },
+   "CA-8": {
+    "name": "Penetration Testing",
+    "group": "CA"
+   },
+   "CA-9": {
+    "name": "Internal System Connections",
+    "group": "CA"
+   },
+   "CM-1": {
+    "name": "Policy and Procedures",
+    "group": "CM"
+   },
+   "CM-2": {
+    "name": "Baseline Configuration",
+    "group": "CM"
+   },
+   "CM-3": {
+    "name": "Configuration Change Control",
+    "group": "CM"
+   },
+   "CM-4": {
+    "name": "Impact Analyses",
+    "group": "CM"
+   },
+   "CM-5": {
+    "name": "Access Restrictions for Change",
+    "group": "CM"
+   },
+   "CM-6": {
+    "name": "Configuration Settings",
+    "group": "CM"
+   },
+   "CM-7": {
+    "name": "Least Functionality",
+    "group": "CM"
+   },
+   "CM-8": {
+    "name": "System Component Inventory",
+    "group": "CM"
+   },
+   "CM-9": {
+    "name": "Configuration Management Plan",
+    "group": "CM"
+   },
+   "CM-10": {
+    "name": "Software Usage Restrictions",
+    "group": "CM"
+   },
+   "CM-11": {
+    "name": "User-installed Software",
+    "group": "CM"
+   },
+   "CM-12": {
+    "name": "Information Location",
+    "group": "CM"
+   },
+   "CM-13": {
+    "name": "Data Action Mapping",
+    "group": "CM"
+   },
+   "CM-14": {
+    "name": "Signed Components",
+    "group": "CM"
+   },
+   "CP-1": {
+    "name": "Policy and Procedures",
+    "group": "CP"
+   },
+   "CP-2": {
+    "name": "Contingency Plan",
+    "group": "CP"
+   },
+   "CP-3": {
+    "name": "Contingency Training",
+    "group": "CP"
+   },
+   "CP-4": {
+    "name": "Contingency Plan Testing",
+    "group": "CP"
+   },
+   "CP-6": {
+    "name": "Alternate Storage Site",
+    "group": "CP"
+   },
+   "CP-7": {
+    "name": "Alternate Processing Site",
+    "group": "CP"
+   },
+   "CP-8": {
+    "name": "Telecommunications Services",
+    "group": "CP"
+   },
+   "CP-9": {
+    "name": "System Backup",
+    "group": "CP"
+   },
+   "CP-10": {
+    "name": "System Recovery and Reconstitution",
+    "group": "CP"
+   },
+   "CP-11": {
+    "name": "Alternate Communications Protocols",
+    "group": "CP"
+   },
+   "CP-12": {
+    "name": "Safe Mode",
+    "group": "CP"
+   },
+   "CP-13": {
+    "name": "Alternative Security Mechanisms",
+    "group": "CP"
+   },
+   "IA-1": {
+    "name": "Policy and Procedures",
+    "group": "IA"
+   },
+   "IA-2": {
+    "name": "Identification and Authentication (Organizational Users)",
+    "group": "IA"
+   },
+   "IA-3": {
+    "name": "Device Identification and Authentication",
+    "group": "IA"
+   },
+   "IA-4": {
+    "name": "Identifier Management",
+    "group": "IA"
+   },
+   "IA-5": {
+    "name": "Authenticator Management",
+    "group": "IA"
+   },
+   "IA-6": {
+    "name": "Authentication Feedback",
+    "group": "IA"
+   },
+   "IA-7": {
+    "name": "Cryptographic Module Authentication",
+    "group": "IA"
+   },
+   "IA-8": {
+    "name": "Identification and Authentication (Non-organizational Users)",
+    "group": "IA"
+   },
+   "IA-9": {
+    "name": "Service Identification and Authentication",
+    "group": "IA"
+   },
+   "IA-10": {
+    "name": "Adaptive Authentication",
+    "group": "IA"
+   },
+   "IA-11": {
+    "name": "Re-authentication",
+    "group": "IA"
+   },
+   "IA-12": {
+    "name": "Identity Proofing",
+    "group": "IA"
+   },
+   "IA-13": {
+    "name": "Identity Providers and Authorization Servers",
+    "group": "IA"
+   },
+   "IR-1": {
+    "name": "Policy and Procedures",
+    "group": "IR"
+   },
+   "IR-2": {
+    "name": "Incident Response Training",
+    "group": "IR"
+   },
+   "IR-3": {
+    "name": "Incident Response Testing",
+    "group": "IR"
+   },
+   "IR-4": {
+    "name": "Incident Handling",
+    "group": "IR"
+   },
+   "IR-5": {
+    "name": "Incident Monitoring",
+    "group": "IR"
+   },
+   "IR-6": {
+    "name": "Incident Reporting",
+    "group": "IR"
+   },
+   "IR-7": {
+    "name": "Incident Response Assistance",
+    "group": "IR"
+   },
+   "IR-8": {
+    "name": "Incident Response Plan",
+    "group": "IR"
+   },
+   "IR-9": {
+    "name": "Information Spillage Response",
+    "group": "IR"
+   },
+   "MA-1": {
+    "name": "Policy and Procedures",
+    "group": "MA"
+   },
+   "MA-2": {
+    "name": "Controlled Maintenance",
+    "group": "MA"
+   },
+   "MA-3": {
+    "name": "Maintenance Tools",
+    "group": "MA"
+   },
+   "MA-4": {
+    "name": "Nonlocal Maintenance",
+    "group": "MA"
+   },
+   "MA-5": {
+    "name": "Maintenance Personnel",
+    "group": "MA"
+   },
+   "MA-6": {
+    "name": "Timely Maintenance",
+    "group": "MA"
+   },
+   "MA-7": {
+    "name": "Field Maintenance",
+    "group": "MA"
+   },
+   "MP-1": {
+    "name": "Policy and Procedures",
+    "group": "MP"
+   },
+   "MP-2": {
+    "name": "Media Access",
+    "group": "MP"
+   },
+   "MP-3": {
+    "name": "Media Marking",
+    "group": "MP"
+   },
+   "MP-4": {
+    "name": "Media Storage",
+    "group": "MP"
+   },
+   "MP-5": {
+    "name": "Media Transport",
+    "group": "MP"
+   },
+   "MP-6": {
+    "name": "Media Sanitization",
+    "group": "MP"
+   },
+   "MP-7": {
+    "name": "Media Use",
+    "group": "MP"
+   },
+   "MP-8": {
+    "name": "Media Downgrading",
+    "group": "MP"
+   },
+   "PE-1": {
+    "name": "Policy and Procedures",
+    "group": "PE"
+   },
+   "PE-2": {
+    "name": "Physical Access Authorizations",
+    "group": "PE"
+   },
+   "PE-3": {
+    "name": "Physical Access Control",
+    "group": "PE"
+   },
+   "PE-4": {
+    "name": "Access Control for Transmission",
+    "group": "PE"
+   },
+   "PE-5": {
+    "name": "Access Control for Output Devices",
+    "group": "PE"
+   },
+   "PE-6": {
+    "name": "Monitoring Physical Access",
+    "group": "PE"
+   },
+   "PE-8": {
+    "name": "Visitor Access Records",
+    "group": "PE"
+   },
+   "PE-9": {
+    "name": "Power Equipment and Cabling",
+    "group": "PE"
+   },
+   "PE-10": {
+    "name": "Emergency Shutoff",
+    "group": "PE"
+   },
+   "PE-11": {
+    "name": "Emergency Power",
+    "group": "PE"
+   },
+   "PE-12": {
+    "name": "Emergency Lighting",
+    "group": "PE"
+   },
+   "PE-13": {
+    "name": "Fire Protection",
+    "group": "PE"
+   },
+   "PE-14": {
+    "name": "Environmental Controls",
+    "group": "PE"
+   },
+   "PE-15": {
+    "name": "Water Damage Protection",
+    "group": "PE"
+   },
+   "PE-16": {
+    "name": "Delivery and Removal",
+    "group": "PE"
+   },
+   "PE-17": {
+    "name": "Alternate Work Site",
+    "group": "PE"
+   },
+   "PE-18": {
+    "name": "Location of System Components",
+    "group": "PE"
+   },
+   "PE-19": {
+    "name": "Information Leakage",
+    "group": "PE"
+   },
+   "PE-20": {
+    "name": "Asset Monitoring and Tracking",
+    "group": "PE"
+   },
+   "PE-21": {
+    "name": "Electromagnetic Pulse Protection",
+    "group": "PE"
+   },
+   "PE-22": {
+    "name": "Component Marking",
+    "group": "PE"
+   },
+   "PE-23": {
+    "name": "Facility Location",
+    "group": "PE"
+   },
+   "PL-1": {
+    "name": "Policy and Procedures",
+    "group": "PL"
+   },
+   "PL-2": {
+    "name": "System Security and Privacy Plans",
+    "group": "PL"
+   },
+   "PL-4": {
+    "name": "Rules of Behavior",
+    "group": "PL"
+   },
+   "PL-7": {
+    "name": "Concept of Operations",
+    "group": "PL"
+   },
+   "PL-8": {
+    "name": "Security and Privacy Architectures",
+    "group": "PL"
+   },
+   "PL-9": {
+    "name": "Central Management",
+    "group": "PL"
+   },
+   "PL-10": {
+    "name": "Baseline Selection",
+    "group": "PL"
+   },
+   "PL-11": {
+    "name": "Baseline Tailoring",
+    "group": "PL"
+   },
+   "PM-1": {
+    "name": "Information Security Program Plan",
+    "group": "PM"
+   },
+   "PM-2": {
+    "name": "Information Security Program Leadership Role",
+    "group": "PM"
+   },
+   "PM-3": {
+    "name": "Information Security and Privacy Resources",
+    "group": "PM"
+   },
+   "PM-4": {
+    "name": "Plan of Action and Milestones Process",
+    "group": "PM"
+   },
+   "PM-5": {
+    "name": "System Inventory",
+    "group": "PM"
+   },
+   "PM-6": {
+    "name": "Measures of Performance",
+    "group": "PM"
+   },
+   "PM-7": {
+    "name": "Enterprise Architecture",
+    "group": "PM"
+   },
+   "PM-8": {
+    "name": "Critical Infrastructure Plan",
+    "group": "PM"
+   },
+   "PM-9": {
+    "name": "Risk Management Strategy",
+    "group": "PM"
+   },
+   "PM-10": {
+    "name": "Authorization Process",
+    "group": "PM"
+   },
+   "PM-11": {
+    "name": "Mission and Business Process Definition",
+    "group": "PM"
+   },
+   "PM-12": {
+    "name": "Insider Threat Program",
+    "group": "PM"
+   },
+   "PM-13": {
+    "name": "Security and Privacy Workforce",
+    "group": "PM"
+   },
+   "PM-14": {
+    "name": "Testing, Training, and Monitoring",
+    "group": "PM"
+   },
+   "PM-15": {
+    "name": "Security and Privacy Groups and Associations",
+    "group": "PM"
+   },
+   "PM-16": {
+    "name": "Threat Awareness Program",
+    "group": "PM"
+   },
+   "PM-17": {
+    "name": "Protecting Controlled Unclassified Information on External Systems",
+    "group": "PM"
+   },
+   "PM-18": {
+    "name": "Privacy Program Plan",
+    "group": "PM"
+   },
+   "PM-19": {
+    "name": "Privacy Program Leadership Role",
+    "group": "PM"
+   },
+   "PM-20": {
+    "name": "Dissemination of Privacy Program Information",
+    "group": "PM"
+   },
+   "PM-21": {
+    "name": "Accounting of Disclosures",
+    "group": "PM"
+   },
+   "PM-22": {
+    "name": "Personally Identifiable Information Quality Management",
+    "group": "PM"
+   },
+   "PM-23": {
+    "name": "Data Governance Body",
+    "group": "PM"
+   },
+   "PM-24": {
+    "name": "Data Integrity Board",
+    "group": "PM"
+   },
+   "PM-25": {
+    "name": "Minimization of Personally Identifiable Information Used in Testing, Training, and Research",
+    "group": "PM"
+   },
+   "PM-26": {
+    "name": "Complaint Management",
+    "group": "PM"
+   },
+   "PM-27": {
+    "name": "Privacy Reporting",
+    "group": "PM"
+   },
+   "PM-28": {
+    "name": "Risk Framing",
+    "group": "PM"
+   },
+   "PM-29": {
+    "name": "Risk Management Program Leadership Roles",
+    "group": "PM"
+   },
+   "PM-30": {
+    "name": "Supply Chain Risk Management Strategy",
+    "group": "PM"
+   },
+   "PM-31": {
+    "name": "Continuous Monitoring Strategy",
+    "group": "PM"
+   },
+   "PM-32": {
+    "name": "Purposing",
+    "group": "PM"
+   },
+   "PS-1": {
+    "name": "Policy and Procedures",
+    "group": "PS"
+   },
+   "PS-2": {
+    "name": "Position Risk Designation",
+    "group": "PS"
+   },
+   "PS-3": {
+    "name": "Personnel Screening",
+    "group": "PS"
+   },
+   "PS-4": {
+    "name": "Personnel Termination",
+    "group": "PS"
+   },
+   "PS-5": {
+    "name": "Personnel Transfer",
+    "group": "PS"
+   },
+   "PS-6": {
+    "name": "Access Agreements",
+    "group": "PS"
+   },
+   "PS-7": {
+    "name": "External Personnel Security",
+    "group": "PS"
+   },
+   "PS-8": {
+    "name": "Personnel Sanctions",
+    "group": "PS"
+   },
+   "PS-9": {
+    "name": "Position Descriptions",
+    "group": "PS"
+   },
+   "PT-1": {
+    "name": "Policy and Procedures",
+    "group": "PT"
+   },
+   "PT-2": {
+    "name": "Authority to Process Personally Identifiable Information",
+    "group": "PT"
+   },
+   "PT-3": {
+    "name": "Personally Identifiable Information Processing Purposes",
+    "group": "PT"
+   },
+   "PT-4": {
+    "name": "Consent",
+    "group": "PT"
+   },
+   "PT-5": {
+    "name": "Privacy Notice",
+    "group": "PT"
+   },
+   "PT-6": {
+    "name": "System of Records Notice",
+    "group": "PT"
+   },
+   "PT-7": {
+    "name": "Specific Categories of Personally Identifiable Information",
+    "group": "PT"
+   },
+   "PT-8": {
+    "name": "Computer Matching Requirements",
+    "group": "PT"
+   },
+   "RA-1": {
+    "name": "Policy and Procedures",
+    "group": "RA"
+   },
+   "RA-2": {
+    "name": "Security Categorization",
+    "group": "RA"
+   },
+   "RA-3": {
+    "name": "Risk Assessment",
+    "group": "RA"
+   },
+   "RA-5": {
+    "name": "Vulnerability Monitoring and Scanning",
+    "group": "RA"
+   },
+   "RA-6": {
+    "name": "Technical Surveillance Countermeasures Survey",
+    "group": "RA"
+   },
+   "RA-7": {
+    "name": "Risk Response",
+    "group": "RA"
+   },
+   "RA-8": {
+    "name": "Privacy Impact Assessments",
+    "group": "RA"
+   },
+   "RA-9": {
+    "name": "Criticality Analysis",
+    "group": "RA"
+   },
+   "RA-10": {
+    "name": "Threat Hunting",
+    "group": "RA"
+   },
+   "SA-1": {
+    "name": "Policy and Procedures",
+    "group": "SA"
+   },
+   "SA-2": {
+    "name": "Allocation of Resources",
+    "group": "SA"
+   },
+   "SA-3": {
+    "name": "System Development Life Cycle",
+    "group": "SA"
+   },
+   "SA-4": {
+    "name": "Acquisition Process",
+    "group": "SA"
+   },
+   "SA-5": {
+    "name": "System Documentation",
+    "group": "SA"
+   },
+   "SA-8": {
+    "name": "Security and Privacy Engineering Principles",
+    "group": "SA"
+   },
+   "SA-9": {
+    "name": "External System Services",
+    "group": "SA"
+   },
+   "SA-10": {
+    "name": "Developer Configuration Management",
+    "group": "SA"
+   },
+   "SA-11": {
+    "name": "Developer Testing and Evaluation",
+    "group": "SA"
+   },
+   "SA-15": {
+    "name": "Development Process, Standards, and Tools",
+    "group": "SA"
+   },
+   "SA-16": {
+    "name": "Developer-provided Training",
+    "group": "SA"
+   },
+   "SA-17": {
+    "name": "Developer Security and Privacy Architecture and Design",
+    "group": "SA"
+   },
+   "SA-20": {
+    "name": "Customized Development of Critical Components",
+    "group": "SA"
+   },
+   "SA-21": {
+    "name": "Developer Screening",
+    "group": "SA"
+   },
+   "SA-22": {
+    "name": "Unsupported System Components",
+    "group": "SA"
+   },
+   "SA-23": {
+    "name": "Specialization",
+    "group": "SA"
+   },
+   "SA-24": {
+    "name": "Design For Cyber Resiliency",
+    "group": "SA"
+   },
+   "SC-1": {
+    "name": "Policy and Procedures",
+    "group": "SC"
+   },
+   "SC-2": {
+    "name": "Separation of System and User Functionality",
+    "group": "SC"
+   },
+   "SC-3": {
+    "name": "Security Function Isolation",
+    "group": "SC"
+   },
+   "SC-4": {
+    "name": "Information in Shared System Resources",
+    "group": "SC"
+   },
+   "SC-5": {
+    "name": "Denial-of-service Protection",
+    "group": "SC"
+   },
+   "SC-6": {
+    "name": "Resource Availability",
+    "group": "SC"
+   },
+   "SC-7": {
+    "name": "Boundary Protection",
+    "group": "SC"
+   },
+   "SC-8": {
+    "name": "Transmission Confidentiality and Integrity",
+    "group": "SC"
+   },
+   "SC-10": {
+    "name": "Network Disconnect",
+    "group": "SC"
+   },
+   "SC-11": {
+    "name": "Trusted Path",
+    "group": "SC"
+   },
+   "SC-12": {
+    "name": "Cryptographic Key Establishment and Management",
+    "group": "SC"
+   },
+   "SC-13": {
+    "name": "Cryptographic Protection",
+    "group": "SC"
+   },
+   "SC-15": {
+    "name": "Collaborative Computing Devices and Applications",
+    "group": "SC"
+   },
+   "SC-16": {
+    "name": "Transmission of Security and Privacy Attributes",
+    "group": "SC"
+   },
+   "SC-17": {
+    "name": "Public Key Infrastructure Certificates",
+    "group": "SC"
+   },
+   "SC-18": {
+    "name": "Mobile Code",
+    "group": "SC"
+   },
+   "SC-20": {
+    "name": "Secure Name/Address Resolution Service (Authoritative Source)",
+    "group": "SC"
+   },
+   "SC-21": {
+    "name": "Secure Name/Address Resolution Service (Recursive or Caching Resolver)",
+    "group": "SC"
+   },
+   "SC-22": {
+    "name": "Architecture and Provisioning for Name/Address Resolution Service",
+    "group": "SC"
+   },
+   "SC-23": {
+    "name": "Session Authenticity",
+    "group": "SC"
+   },
+   "SC-24": {
+    "name": "Fail in Known State",
+    "group": "SC"
+   },
+   "SC-25": {
+    "name": "Thin Nodes",
+    "group": "SC"
+   },
+   "SC-26": {
+    "name": "Decoys",
+    "group": "SC"
+   },
+   "SC-27": {
+    "name": "Platform-independent Applications",
+    "group": "SC"
+   },
+   "SC-28": {
+    "name": "Protection of Information at Rest",
+    "group": "SC"
+   },
+   "SC-29": {
+    "name": "Heterogeneity",
+    "group": "SC"
+   },
+   "SC-30": {
+    "name": "Concealment and Misdirection",
+    "group": "SC"
+   },
+   "SC-31": {
+    "name": "Covert Channel Analysis",
+    "group": "SC"
+   },
+   "SC-32": {
+    "name": "System Partitioning",
+    "group": "SC"
+   },
+   "SC-34": {
+    "name": "Non-modifiable Executable Programs",
+    "group": "SC"
+   },
+   "SC-35": {
+    "name": "External Malicious Code Identification",
+    "group": "SC"
+   },
+   "SC-36": {
+    "name": "Distributed Processing and Storage",
+    "group": "SC"
+   },
+   "SC-37": {
+    "name": "Out-of-band Channels",
+    "group": "SC"
+   },
+   "SC-38": {
+    "name": "Operations Security",
+    "group": "SC"
+   },
+   "SC-39": {
+    "name": "Process Isolation",
+    "group": "SC"
+   },
+   "SC-40": {
+    "name": "Wireless Link Protection",
+    "group": "SC"
+   },
+   "SC-41": {
+    "name": "Port and I/O Device Access",
+    "group": "SC"
+   },
+   "SC-42": {
+    "name": "Sensor Capability and Data",
+    "group": "SC"
+   },
+   "SC-43": {
+    "name": "Usage Restrictions",
+    "group": "SC"
+   },
+   "SC-44": {
+    "name": "Detonation Chambers",
+    "group": "SC"
+   },
+   "SC-45": {
+    "name": "System Time Synchronization",
+    "group": "SC"
+   },
+   "SC-46": {
+    "name": "Cross Domain Policy Enforcement",
+    "group": "SC"
+   },
+   "SC-47": {
+    "name": "Alternate Communications Paths",
+    "group": "SC"
+   },
+   "SC-48": {
+    "name": "Sensor Relocation",
+    "group": "SC"
+   },
+   "SC-49": {
+    "name": "Hardware-enforced Separation and Policy Enforcement",
+    "group": "SC"
+   },
+   "SC-50": {
+    "name": "Software-enforced Separation and Policy Enforcement",
+    "group": "SC"
+   },
+   "SC-51": {
+    "name": "Hardware-based Protection",
+    "group": "SC"
+   },
+   "SI-1": {
+    "name": "Policy and Procedures",
+    "group": "SI"
+   },
+   "SI-2": {
+    "name": "Flaw Remediation",
+    "group": "SI"
+   },
+   "SI-3": {
+    "name": "Malicious Code Protection",
+    "group": "SI"
+   },
+   "SI-4": {
+    "name": "System Monitoring",
+    "group": "SI"
+   },
+   "SI-5": {
+    "name": "Security Alerts, Advisories, and Directives",
+    "group": "SI"
+   },
+   "SI-6": {
+    "name": "Security and Privacy Function Verification",
+    "group": "SI"
+   },
+   "SI-7": {
+    "name": "Software, Firmware, and Information Integrity",
+    "group": "SI"
+   },
+   "SI-8": {
+    "name": "Spam Protection",
+    "group": "SI"
+   },
+   "SI-10": {
+    "name": "Information Input Validation",
+    "group": "SI"
+   },
+   "SI-11": {
+    "name": "Error Handling",
+    "group": "SI"
+   },
+   "SI-12": {
+    "name": "Information Management and Retention",
+    "group": "SI"
+   },
+   "SI-13": {
+    "name": "Predictable Failure Prevention",
+    "group": "SI"
+   },
+   "SI-14": {
+    "name": "Non-persistence",
+    "group": "SI"
+   },
+   "SI-15": {
+    "name": "Information Output Filtering",
+    "group": "SI"
+   },
+   "SI-16": {
+    "name": "Memory Protection",
+    "group": "SI"
+   },
+   "SI-17": {
+    "name": "Fail-safe Procedures",
+    "group": "SI"
+   },
+   "SI-18": {
+    "name": "Personally Identifiable Information Quality Operations",
+    "group": "SI"
+   },
+   "SI-19": {
+    "name": "De-identification",
+    "group": "SI"
+   },
+   "SI-20": {
+    "name": "Tainting",
+    "group": "SI"
+   },
+   "SI-21": {
+    "name": "Information Refresh",
+    "group": "SI"
+   },
+   "SI-22": {
+    "name": "Information Diversity",
+    "group": "SI"
+   },
+   "SI-23": {
+    "name": "Information Fragmentation",
+    "group": "SI"
+   },
+   "SR-1": {
+    "name": "Policy and Procedures",
+    "group": "SR"
+   },
+   "SR-2": {
+    "name": "Supply Chain Risk Management Plan",
+    "group": "SR"
+   },
+   "SR-3": {
+    "name": "Supply Chain Controls and Processes",
+    "group": "SR"
+   },
+   "SR-4": {
+    "name": "Provenance",
+    "group": "SR"
+   },
+   "SR-5": {
+    "name": "Acquisition Strategies, Tools, and Methods",
+    "group": "SR"
+   },
+   "SR-6": {
+    "name": "Supplier Assessments and Reviews",
+    "group": "SR"
+   },
+   "SR-7": {
+    "name": "Supply Chain Operations Security",
+    "group": "SR"
+   },
+   "SR-8": {
+    "name": "Notification Agreements",
+    "group": "SR"
+   },
+   "SR-9": {
+    "name": "Tamper Resistance and Detection",
+    "group": "SR"
+   },
+   "SR-10": {
+    "name": "Inspection of Systems or Components",
+    "group": "SR"
+   },
+   "SR-11": {
+    "name": "Component Authenticity",
+    "group": "SR"
+   },
+   "SR-12": {
+    "name": "Component Disposal",
+    "group": "SR"
+   }
+  }
+ }
+}

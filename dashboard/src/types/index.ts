@@ -241,6 +241,7 @@ export interface AlertDetail extends Alert {
   rule: { id: string; title: string; description: string | null; level: string; tags: string[]; content: string } | null
   rule_fired_24h: number
   mitre: Array<{ id: string; name: string | null; tactic: string | null; url: string | null }>
+  compliance?: Record<string, Record<string, 'explicit' | 'derived'>>
   event: {
     id: string; timestamp: string; log_type: string | null; location: string | null; decoder: string | null
     full_log: string | null; data: Record<string, unknown>

@@ -29,3 +29,6 @@ tags:
   - attack.initial_access
   - attack.t1078
   - attack.t1110
+  - pci_dss.8.3.4
+  - iso27001.a.8.5
+  - nist.ac-7

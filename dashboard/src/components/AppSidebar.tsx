@@ -60,6 +60,7 @@ export const NAVIGATION: readonly { readonly label: string | null; readonly item
     { key: 'intel', label: 'Threat intel', icon: Hash, pages: [
       { to: '/threat-iocs', label: 'Threat IoCs' },
       { to: '/mitre-heatmap', label: 'MITRE coverage' },
+      { to: '/compliance', label: 'Compliance' },
     ] },
     { key: 'dashboards', label: 'Dashboards', icon: LayoutGrid, pages: [{ to: '/dashboards', label: 'Dashboards' }] },
   ] },

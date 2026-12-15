@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import JsonHighlight from '@/components/JsonHighlight'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import type { Alert, AlertDetail } from '@/types'
 import SeverityBadge from './SeverityBadge'
 import StatusBadge from './StatusBadge'
@@ -26,6 +26,8 @@ interface Props {
   variant: 'page' | 'modal'
   onClose?: () => void       // modal only
 }
+
+const COMPLIANCE_LABELS: Record<string, string> = { pci_dss: 'PCI DSS', iso27001: 'ISO 27001', nist_800_53: 'NIST 800-53' }
 
 type Tab = 'overview' | 'process' | 'table' | 'json'
 type DocValue = string | number | boolean | null | undefined | string[]
@@ -198,6 +200,7 @@ function DocumentTable({ doc, onPivot }: { doc: Record<string, DocValue>; onPivo
 function Overview({ a, d, onPivot, wide }: { a: Alert; d?: AlertDetail; onPivot: (q: string) => void; wide?: boolean }) {
   const ctx = a.context ?? {}
   const data = d?.event?.data ?? {}
+  const complianceRows = Object.entries(d?.compliance ?? {}).map(([fw, c]) => [fw, Object.entries(c).sort(([a, ba], [b, bb]) => ba === bb ? a.localeCompare(b, undefined, { numeric: true }) : ba === 'explicit' ? -1 : 1)] as const).filter(([, c]) => c.length > 0)
   const keyFields = ['source.ip', 'user.name', 'user.target', 'http.request.method', 'url.path', 'http.response.status_code',
     'user_agent.original', 'event.action', 'process.command_line', 'process.name', 'destination.ip', 'destination.port']
     .filter(k => data[k] !== undefined && data[k] !== null && data[k] !== '')
@@ -285,6 +288,27 @@ function Overview({ a, d, onPivot, wide }: { a: Alert; d?: AlertDetail; onPivot:
       )}
 
       </div>
+
+      {complianceRows.length > 0 && (
+        <Section icon={<LayoutList size={13} />} title="Compliance">
+          <div className="cv-stack" style={{ gap: 8 }}>
+            {complianceRows.map(([fw, controls]) => (
+              <div key={fw} className="cv-row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="cv-muted cv-small" style={{ minWidth: 96 }}>{COMPLIANCE_LABELS[fw] ?? fw}</span>
+                {controls.slice(0, 8).map(([cid, basis]) => (
+                  <Link key={cid} to={`/compliance?fw=${encodeURIComponent(fw)}&control=${encodeURIComponent(cid)}`}
+                    title={basis === 'explicit' ? 'Mapped by the rule' : 'Derived from MITRE ATT&CK'}
+                    className={`cv-chip cv-mono ${basis === 'explicit' ? 'cv-chip--info' : ''}`}
+                    style={basis === 'explicit' ? undefined : { background: 'transparent', border: '1px solid currentColor' }}>
+                    {cid}
+                  </Link>
+                ))}
+                {controls.length > 8 && <Link to={`/compliance?fw=${encodeURIComponent(fw)}`} className="cv-muted cv-small">+{controls.length - 8} more</Link>}
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       {d?.ueba && (
         <Section icon={<Activity size={13} />} title="Behavioural anomaly (UEBA)"

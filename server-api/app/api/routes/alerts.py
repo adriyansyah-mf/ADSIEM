@@ -9,6 +9,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.compliance.mapping import controls_for_alert
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, get_scoped_group, require_permission, fetch_scoped
@@ -160,6 +161,7 @@ async def get_alert(
         if info["id"] not in seen:
             seen.add(info["id"])
             out.mitre.append(info)
+    out.compliance = controls_for_alert(techniques, list(rule.tags or []) if rule else None)
 
     if rule or alert.rule_id:
         same_rule = Alert.rule_id == rule.id if rule else Alert.rule_id == alert.rule_id
