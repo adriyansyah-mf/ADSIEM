@@ -62,6 +62,7 @@ from app.api.routes.intel import router as intel_router
 from app.api.routes.ai_skills import router as ai_skills_router
 from app.api.routes.rule_quality import router as rule_quality_router
 from app.api.routes.mitre import router as mitre_router
+from app.api.routes.compliance import router as compliance_router
 from app.api.routes.ws import router as ws_router, manager as ws_manager
 from app.api.routes.stream import router as stream_router
 from app.api.routes.elastic import router as elastic_router
@@ -807,7 +808,7 @@ for router in [
     enrollment_tokens_router, audit_logs_router, log_archive_router,
     export_router, suppressions_router, ioc_whitelist_router, syslog_sources_router, metrics_router, handover_router,
     hunt_schedules_router, sop_router, soar_router, search_router,
-    reports_router, assistant_router, mitre_router, ws_router, stream_router, elastic_router,
+    reports_router, assistant_router, mitre_router, compliance_router, ws_router, stream_router, elastic_router,
     investigations_router, investigation_chat_router, yara_drafts_router, knowledge_router, evidence_router,
     iocs_router, ai_skills_router, retro_hunts_router, intel_router, rule_quality_router, incident_reports_router,
     prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, netflow_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router,
