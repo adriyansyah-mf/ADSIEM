@@ -1,0 +1,26 @@
+title: 'Possible DNS Tunnel: Random Subdomains Of One Domain'
+id: rule-behavior-dns-tunnel
+description: >-
+  One program (process.executable) on the host resolved at least 30 distinct
+  long, random-looking names (base32, base64 or hex, 20+ characters) under the
+  same registered domain (dns.registered_domain) within an hour;
+  behavior.unique_names counts them and dns.question.name shows one. This is
+  data carried in DNS queries: iodine, dnscat2 and the DNS channels of C2
+  frameworks, which work even where every other outbound port is closed and
+  whatever the domain's reputation. Antivirus and some CDN reputation lookups
+  look similar: lookups the host made while it learned are left out, and
+  domains in the behavior_dns_tunnel_ignore setting are skipped. Raised once
+  a day per host and domain.
+logsource:
+  product: siem
+  service: behavior
+detection:
+  selection:
+    event.action: behavior_dns_tunnel
+  condition: selection
+level: high
+tags:
+  - attack.command_and_control
+  - attack.t1071.004
+  - attack.exfiltration
+  - attack.t1048

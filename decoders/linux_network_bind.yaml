@@ -10,6 +10,7 @@ fields:
   process.pid: pid
   process.thread.id: tgid
   process.name: comm
+  process.executable: exe
   user.id: uid
   group.id: gid
   event.start: ts

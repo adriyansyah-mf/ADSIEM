@@ -5,6 +5,7 @@ package firewall
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,8 +23,8 @@ func TestIsolationTableInANetworkNamespace(t *testing.T) {
 	isolate := filepath.Join(dir, "isolate.nft")
 	release := filepath.Join(dir, "release.nft")
 	// allow the "server" 10.9.9.2 and its v6 twin; 10.9.9.3 / fd00::3 are anyone else
-	if err := os.WriteFile(isolate, []byte(nftIsolateScript([]string{"127.0.0.0/8", "10.9.9.2/32", "fd00::2/128",
-		"fe80::/10", "ff02::/16", "10.9.9.2"})), 0o600); err != nil { // a duplicate on purpose: auto-merge
+	if err := os.WriteFile(isolate, []byte(nftIsolateScript(append(slices.Clone(alwaysProtected), "10.9.9.2/32", "fd00::2/128",
+		"10.9.9.2"))), 0o600); err != nil { // a duplicate on purpose: auto-merge
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(release, []byte("table inet "+isolateTable+" {}\ndelete table inet "+isolateTable+"\n"), 0o600); err != nil {
@@ -34,6 +35,8 @@ ip link set lo up
 ip link add d0 type dummy && ip link set d0 up
 ip addr add 10.9.9.1/24 dev d0
 ip -6 addr add fd00::1/64 dev d0 nodad
+ip -6 addr add fe80::1/64 dev d0 nodad
+ip addr add 169.254.1.1/16 dev d0
 # a UDP datagram the output chain drops fails in sendto with EPERM; an allowed
 # one leaves (nobody answers on a dummy link: that's fine). ping is no use
 # here: an ICMP socket loses a dropped packet without an error.
@@ -45,6 +48,13 @@ echo "other4=$(send -4 10.9.9.3)"
 echo "server6=$(send -6 fd00::2)"
 echo "other6=$(send -6 fd00::3)"
 echo "loopback=$(send -4 127.0.0.1)"
+# a LAN neighbour by its IPv6 link-local address (SMB, WinRM, SSH to
+# fe80::x%if work without any routed address) and the cloud metadata service
+echo "linklocal6=$(send -6 fe80::3%d0)"
+echo "metadata=$(send -4 169.254.169.254)"
+# neighbour discovery stays open both ways (a dummy link has no NDP to
+# watch: the kernel's loaded ruleset is checked instead)
+echo "ndp_rule=$(nft list ruleset | grep -c nd-neighbor-solicit)"
 nft -f ` + release + ` || { echo RELEASE_FAILED; exit 1; }
 nft list tables | grep -q ` + isolateTable + ` && echo table_left || echo table_gone
 echo "after4=$(send -4 10.9.9.3)"
@@ -55,7 +65,7 @@ echo "after4=$(send -4 10.9.9.3)"
 		t.Fatalf("netns run: %v\n%s", err, got)
 	}
 	for _, want := range []string{"server4=sent", "other4=blocked", "server6=sent", "other6=blocked",
-		"loopback=sent", "table_gone", "after4=sent"} {
+		"loopback=sent", "linklocal6=blocked", "metadata=blocked", "ndp_rule=2", "table_gone", "after4=sent"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}

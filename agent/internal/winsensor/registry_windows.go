@@ -37,7 +37,7 @@ func (w *watched) target(rel string) string {
 }
 
 // RegistryOptions: OnSet gets every value set in a persistence key (the
-// persistence guard); Quiet sends no lines (Sysmon already reports them).
+// persistence guard); Quiet sends no lines (the ETW sensor is off).
 type RegistryOptions struct {
 	OnSet func(RegSet)
 	Quiet bool

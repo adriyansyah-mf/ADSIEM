@@ -14,11 +14,19 @@ import (
 const (
 	isolateAllowOut = "SIEM-Isolate-Allow-Out"
 	isolateAllowIn  = "SIEM-Isolate-Allow-In"
+	// block rules win over allow rules on Windows: DNS stays closed even to
+	// an allowed address (the gateway is often the LAN's resolver, and a DNS
+	// tunnel through it is C2 all the same)
+	isolateBlockDNSUDP = "SIEM-Isolate-Block-DNS-UDP"
+	isolateBlockDNSTCP = "SIEM-Isolate-Block-DNS-TCP"
 )
+
+// isolationRuleNames are every rule an isolation adds, for removal.
+var isolationRuleNames = []string{isolateAllowOut, isolateAllowIn, isolateBlockDNSUDP, isolateBlockDNSTCP}
 
 // Isolate (and, when already isolated, an allow list update).
 func (b *NetshBackend) Isolate(allow []string) error {
-	remote := netshRemoteIPs(allow)
+	remote := netshRemoteIPs(withoutLinkScoped(allow))
 	if remote == "" {
 		return fmt.Errorf("no address to keep reachable: refusing to isolate")
 	}
@@ -26,6 +34,8 @@ func (b *NetshBackend) Isolate(allow []string) error {
 	steps := [][]string{
 		{"firewall", "add", "rule", "name=" + isolateAllowOut, "dir=out", "action=allow", "remoteip=" + remote, "enable=yes"},
 		{"firewall", "add", "rule", "name=" + isolateAllowIn, "dir=in", "action=allow", "remoteip=" + remote, "enable=yes"},
+		{"firewall", "add", "rule", "name=" + isolateBlockDNSUDP, "dir=out", "action=block", "protocol=UDP", "remoteport=53,853", "enable=yes"},
+		{"firewall", "add", "rule", "name=" + isolateBlockDNSTCP, "dir=out", "action=block", "protocol=TCP", "remoteport=53,853", "enable=yes"},
 		{"set", "allprofiles", "state", "on"},
 		{"set", "allprofiles", "firewallpolicy", "blockinbound,blockoutbound"},
 	}
@@ -49,7 +59,7 @@ func (b *NetshBackend) Unisolate() error {
 }
 
 func (b *NetshBackend) deleteIsolationRules() {
-	for _, n := range []string{isolateAllowOut, isolateAllowIn} {
+	for _, n := range isolationRuleNames {
 		_ = b.netsh("firewall", "delete", "rule", "name="+n) // absent: fine
 	}
 }

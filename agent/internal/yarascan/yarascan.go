@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -437,7 +438,20 @@ type scanMeta struct {
 	part    string // "head" or "tail" for a file too large to scan whole
 }
 
-func (s *Scanner) scan(ctx context.Context, j job, force bool) ([]yara.RuleMatch, int, error) {
+func (s *Scanner) scan(ctx context.Context, j job, force bool) (matches []yara.RuleMatch, hits int, err error) {
+	// the file, its unpacked members and the hooks' parsers (TLSH,
+	// Authenticode, ML features) all read attacker-made bytes: a panic in any
+	// of them loses this file's scan and is reported, the agent keeps running
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("yara: scan panicked", "path", j.path, "trigger", j.trigger, "panic", p, "stack", string(debug.Stack()))
+			matches, hits, err = nil, 0, fmt.Errorf("scan of %s panicked: %v", j.path, p)
+		}
+	}()
+	return s.scanFile(ctx, j, force)
+}
+
+func (s *Scanner) scanFile(ctx context.Context, j job, force bool) ([]yara.RuleMatch, int, error) {
 	rules, hash := s.current()
 	haveRules := rules != nil && rules.Len() > 0
 	if !haveRules && s.opts.OnHash == nil && s.opts.OnData == nil {

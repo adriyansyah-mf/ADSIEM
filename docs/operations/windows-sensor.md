@@ -68,7 +68,8 @@ Written against the Sigma categories, so they also fire on Sysmon's events (`tes
 
 ```yaml
 etw:
-  mode: auto               # auto: off when Sysmon is installed; on; off
+  mode: auto               # auto / on: runs, Sysmon installed or not; off: stops it (and with it
+                           # prevention, ransomware heuristics, AMSI script scan, driver check, IOA)
   disabled_events: []      # file, image, access, thread, registry
 ```
 

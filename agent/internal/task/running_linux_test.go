@@ -123,6 +123,7 @@ func TestQuarantineFindsAProgramInAnotherMountNamespace(t *testing.T) {
 		t.Fatalf("HostPath = %q, want %q", got, hostFile)
 	}
 
+	t.Cleanup(func() { _ = chattrImmutable(hostFile, false) }) // as root +i applies: let TempDir go
 	out, err := quarantineAndStop(reported)
 	if err != nil {
 		t.Fatal(err)

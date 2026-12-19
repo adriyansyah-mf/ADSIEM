@@ -3,11 +3,16 @@ id: rule-behavior-beaconing
 description: >-
   One program (process.executable) connected to the same external address and
   port at a steady rhythm: at least 8 connections, a median gap of
-  behavior.interval_s seconds (10 s to 1 h) with little jitter
-  (behavior.jitter, at most 0.2). Command-and-control implants check in like
-  this. Destinations that more than three hosts of the group call on a timer
-  (updaters, monitoring) are left out. Check the destination's reputation and
-  block it on the IP Blocklist page if it is malicious.
+  behavior.interval_s seconds (10 s to 6 h) with little jitter
+  (behavior.jitter, at most 0.2), or at least 12 connections with jitter up
+  to 0.4 whose gaps stay within a factor of 5 (randomised sleep, as Cobalt
+  Strike and Mythic jitter makes it). Command-and-control implants check in
+  like this. Destinations that more than three hosts of the group call on a
+  timer (updaters, monitoring) are left out here, unless the program runs from
+  a user-writable folder; hosts that pick such a timer up after learning raise
+  "Beaconing To One External Host Spreading Across Hosts" instead. Check the
+  destination's reputation and block it on the IP Blocklist page if it is
+  malicious.
 logsource:
   product: siem
   service: behavior

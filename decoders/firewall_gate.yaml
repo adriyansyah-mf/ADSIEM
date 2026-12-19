@@ -1,0 +1,24 @@
+# The agent's firewall engine (agent/internal/firewall): rules applied,
+# expired, rejected by the guard or failed, host isolation and release
+# (error: why, e.g. "server unreachable for 1h0m0s" when it released itself),
+# IOC and lateral-movement sets. Sent as JSON.
+name: firewall_gate
+log_type: firewall_gate
+type: json
+priority: 3
+enabled: true
+fields:
+  event.action: event
+  firewall.rule_id: rule_id
+  firewall.action: action
+  firewall.cidr: cidr
+  firewall.proto: proto
+  firewall.port: port
+  network.direction: direction
+  firewall.ttl: ttl
+  firewall.reason: reason
+  firewall.backend: backend
+  firewall.dry_run: dry_run
+  error.message: error
+static_fields:
+  event.category: configuration

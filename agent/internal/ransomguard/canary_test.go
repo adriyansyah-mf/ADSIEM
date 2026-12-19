@@ -151,3 +151,45 @@ func TestGuardReportsRetired(t *testing.T) {
 		t.Fatal("retired canary replanted")
 	}
 }
+
+// The built-in allow list is by name only for programs in system or program
+// locations: ransomware named after an allowed tool, or a Linux process that
+// set its comm to one, still meets the heuristics.
+func TestBuiltinAllowListNeedsASystemLocation(t *testing.T) {
+	cases := []struct {
+		image, comm string
+		allowed     bool
+	}{
+		{`C:\Windows\System32\Robocopy.exe`, "Robocopy.exe", true},
+		{`C:\Program Files\Git\cmd\git.exe`, "git.exe", true},
+		{`C:\Users\bob\AppData\Local\Temp\robocopy.exe`, "robocopy.exe", false},
+		{`D:\Windows\System32\robocopy.exe`, "robocopy.exe", false}, // not the system drive
+		{"/usr/bin/rsync", "rsync", true},
+		{"/tmp/.x/rsync", "rsync", false},
+		{"/home/bob/locker", "rsync", false}, // comm renamed to an allowed name
+		{"", "rsync", false},
+	}
+	for _, c := range cases {
+		d := newDetector(nil)
+		fired := false
+		for i := 0; i < 2*minExtRenames; i++ {
+			e := ev(13, "rename", fmt.Sprintf(`/home/bob/d/%d.locked`, i), fmt.Sprintf(`/home/bob/d/%d.txt`, i), 0)
+			e.Image, e.Comm = c.image, c.comm
+			if d.observe(e) != nil {
+				fired = true
+			}
+		}
+		if fired == c.allowed {
+			t.Errorf("%q (comm %q): fired=%v, want allowed=%v", c.image, c.comm, fired, c.allowed)
+		}
+	}
+	// the operator's own list stays by name, wherever the program is
+	d := newDetector([]string{"mybackup"})
+	for i := 0; i < 2*minExtRenames; i++ {
+		e := ev(14, "rename", fmt.Sprintf(`/home/bob/d/%d.bak`, i), fmt.Sprintf(`/home/bob/d/%d.txt`, i), 0)
+		e.Image, e.Comm = "", "mybackup" // image not known yet
+		if f := d.observe(e); f != nil {
+			t.Fatalf("operator allow by comm with no image: %+v", f)
+		}
+	}
+}

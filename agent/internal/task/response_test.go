@@ -178,6 +178,7 @@ func TestQuarantineStatePersists(t *testing.T) {
 	setQuarantineStore(statePath)
 
 	path := newTempFile(t, "persisted")
+	t.Cleanup(func() { _ = chattrImmutable(path, false) }) // as root +i applies: let TempDir go
 	if _, err := quarantineFile(path); err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/siem-platform/agent/internal/atomicfile"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -74,7 +76,9 @@ func (a *FileApplier) save(st fileState) {
 	}
 	_ = os.MkdirAll(filepath.Dir(a.StatePath), 0o755)
 	b, _ := json.Marshal(st)
-	_ = os.WriteFile(a.StatePath, b, 0o600)
+	if err := atomicfile.Write(a.StatePath, b, 0o600); err != nil {
+		slog.Warn("browser policy: state not saved", "path", a.StatePath, "err", err)
+	}
 }
 
 func writeAtomic(path string, data []byte) error {

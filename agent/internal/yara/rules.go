@@ -122,7 +122,18 @@ const (
 var stepBudget int64 = 200_000_000
 
 // Scan runs every rule over data.
-func (r *Rules) Scan(ctx context.Context, data []byte) (Result, error) {
+func (r *Rules) Scan(ctx context.Context, data []byte) (res Result, err error) {
+	// data is whatever is on disk, attacker-made included: a bug in a module
+	// (pe, elf, math) must cost this one scan, not the agent
+	defer func() {
+		if p := recover(); p != nil {
+			res, err = Result{}, fmt.Errorf("yara: scan panicked: %v", p)
+		}
+	}()
+	return r.scan(ctx, data)
+}
+
+func (r *Rules) scan(ctx context.Context, data []byte) (Result, error) {
 	sc := newScanCtx(ctx, r, data)
 	var res Result
 	globalFail := map[string]bool{}

@@ -26,8 +26,11 @@ firewall:
 
 # Windows Event Log channels: path is "eventlog:<channel name>" as shown by
 #   wevtutil el
-# Sysmon and PowerShell/Operational only produce events once Sysmon is
-# installed and script block logging is enabled; a missing channel is retried.
+# PowerShell/Operational only produces events once script block logging is
+# enabled; a missing channel is retried. Process, network, DNS, file and
+# registry telemetry comes from the agent's ETW sensor: Sysmon is not needed
+# (add eventlog:Microsoft-Windows-Sysmon/Operational, type windows_sysmon,
+# only if you want both; the same activity then arrives twice).
 logs:
   - path: eventlog:Security
     type: windows_security
@@ -35,8 +38,6 @@ logs:
     type: windows_system
   - path: eventlog:Application
     type: windows_application
-  - path: eventlog:Microsoft-Windows-Sysmon/Operational
-    type: windows_sysmon
   - path: eventlog:Microsoft-Windows-PowerShell/Operational
     type: windows_powershell
   # App Control (WDAC) blocks: a program refused before it runs leaves no

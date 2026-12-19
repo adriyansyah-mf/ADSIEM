@@ -1,0 +1,139 @@
+title: Program Other Than A Browser Used A DNS-over-HTTPS Resolver
+id: rule-net-doh-non-browser
+description: >-
+  A program that is not a browser resolved a public DNS-over-HTTPS resolver's
+  name (dns.google, cloudflare-dns.com, dns.quad9.net and the like) or opened
+  HTTPS (port 443) to one of its addresses. Name lookups sent inside HTTPS
+  never show up as DNS queries, so the agent's DNS telemetry, DNS tunnel and
+  suspicious-domain checks and the web block's DNS sink all miss them; C2
+  implants (Cobalt Strike, Sliver, Godoh) and some droppers use DoH for that
+  reason. Browsers do it on their own and are left out, as is Windows' own
+  DNS client (C:\Windows\System32\svchost.exe) when DoH is turned on by
+  policy. Raised once a day per host and program.
+detection:
+  doh_name:
+    event.action: dns_query
+    dns.question.name:
+      - dns.google
+      - dns.google.com
+      - cloudflare-dns.com
+      - mozilla.cloudflare-dns.com
+      - chrome.cloudflare-dns.com
+      - one.one.one.one
+      - 1dot1dot1dot1.cloudflare-dns.com
+      - security.cloudflare-dns.com
+      - family.cloudflare-dns.com
+      - dns.quad9.net
+      - dns9.quad9.net
+      - dns10.quad9.net
+      - dns11.quad9.net
+      - doh.opendns.com
+      - doh.familyshield.opendns.com
+      - dns.adguard-dns.com
+      - dns.adguard.com
+      - dns.nextdns.io
+      - doh.cleanbrowsing.org
+      - doh.mullvad.net
+      - dns.controld.com
+      - freedns.controld.com
+  doh_connect_action:
+    event.action:
+      - network_connect
+      - network_connection
+    destination.port: '443'
+  doh_connect_ip:
+    destination.ip|cidr:
+      - 1.1.1.1/32
+      - 1.0.0.1/32
+      - 1.1.1.2/32
+      - 1.0.0.2/32
+      - 1.1.1.3/32
+      - 1.0.0.3/32
+      - 8.8.8.8/32
+      - 8.8.4.4/32
+      - 9.9.9.9/32
+      - 149.112.112.112/32
+      - 9.9.9.10/32
+      - 9.9.9.11/32
+      - 208.67.222.222/32
+      - 208.67.220.220/32
+      - 94.140.14.14/32
+      - 94.140.15.15/32
+      - 45.90.28.0/24
+      - 45.90.30.0/24
+      - 2606:4700:4700::1111/128
+      - 2606:4700:4700::1001/128
+      - 2001:4860:4860::8888/128
+      - 2001:4860:4860::8844/128
+      - 2620:fe::fe/128
+      - 2620:fe::9/128
+  doh_connect_addr:
+    destination.address|cidr:
+      - 1.1.1.1/32
+      - 1.0.0.1/32
+      - 1.1.1.2/32
+      - 1.0.0.2/32
+      - 1.1.1.3/32
+      - 1.0.0.3/32
+      - 8.8.8.8/32
+      - 8.8.4.4/32
+      - 9.9.9.9/32
+      - 149.112.112.112/32
+      - 9.9.9.10/32
+      - 9.9.9.11/32
+      - 208.67.222.222/32
+      - 208.67.220.220/32
+      - 94.140.14.14/32
+      - 94.140.15.15/32
+      - 45.90.28.0/24
+      - 45.90.30.0/24
+      - 2606:4700:4700::1111/128
+      - 2606:4700:4700::1001/128
+      - 2001:4860:4860::8888/128
+      - 2001:4860:4860::8844/128
+      - 2620:fe::fe/128
+      - 2620:fe::9/128
+  browser_windows:
+    process.name|endswith:
+      - \chrome.exe
+      - \msedge.exe
+      - \msedgewebview2.exe
+      - \firefox.exe
+      - \brave.exe
+      - \opera.exe
+      - \vivaldi.exe
+      - \arc.exe
+  windows_dns_client:
+    process.name: C:\Windows\System32\svchost.exe
+  browser_linux:
+    process.name:
+      - chrome
+      - chromium
+      - chromium-browse
+      - firefox
+      - firefox-bin
+      - firefox-esr
+      - brave
+      - opera
+      - vivaldi-bin
+      - Isolated Web Co
+      - Socket Process
+      - systemd-resolve
+      - dnscrypt-proxy
+      - cloudflared
+  browser_linux_threads:
+    process.name|startswith:
+      - 'DNS Res'
+      - 'Chrome_'
+  condition: (doh_name or (doh_connect_action and (doh_connect_ip or doh_connect_addr))) and not browser_windows and not windows_dns_client and not browser_linux and not browser_linux_threads
+suppression:
+  timewindow: 86400
+  group_by:
+    - hostname
+    - process.name
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1071.004
+  - attack.t1572
+  - attack.defense_evasion

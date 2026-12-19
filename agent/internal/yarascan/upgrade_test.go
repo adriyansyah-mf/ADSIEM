@@ -302,7 +302,9 @@ func TestCheckExecRefusesWhatItQuarantined(t *testing.T) {
 	ctx := context.Background()
 	// read through another name, as the fanotify descriptor link is
 	via := filepath.Join(dir, "via")
-	os.Symlink(bad, via)
+	if os.Symlink(bad, via) != nil { // Windows without the symlink privilege
+		via = bad
+	}
 	if !s.CheckExec(ctx, bad, via) {
 		t.Fatal("a program the scan quarantined must be refused")
 	}

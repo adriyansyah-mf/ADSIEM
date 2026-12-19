@@ -1,0 +1,22 @@
+# The agent's own threshold detections (agent/internal/detect): SSH or
+# Windows logon brute force, port scan, web shell upload, counted on the host
+# and, for the blocking rules, answered there with a firewall block of the
+# source address. Sent as JSON (detect.Detection).
+name: local_detection
+log_type: local_detection
+type: json
+priority: 3
+enabled: true
+fields:
+  local_detection.rule: rule
+  local_detection.title: title
+  local_detection.severity: severity
+  local_detection.count: count
+  local_detection.window_seconds: window_seconds
+  local_detection.blocked: blocked
+  local_detection.blocked_for_seconds: blocked_for_seconds
+  source.ip: group
+  error.message: block_error
+static_fields:
+  event.category: intrusion_detection
+  event.action: local_detection

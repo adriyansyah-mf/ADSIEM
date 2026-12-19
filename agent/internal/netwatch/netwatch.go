@@ -84,6 +84,7 @@ type Monitor struct {
 	reader  *ringbuf.Reader
 	stopped chan struct{}
 	bootAt  time.Time
+	exes    *exeCache
 }
 
 type event struct {
@@ -116,7 +117,7 @@ func Start(buf *buffer.Buffer) (*Monitor, error) {
 		return nil, fmt.Errorf("load collection into kernel: %w", err)
 	}
 
-	m := &Monitor{coll: coll, stopped: make(chan struct{}), bootAt: bootTime()}
+	m := &Monitor{coll: coll, stopped: make(chan struct{}), bootAt: bootTime(), exes: newExeCache()}
 
 	attached, err := m.attach()
 	if err != nil {
@@ -194,7 +195,7 @@ func (m *Monitor) readLoop(buf *buffer.Buffer) {
 		if logType == "" {
 			continue
 		}
-		buf.Push(tailer.Encode(logType, line))
+		buf.Push(tailer.Encode(logType, withExe(line, m.exes.lookup(ev.TGID))))
 	}
 }
 

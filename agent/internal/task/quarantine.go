@@ -144,7 +144,34 @@ func assertQuarantinable(abs string) error {
 	if filepath.Base(abs) == ".ssh" {
 		return fmt.Errorf("quarantine_file: refusing to quarantine an SSH directory")
 	}
+	if link := untrustedParentLink(abs); link != "" {
+		return fmt.Errorf("quarantine_file: %s goes through %s, a symlink a non-root user owns; "+
+			"quarantine the file it points to by its real path", abs, link)
+	}
 	return nil
+}
+
+// untrustedParentLink returns the first directory on abs's path that is a
+// symlink owned by someone other than root. Lstat checks the last component
+// only: /tmp/x/sshd with /tmp/x -> /usr/sbin passed as a regular file and
+// locked the real sshd. Root's own links (/bin -> usr/bin, /var/run -> /run)
+// are trusted, as the kernel's protected_symlinks does.
+func untrustedParentLink(abs string) string {
+	dir := filepath.Dir(abs)
+	var parts []string
+	for d := dir; d != filepath.Dir(d); d = filepath.Dir(d) {
+		parts = append(parts, d)
+	}
+	for i := len(parts) - 1; i >= 0; i-- {
+		info, err := os.Lstat(parts[i])
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
+			return parts[i]
+		}
+	}
+	return ""
 }
 
 func chattrImmutable(path string, on bool) error {

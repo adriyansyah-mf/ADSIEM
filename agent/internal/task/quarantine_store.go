@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"io"
 	"log/slog"
 	"os"
@@ -104,7 +105,7 @@ func (s *quarantineStore) save() {
 		slog.Warn("quarantine state dir failed", "err", err)
 		return
 	}
-	if err := os.WriteFile(s.path, data, 0o600); err != nil {
+	if err := atomicfile.Write(s.path, data, 0o600); err != nil {
 		slog.Warn("quarantine state write failed", "err", err)
 	}
 }

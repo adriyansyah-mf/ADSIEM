@@ -45,7 +45,7 @@ Block needs the agent's firewall (`firewall.enabled`, on by default). When it ca
 
 - **TCP only:** SMB over QUIC, WinRM over custom ports or SSH on another port are out unless their ports are added. UDP (NetBIOS 137/138) is not filtered.
 - **Inbound only:** the host can still reach others. Blocking its outbound admin traffic is the other hosts' block.
-- **Audit coverage:** audit needs the network sensor: eBPF network watch on Linux, the ETW sensor on Windows (off when Sysmon is installed, in which case use the Sysmon network events and the [graph](lateral-movement.md)).
+- **Audit coverage:** audit needs the network sensor: eBPF network watch on Linux, the ETW sensor on Windows (runs whether or not Sysmon is installed; off only with `etw.mode: off`).
 - **No drop alerts:** connections the block drops are not reported one by one. The `windows_security` 5157 events (when the Filtering Platform audit is on) and nftables counters show them.
 
 Tests: `agent/internal/lateral` (plan, apply and failures, inbound reporting from Linux and Windows lines), `agent/internal/firewall` `TestSetLateral*`, `TestLateralComplement`, `TestWFPLateralFilters`, `TestNetshLateralBlocksTheComplement`, and on an elevated Windows host `TestWFPLateralBlocksAPortExceptAllowed` (the `windows-agent` workflow). Also `tests/worker/test_lateral_guard.py` and `tests/server-api/test_agent_policy.int.py`.

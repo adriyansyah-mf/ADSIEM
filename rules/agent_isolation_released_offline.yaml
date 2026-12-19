@@ -1,0 +1,18 @@
+title: "Host Isolation Released Itself: Server Unreachable"
+id: rule-agent-isolation-released-offline
+description: >-
+  An isolated host lifted its own isolation because it could not reach the
+  SIEM server for the configured time (firewall.isolation_release_after_offline_minutes,
+  60 by default): a safety so a broken isolation does not strand the host.
+  The host is no longer contained. Either the server or its network was down,
+  or something on the host cut the agent off from the server on purpose to
+  get out of isolation. Isolate it again once it reports, and find out which.
+detection:
+  selection:
+    event.action: firewall_unisolated
+    error.message|contains: server unreachable
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.004

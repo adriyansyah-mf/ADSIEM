@@ -76,8 +76,7 @@ anything.
   `npm|yarn|pnpm|bun install|ci`, and `pip install -r|-e|.`.
 - Windows: the ETW file sensor sees git creating a repository's `.git\HEAD`,
   or npm writing `node_modules\.package-lock.json`. A Windows process start
-  carries no working directory. Hosts that run Sysmon instead of the ETW
-  sensor aren't covered.
+  carries no working directory. Hosts with `etw.mode: off` aren't covered.
 
 A clone is scanned once its checked-out files stop changing (three polls,
 two seconds apart). A clone whose directory never appears is dropped after

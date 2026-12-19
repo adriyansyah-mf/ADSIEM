@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -72,12 +74,12 @@ func (v *Vault) Save(rec Record, data []byte) (string, error) {
 	rec.ID = newID()
 	rec.Time = time.Now().UTC()
 	if data != nil {
-		if err := os.WriteFile(filepath.Join(v.Dir, rec.ID+".bin"), data, 0o600); err != nil {
+		if err := atomicfile.Write(filepath.Join(v.Dir, rec.ID+".bin"), data, 0o600); err != nil {
 			return "", err
 		}
 	}
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	if err := os.WriteFile(filepath.Join(v.Dir, rec.ID+".json"), b, 0o600); err != nil {
+	if err := atomicfile.Write(filepath.Join(v.Dir, rec.ID+".json"), b, 0o600); err != nil {
 		return "", err
 	}
 	return rec.ID, nil
@@ -106,7 +108,9 @@ func (v *Vault) Load(id string) (Record, []byte, error) {
 func (v *Vault) markRestored(rec Record) {
 	rec.Restore = true
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	os.WriteFile(filepath.Join(v.Dir, rec.ID+".json"), b, 0o600)
+	if err := atomicfile.Write(filepath.Join(v.Dir, rec.ID+".json"), b, 0o600); err != nil {
+		slog.Warn("persistence vault: restored flag not saved", "id", rec.ID, "err", err)
+	}
 }
 
 // MoveFile takes a new file out of place: its content goes to the vault

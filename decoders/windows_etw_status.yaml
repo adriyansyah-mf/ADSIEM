@@ -1,0 +1,24 @@
+# The Windows ETW sensor's own health (agent/internal/winsensor statusLine):
+# events dropped because the agent fell behind since the last report and in
+# total, guard file writes dropped or left unresolved, fast-path mismatches.
+# Not telemetry: a non-zero Dropped means the host's telemetry has a gap.
+name: windows_etw_status
+log_type: windows_etw_status
+type: kv
+priority: 3
+enabled: true
+fields:
+  EventID: EventID
+  winlog.channel: Channel
+  winlog.provider_name: Provider
+  sensor.dropped: Dropped
+  sensor.dropped_total: DroppedTotal
+  sensor.writes_dropped: WritesDropped
+  sensor.writes_dropped_total: WritesDroppedTotal
+  sensor.opens_dropped: OpensDropped
+  sensor.writes_unresolved: WritesUnresolved
+  sensor.fast_mismatches: FastMismatches
+  sensor.fast_decode_off: FastDecodeOff
+static_fields:
+  event.category: host
+  event.action: sensor_status

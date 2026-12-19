@@ -3,6 +3,7 @@ package drivers
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -133,5 +134,5 @@ func (b *Blocklist) save(st blocklistState) error {
 	if err := os.MkdirAll(filepath.Dir(b.StatePath), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(b.StatePath, data, 0o600)
+	return atomicfile.Write(b.StatePath, data, 0o600)
 }

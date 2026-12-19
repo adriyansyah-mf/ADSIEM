@@ -1,0 +1,28 @@
+title: "Agent Local Detection: Brute Force Or Port Scan Seen On The Host"
+id: rule-agent-local-detection
+description: >-
+  The agent's own threshold detection (agent detect rules ssh_bruteforce,
+  windows_logon_bruteforce, port_scan) fired on the host. These count on the
+  endpoint, offline too, and for the blocking rules the agent already
+  blocked the source address in the host firewall (local_detection.blocked,
+  local_detection.blocked_for_seconds; error.message when the block failed or
+  was capped). Without this rule the detection was stored as a log line and
+  raised nothing on the server. One alert per host, rule and source per hour.
+detection:
+  selection:
+    event.action: local_detection
+  webshell:
+    local_detection.rule: webshell_upload
+  condition: selection and not webshell
+suppression:
+  timewindow: 3600
+  group_by:
+    - hostname
+    - local_detection.rule
+    - source.ip
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1110
+  - attack.discovery
+  - attack.t1046

@@ -26,7 +26,7 @@ func New(baseURL, agentToken string) *Client {
 	return &Client{
 		BaseURL:    baseURL,
 		token:      agentToken,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: &http.Client{Timeout: 10 * time.Second, Transport: transport},
 	}
 }
 
@@ -89,7 +89,7 @@ func (c *Client) PostContextWith(ctx context.Context, path string, payload any, 
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	return http.DefaultClient.Do(req)
+	return streamClient.Do(req)
 }
 
 // GetContext is a GET bound to ctx (no 10s cap): package downloads.
@@ -99,7 +99,7 @@ func (c *Client) GetContext(ctx context.Context, path string) (*http.Response, e
 		return nil, fmt.Errorf("new request: %w", err)
 	}
 	c.setToken(req)
-	return http.DefaultClient.Do(req)
+	return streamClient.Do(req)
 }
 
 // PostWithRetry retries up to maxAttempts with exponential backoff.

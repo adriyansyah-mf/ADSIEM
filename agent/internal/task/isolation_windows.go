@@ -20,6 +20,11 @@ const (
 	isolateAllowIn  = "SIEM-Isolate-Allow-In"
 )
 
+// isolationRuleNames: the firewall engine's isolation also adds these DNS
+// block rules (internal/firewall/netsh_isolate.go); releasing removes them.
+var isolationRuleNames = []string{isolateAllowOut, isolateAllowIn,
+	"SIEM-Isolate-Block-DNS-UDP", "SIEM-Isolate-Block-DNS-TCP"}
+
 func netsh(args ...string) error {
 	out, err := exec.Command("netsh", append([]string{"advfirewall"}, args...)...).CombinedOutput()
 	if err != nil {
@@ -29,12 +34,17 @@ func netsh(args ...string) error {
 }
 
 func isolateHost(serverURL string) error {
-	siemIP, err := resolveSIEMIP(serverURL)
+	siemIP, err := resolveSIEMIPs(serverURL)
 	if err != nil {
 		return fmt.Errorf("resolve SIEM IP: %w", err)
 	}
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowOut)
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowIn)
+	for _, n := range isolationRuleNames {
+		_ = netsh("firewall", "delete", "rule", "name="+n)
+	}
+	// DNS is left open here, unlike the firewall engine's isolation: this
+	// path has no dead-man switch and does not keep re-resolving the server,
+	// so a closed DNS could strand the host for good. firewall.enabled
+	// (the default) isolates with both.
 	steps := [][]string{
 		{"firewall", "add", "rule", "name=" + isolateAllowOut, "dir=out", "action=allow", "remoteip=" + siemIP},
 		{"firewall", "add", "rule", "name=" + isolateAllowIn, "dir=in", "action=allow", "remoteip=" + siemIP},
@@ -55,8 +65,9 @@ func isolateHost(serverURL string) error {
 // outbound); a custom pre-isolation policy is not restored.
 func unisolateHost() error {
 	err := netsh("set", "allprofiles", "firewallpolicy", "blockinbound,allowoutbound")
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowOut)
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowIn)
+	for _, n := range isolationRuleNames {
+		_ = netsh("firewall", "delete", "rule", "name="+n)
+	}
 	return err
 }
 

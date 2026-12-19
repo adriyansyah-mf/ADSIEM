@@ -156,7 +156,14 @@ type procWindow struct {
 }
 
 type detector struct {
-	allow  map[string]bool
+	// allow: the operator's allow_images, by basename wherever the program
+	// lives (their own backup tool). builtin: DefaultAllowImages, honoured
+	// only for a program in a system or program location (systemLocation):
+	// by name alone, ransomware called robocopy.exe, rsync or go in a temp
+	// folder (or a Linux process that renamed its comm to one) skipped every
+	// heuristic.
+	allow   map[string]bool
+	builtin map[string]bool
 	ignore func(string) bool // in-place writes not counted (skipInplace)
 	// skipMass: file events not counted toward mass_modify (skipMass)
 	skipMass func(string) bool
@@ -169,27 +176,52 @@ type detector struct {
 	touched map[uint32]*touch
 }
 
-// touch is what rollback needs of one process.
+// touch is what rollback needs of one process: one run of writes by one
+// program under one PID.
 type touch struct {
-	first time.Time
-	dirs  map[string]bool
+	first, last time.Time
+	image       string // image (comm without one): another program means a reused PID
+	ppid        uint32 // the latest parent seen, for the killed tree's children
+	dirs        map[string]bool
 }
 
-// maxTouchDirs bounds the folders kept per process.
+// maxTouchDirs bounds the folders kept per process (and per stopped tree).
 const maxTouchDirs = 1000
+
+// touchIdle: a process that wrote nothing for this long starts a new run.
+// Rollback restores from before the run began; a long-running program's
+// writes hours earlier (an interpreter, explorer.exe) are the user's work,
+// not the attack's.
+const touchIdle = 15 * time.Minute
 
 func (d *detector) touch(ev linsensor.FileEvent) {
 	if ev.Action != "write" && ev.Action != "create" && ev.Action != "rename" {
 		return
 	}
+	id := ev.Image
+	if id == "" {
+		id = ev.Comm
+	}
 	t := d.touched[ev.PID]
+	// a reused PID (another program) or a long quiet spell: a new run. The
+	// parent is not compared: a dropper exiting reparents its encryptor.
+	if t != nil && (t.image != id || ev.Time.Sub(t.last) > touchIdle) {
+		t = nil
+	}
 	if t == nil {
 		if len(d.touched) >= maxTracked {
 			d.touched = map[uint32]*touch{}
 		}
-		t = &touch{first: ev.Time, dirs: map[string]bool{}}
+		t = &touch{first: ev.Time, image: id, dirs: map[string]bool{}}
 		d.touched[ev.PID] = t
 	}
+	if ev.Time.After(t.last) {
+		t.last = ev.Time
+	}
+	if ev.Time.Before(t.first) { // sensors can deliver slightly out of order
+		t.first = ev.Time
+	}
+	t.ppid = ev.PPID
 	for _, p := range []string{ev.Path, ev.From} {
 		if p != "" && len(t.dirs) < maxTouchDirs {
 			t.dirs[dir(p)] = true
@@ -197,28 +229,104 @@ func (d *detector) touch(ev linsensor.FileEvent) {
 	}
 }
 
-// touchedBy is when pid first wrote and the folders it wrote in.
+// touchedBy is when pid's current run of writes began and the folders it
+// wrote in, its descendants' included (the guard kills the whole tree):
+// the earliest start and every folder. A child counts when it wrote during
+// or shortly before pid's run, not one an earlier holder of the PID started.
 func (d *detector) touchedBy(pid uint32) (time.Time, []string) {
-	t := d.touched[pid]
-	if t == nil {
+	root := d.touched[pid]
+	if root == nil {
 		return time.Time{}, nil
 	}
-	dirs := make([]string, 0, len(t.dirs))
-	for k := range t.dirs {
+	since := root.first
+	all := map[string]bool{}
+	tree := map[uint32]bool{pid: true}
+	add := func(t *touch) {
+		if t.first.Before(since) {
+			since = t.first
+		}
+		for k := range t.dirs {
+			if len(all) < maxTouchDirs {
+				all[k] = true
+			}
+		}
+	}
+	add(root)
+	for grew := true; grew; {
+		grew = false
+		for cpid, t := range d.touched {
+			if tree[cpid] || !tree[t.ppid] || t.last.Before(root.first.Add(-touchIdle)) {
+				continue
+			}
+			tree[cpid] = true
+			if installedApp(t.image) {
+				continue // its own children still count, its writes do not
+			}
+			add(t)
+			grew = true
+		}
+	}
+	dirs := make([]string, 0, len(all))
+	for k := range all {
 		dirs = append(dirs, k)
 	}
 	sort.Strings(dirs)
-	return t.first, dirs
+	return since, dirs
 }
 
 func newDetector(allow []string) *detector {
-	d := &detector{allow: map[string]bool{}, ignore: skipInplace, skipMass: skipMass, procs: map[uint32]*procWindow{},
-		touched: map[uint32]*touch{},
+	d := &detector{allow: map[string]bool{}, builtin: map[string]bool{}, ignore: skipInplace, skipMass: skipMass,
+		procs: map[uint32]*procWindow{}, touched: map[uint32]*touch{},
 		trusted: func(image string) bool { return trustedSync(image, microsoftSigned) }}
-	for _, a := range append(append([]string{}, DefaultAllowImages...), allow...) {
+	for _, a := range DefaultAllowImages {
+		d.builtin[strings.ToLower(a)] = true
+	}
+	for _, a := range allow {
 		d.allow[strings.ToLower(a)] = true
 	}
 	return d
+}
+
+// allowed: a program whose bulk file work is normal (see detector.allow).
+// The comm (a name a Linux process sets itself) counts only for the
+// operator's list and only when the image path is unknown.
+func (d *detector) allowed(ev linsensor.FileEvent) bool {
+	name := strings.ToLower(base(ev.Image))
+	if d.allow[name] || (ev.Image == "" && d.allow[strings.ToLower(ev.Comm)]) {
+		return true
+	}
+	return d.builtin[name] && systemLocation(ev.Image)
+}
+
+// systemLocation: an image path only administrators write to. Windows: the
+// Windows directory, Program Files and Defender's platform folder on the
+// system drive; Linux: the OS and package directories.
+func systemLocation(image string) bool {
+	l := strings.ToLower(strings.ReplaceAll(image, `\`, "/"))
+	if len(l) > 2 && l[1] == ':' {
+		for _, p := range []string{"/windows/", "/program files/", "/program files (x86)/",
+			"/programdata/microsoft/windows defender/"} {
+			if strings.HasPrefix(l, systemDrive+p) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range []string{"/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/", "/snap/"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// installedApp: a program under Program Files (admin-only), e.g. Word as a
+// child of a hijacked explorer.exe. Rollback leaves what such a child of a
+// stopped process wrote: the user saved it. Windows only; a Linux tree has
+// no such long-lived parent of the user's applications.
+func installedApp(image string) bool {
+	l := strings.ToLower(strings.ReplaceAll(image, `\`, "/"))
+	return strings.HasPrefix(l, systemDrive+"/program files/") || strings.HasPrefix(l, systemDrive+"/program files (x86)/")
 }
 
 // finding is a heuristic hit waiting for entropy confirmation.
@@ -262,7 +370,7 @@ func base(p string) string { return p[strings.LastIndexAny(p, `/\`)+1:] }
 // observe adds one event and returns a finding the first time a process
 // crosses a threshold in its window.
 func (d *detector) observe(ev linsensor.FileEvent) *finding {
-	if d.allow[strings.ToLower(base(ev.Image))] || d.allow[strings.ToLower(ev.Comm)] || d.trusted(ev.Image) {
+	if d.allowed(ev) || d.trusted(ev.Image) {
 		return nil
 	}
 	w := d.procs[ev.PID]

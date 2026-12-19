@@ -95,6 +95,9 @@ func TestDurableRuntimeAdmitsProducerEntries(t *testing.T) {
 func TestDurableLocalDetectionObservesEachAdmissionOnceWhileOffline(t *testing.T) {
 	cfg := durableConfig(t)
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	rules, err := detect.ApplyEnabled(detect.DefaultRules(), []string{"ssh_bruteforce"}) // threshold 5
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +171,9 @@ func TestDurableSenderWaitsForProtocolThenDelivers(t *testing.T) {
 
 	cfg := durableConfig(t)
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	var advertised atomic.Bool
 	rt.startSender(client.New(s.URL, "agent-token"), advertised.Load, nil)
 	rt.buf.Push(tailer.Encode("syslog", "first"))
@@ -206,6 +212,9 @@ func TestDurableSenderUsesTheAdvertisedBatchEndpoint(t *testing.T) {
 
 	cfg := durableConfig(t)
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	for i := 0; i < 5; i++ { // queued before the sender starts: one batch
 		rt.buf.Push(tailer.Encode("syslog", "line "+strconv.Itoa(i)))
 	}
@@ -230,6 +239,9 @@ func TestDurableStartupImportsTheLegacySpillOnce(t *testing.T) {
 	}
 	for run := 0; run < 2; run++ { // a second start must not import again
 		rt := openDurable(cfg, "web01")
+		if rt.journal == nil {
+			t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+		}
 		rt.importLegacy(cfg.Buffer.SpillPath, cfg.Agent.ID, "web01")
 		rt.shutdown()
 	}
@@ -254,6 +266,9 @@ func TestDurableShutdownStopsABlockedImport(t *testing.T) {
 	importRetry = 10 * time.Millisecond
 	defer func() { importRetry = saved }()
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	rt.importLegacy(cfg.Buffer.SpillPath, cfg.Agent.ID, "web01")
 	if rt.importDone == nil {
 		t.Fatal("a blocked import was not retried in the background")
@@ -286,6 +301,9 @@ func reportJSON(t *testing.T, rt *durableRuntime) map[string]any {
 func TestDurableReportKeepsCumulativeHealthAcrossRestarts(t *testing.T) {
 	cfg := durableConfig(t)
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	if err := rt.journal.RecordLoss(context.Background(), "file:/var/log/app.log", "oversize", 2, true); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +334,9 @@ func TestDurableReportKeepsCumulativeHealthAcrossRestarts(t *testing.T) {
 func TestDurableReportShowsTheSenderAndAnUnavailableJournal(t *testing.T) {
 	cfg := durableConfig(t)
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	rt.startSender(client.New("http://127.0.0.1:1", "t"), func() bool { return false }, nil)
 	waitFor(t, "sender state", func() bool {
 		s, _ := reportJSON(t, rt)["sender"].(map[string]any)
@@ -337,6 +358,9 @@ func TestDurableReportShowsTheSenderAndAnUnavailableJournal(t *testing.T) {
 func TestDurableShutdownLeavesUnsentEvidenceAndDropsLateOffers(t *testing.T) {
 	cfg := durableConfig(t)
 	rt := openDurable(cfg, "web01")
+	if rt.journal == nil {
+		t.Fatal("journal did not open") // e.g. Windows without SYSTEM: no volume flush
+	}
 	rt.startSender(client.New("http://127.0.0.1:1", "t"), func() bool { return false }, nil)
 	rt.buf.Push(tailer.Encode("syslog", "kept"))
 	rt.shutdown()

@@ -4,8 +4,13 @@ package task
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func runExec(t *testing.T, args map[string]any) ([]map[string]any, error) {
@@ -81,5 +86,31 @@ func TestExecMissingProgramIsAnError(t *testing.T) {
 	}
 	if _, err := runExec(t, map[string]any{}); err == nil {
 		t.Fatal("want an error for an empty command")
+	}
+}
+
+// The timeout ends what the command started too: a backgrounded child that
+// outlived its shell kept running on the host.
+func TestExecTimeoutKillsTheChildren(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	_, err := runExec(t, map[string]any{
+		"command": "/bin/sh",
+		"args":    []any{"-c", "sleep 30 & echo $! > " + pidFile + "; wait"},
+		"timeout": 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	deadline := time.Now().Add(3 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("child %d still running after the timeout", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

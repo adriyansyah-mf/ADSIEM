@@ -405,6 +405,9 @@ func run(configPath string, stop <-chan struct{}) {
 		LastContact:         heartbeat.LastContact,
 		ReleaseAfterOffline: time.Duration(cfg.Firewall.IsolationReleaseAfterOfflineMinutes) * time.Minute,
 	})
+	// isolation closes DNS: the agent then reaches the server at the
+	// addresses the firewall guard last resolved for it
+	client.SetDialFallback(fwEngine.ServerAddrsFor)
 	taskRunner := task.NewRunner(cfg, c, fwEngine)
 
 	var detector *detect.Engine
@@ -660,11 +663,13 @@ func run(configPath string, stop <-chan struct{}) {
 	var driverGuard atomic.Pointer[drivers.Guard]
 
 	// Windows process / network / DNS telemetry from ETW, without Sysmon
-	// (etw.mode: auto runs it unless Sysmon is installed).
+	// (etw.mode: auto and on run it, Sysmon installed or not; off stops it).
 	if runtime.GOOS == "windows" && cfg.ETW.Mode != "off" {
-		if cfg.ETW.Mode == "auto" && winsensor.SysmonInstalled() {
-			slog.Info("ETW sensor off: Sysmon is installed (set etw.mode: on to run both)")
-		} else if sensor, err := winsensor.StartWith(buf, winsensor.Options{
+		// The agent's own telemetry, whether or not Sysmon is installed:
+		// execution prevention, the ransomware heuristics and precursors, AMSI
+		// script scanning, the driver check and the IOA rules are all fed by
+		// it. Turning it off with Sysmon present left them all off.
+		if sensor, err := winsensor.StartWith(buf, winsensor.Options{
 			Disabled: cfg.ETW.DisabledEvents, OnFile: windowsFileFeed(onFile, projects),
 			OnProcess: windowsProcessFeed(preventer, &scanFiles), OnCommandLine: windowsCommandFeed(guard),
 			OnScript: func(a winsensor.AMSIScript) {
@@ -693,8 +698,9 @@ func run(configPath string, stop <-chan struct{}) {
 			}
 		}
 	}
-	// Without the ETW sensor (Sysmon installed, or off) the persistence guard
-	// still needs the persistence keys: a watcher that sends no lines.
+	// Without the ETW sensor (etw.mode: off, failed to start, or registry
+	// disabled) the persistence guard still needs the persistence keys: a
+	// watcher that sends no lines.
 	if runtime.GOOS == "windows" && regWatcher == nil {
 		regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet, Quiet: true})
 		stopProducers = append(stopProducers, regWatcher.Close)

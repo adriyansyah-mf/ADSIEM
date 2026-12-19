@@ -51,14 +51,139 @@ func resolveNewest(pattern string) string {
 	return newest
 }
 
+const (
+	pollEvery = 200 * time.Millisecond
+	// partialFlushAfter: a line still without its newline after this long is
+	// sent as it is (a last line the writer never ends). Before it, the rest
+	// of the line is waited for: a writer flushing mid-line (4 KiB stdio
+	// buffers, a busy access log) otherwise had one event sent in two halves.
+	partialFlushAfter = 2 * time.Second
+	maxPartialLine    = 1 << 20 // a "line" this long without a newline is sent in pieces
+	keepCursors       = 16      // files a glob tailer remembers its place in
+)
+
+// cursor is where reading of one file stopped, so opening it again
+// continues there instead of replaying it or skipping what was written.
+type cursor struct {
+	fi  os.FileInfo
+	pos int64
+}
+
+// openAt opens path and positions it: the same file as prev (same inode)
+// where reading stopped; at its end when first (the agent just started: no
+// replay of the file's history); otherwise from the start (a file rotated in
+// or created since: everything in it is new).
+func openAt(path string, prev *cursor, first bool) (*os.File, os.FileInfo, error) {
+	f, err := openLog(path) // Windows: with FILE_SHARE_DELETE, or the writer could not rotate its log
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	var off int64
+	whence := io.SeekStart
+	switch {
+	case prev != nil && prev.fi != nil && os.SameFile(prev.fi, fi):
+		if off = prev.pos; off > fi.Size() {
+			off = 0 // truncated while closed
+		}
+	case first:
+		whence = io.SeekEnd
+	}
+	if _, err := f.Seek(off, whence); err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
+// follow reads f line by line into emit until stop closes (stopped: true)
+// or the file should be reopened: reopen reports rotation or a newer file,
+// checked at EOF; a read error also ends it. It returns where it stopped.
+func follow(f *os.File, fi os.FileInfo, path string, emit func(string), stopCh <-chan struct{}, reopen func() bool) (cursor, bool) {
+	pos, _ := f.Seek(0, io.SeekCurrent)
+	reader := bufio.NewReaderSize(f, 65536)
+	var partial []byte
+	var partialAt time.Time
+	send := func(b []byte) {
+		if line := strings.TrimRight(string(b), "\r\n"); line != "" {
+			emit(line)
+		}
+	}
+	flush := func() {
+		if len(partial) > 0 {
+			send(partial)
+			partial = partial[:0]
+		}
+	}
+	for {
+		select {
+		case <-stopCh:
+			flush()
+			return cursor{fi, pos}, true
+		default:
+		}
+		chunk, err := reader.ReadBytes('\n')
+		pos += int64(len(chunk))
+		if err == nil {
+			if len(partial) > 0 {
+				send(append(partial, chunk...))
+				partial = partial[:0]
+			} else {
+				send(chunk)
+			}
+			continue
+		}
+		if len(chunk) > 0 {
+			if len(partial) == 0 {
+				partialAt = time.Now()
+			}
+			if partial = append(partial, chunk...); len(partial) >= maxPartialLine {
+				flush()
+			}
+		}
+		if err != io.EOF {
+			slog.Error("reader error", "path", path, "err", err)
+			flush()
+			return cursor{fi, pos}, false
+		}
+		if len(partial) > 0 && time.Since(partialAt) >= partialFlushAfter {
+			flush()
+		}
+		if reopen() {
+			flush()
+			return cursor{fi, pos}, false
+		}
+		// copytruncate rotation (logrotate copytruncate, aaPanel/cloud WAF):
+		// same inode, emptied, so the position sits past the new end
+		if st, err := f.Stat(); err == nil && st.Size() < pos {
+			flush()
+			if _, err := f.Seek(0, io.SeekStart); err == nil {
+				slog.Info("log file truncated, reading from the start", "path", path, "was", pos, "now", st.Size())
+				reader.Reset(f)
+				pos = 0
+			}
+		}
+		time.Sleep(pollEvery)
+	}
+}
+
+// replaced: path now names another file than fi (renamed away and
+// recreated). A path missing for a moment is not a replacement yet.
+func replaced(path string, fi os.FileInfo) bool {
+	st, err := os.Stat(path)
+	return err == nil && !os.SameFile(fi, st)
+}
+
 // tailGlob tails the newest file matching pattern. When a newer file
-// appears (e.g. daily rotation at midnight), it closes the current file
-// and starts reading the new one from the beginning.
+// appears (e.g. daily rotation at midnight), it reads that one from the
+// beginning; a file it read before is resumed where it stopped.
 func tailGlob(pattern, logType string, buf *buffer.Buffer, stopCh <-chan struct{}) {
-	// seenFiles tracks which files we've already opened so we know whether
-	// to seek to EOF (avoid replay on startup) or start from the beginning
-	// (new daily file we've never seen before).
-	seenFiles := map[string]bool{}
+	cursors := map[string]cursor{}
+	first := true
 	var missCount int
 
 	for {
@@ -74,80 +199,54 @@ func tailGlob(pattern, logType string, buf *buffer.Buffer, stopCh <-chan struct{
 				slog.Warn("no files match glob pattern, will retry", "pattern", pattern)
 			}
 			missCount = (missCount + 1) % 12
+			first = false // a file that shows up later is new: read it whole
 			time.Sleep(5 * time.Second)
 			continue
 		}
 		missCount = 0
 
-		f, err := os.Open(currentPath)
+		var prev *cursor
+		if c, ok := cursors[currentPath]; ok {
+			prev = &c
+		}
+		f, fi, err := openAt(currentPath, prev, first)
 		if err != nil {
 			time.Sleep(time.Second)
 			continue
 		}
-
-		// On first encounter of a file: seek to EOF to avoid replaying old data.
-		// On subsequent new files (rotation): read from the beginning so we
-		// capture everything written to the new daily log.
-		if !seenFiles[currentPath] {
-			if _, err := f.Seek(0, io.SeekEnd); err != nil {
-				f.Close()
-				time.Sleep(time.Second)
-				continue
-			}
-		}
-		seenFiles[currentPath] = true
+		first = false
 		slog.Info("tailing", "path", currentPath, "type", logType)
 
-		openedFi, _ := f.Stat()
-		reader := bufio.NewReaderSize(f, 65536)
-
-	inner:
-		for {
-			select {
-			case <-stopCh:
-				f.Close()
-				return
-			default:
-			}
-
-			line, err := reader.ReadString('\n')
-			if len(line) > 0 {
-				line = strings.TrimRight(line, "\r\n")
-				if line != "" {
-					buf.Push(encode(logType, currentPath, line))
-				}
-			}
-			if err == nil {
-				continue
-			}
-			if err != io.EOF {
-				slog.Error("reader error", "path", currentPath, "err", err)
-				f.Close()
-				break inner
-			}
-			// EOF — check if a newer file has appeared (daily rotation)
-			if newer := resolveNewest(pattern); newer != currentPath {
+		emit := func(line string) { buf.Push(encode(logType, currentPath, line)) }
+		reopen := func() bool {
+			if newer := resolveNewest(pattern); newer != "" && newer != currentPath {
 				slog.Info("newer log file detected, switching", "from", currentPath, "to", newer, "type", logType)
-				f.Close()
-				break inner
+				return true
 			}
-			// Check same-path rotation (file renamed but same path reused)
-			if pathFi, statErr := os.Stat(currentPath); statErr == nil && openedFi != nil {
-				if !os.SameFile(openedFi, pathFi) {
-					slog.Info("log rotation detected, reopening", "path", currentPath)
-					f.Close()
-					break inner
-				}
+			if replaced(currentPath, fi) {
+				slog.Info("log rotation detected, reopening", "path", currentPath)
+				return true
 			}
-			rewindIfTruncated(f, reader, currentPath)
-			time.Sleep(200 * time.Millisecond)
+			return false
 		}
+		cur, stopped := follow(f, fi, currentPath, emit, stopCh, reopen)
+		f.Close()
+		if stopped {
+			return
+		}
+		if len(cursors) >= keepCursors {
+			clear(cursors)
+		}
+		cursors[currentPath] = cur
 	}
 }
 
 // tailFixed tails a fixed (non-glob) path, handling log rotation via inode check.
 func tailFixed(path, logType string, buf *buffer.Buffer, stopCh <-chan struct{}) {
+	var prev *cursor
+	first := true
 	var missCount int
+	emit := func(line string) { buf.Push(encode(logType, path, line)) }
 	for {
 		select {
 		case <-stopCh:
@@ -155,7 +254,7 @@ func tailFixed(path, logType string, buf *buffer.Buffer, stopCh <-chan struct{})
 		default:
 		}
 
-		f, err := os.Open(path)
+		f, fi, err := openAt(path, prev, first)
 		if err != nil {
 			if missCount == 0 {
 				slog.Warn("cannot open log file, will retry silently", "path", path, "err", err)
@@ -164,75 +263,28 @@ func tailFixed(path, logType string, buf *buffer.Buffer, stopCh <-chan struct{})
 			if missCount >= 60 {
 				missCount = 0
 			}
+			first = false // created later: everything in it is new
 			time.Sleep(5 * time.Second)
 			continue
 		}
 		missCount = 0
-		if _, err := f.Seek(0, io.SeekEnd); err != nil {
-			f.Close()
-			time.Sleep(time.Second)
-			continue
-		}
+		first = false
 		slog.Info("tailing", "path", path, "type", logType)
 
-		openedFi, _ := f.Stat()
-		reader := bufio.NewReaderSize(f, 65536)
-
-		for {
-			select {
-			case <-stopCh:
-				f.Close()
-				return
-			default:
+		reopen := func() bool {
+			if replaced(path, fi) {
+				slog.Info("log rotation detected, reopening", "path", path)
+				return true
 			}
-
-			line, err := reader.ReadString('\n')
-			if len(line) > 0 {
-				line = strings.TrimRight(line, "\r\n")
-				if line != "" {
-					buf.Push(encode(logType, path, line))
-				}
-			}
-			if err == nil {
-				continue
-			}
-			if err != io.EOF {
-				slog.Error("reader error", "path", path, "err", err)
-				break
-			}
-			if pathFi, statErr := os.Stat(path); statErr == nil && openedFi != nil {
-				if !os.SameFile(openedFi, pathFi) {
-					slog.Info("log rotation detected, reopening", "path", path)
-					break
-				}
-			}
-			rewindIfTruncated(f, reader, path)
-			time.Sleep(200 * time.Millisecond)
+			return false
 		}
+		cur, stopped := follow(f, fi, path, emit, stopCh, reopen)
 		f.Close()
+		if stopped {
+			return
+		}
+		prev = &cur
 	}
-}
-
-// rewindIfTruncated handles copytruncate rotation (logrotate copytruncate,
-// aaPanel/cloud WAF): the inode stays the same but the file is emptied, so
-// the read offset sits past the new end and nothing is read again until the
-// file outgrows its old size. Called at EOF, when the reader's buffer is
-// empty and the fd offset is the read position.
-func rewindIfTruncated(f *os.File, reader *bufio.Reader, path string) bool {
-	pos, err := f.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return false
-	}
-	fi, err := f.Stat()
-	if err != nil || fi.Size() >= pos {
-		return false
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return false
-	}
-	reader.Reset(f)
-	slog.Info("log file truncated, reading from the start", "path", path, "was", pos, "now", fi.Size())
-	return true
 }
 
 // Buffer entries are "logType\x00location\x00line"; location is the file the
