@@ -111,6 +111,7 @@ func TestSamePathInAnotherNamespaceIsNotTheFile(t *testing.T) {
 		t.Fatalf("a different file under the same path matched: %v", pids)
 	}
 	initQuarantineState(t.TempDir())
+	t.Cleanup(func() { _ = chattrImmutable(hostFile, false) }) // as root +i applies: let TempDir go
 	out, err := quarantineAndStop(hostFile)
 	if err != nil {
 		t.Fatal(err)
@@ -119,4 +120,34 @@ func TestSamePathInAnotherNamespaceIsNotTheFile(t *testing.T) {
 		t.Fatalf("the other namespace's program was stopped: %v", out.StoppedPIDs)
 	}
 	_ = os.Chmod(hostFile, 0o600)
+}
+
+// A directory symlink a user planted must not steer quarantine onto the file
+// behind it (Lstat checks only the last component).
+func TestQuarantineRefusesAPathThroughAUserSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "sbin")
+	os.Mkdir(real, 0o755)
+	os.WriteFile(filepath.Join(real, "sshd"), []byte("x"), 0o755)
+	link := filepath.Join(dir, "x")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Lchown(link, 65534, 65534); err != nil {
+			t.Skip(err)
+		}
+	}
+	if err := assertQuarantinable(filepath.Join(link, "sshd")); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("want a refusal through %s, got %v", link, err)
+	}
+	if err := assertQuarantinable(filepath.Join(real, "sshd")); err != nil {
+		t.Fatalf("the real path is quarantinable: %v", err)
+	}
+	if os.Geteuid() == 0 {
+		os.Lchown(link, 0, 0) // root's own link: trusted
+		if err := assertQuarantinable(filepath.Join(link, "sshd")); err != nil {
+			t.Fatalf("a root-owned link is trusted: %v", err)
+		}
+	}
 }

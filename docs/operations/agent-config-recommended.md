@@ -87,10 +87,16 @@ older agents on web servers should be updated first.
 ## 3. Windows
 
 The packaged template is the recommendation: Security, System, Application,
-Sysmon, PowerShell/Operational and CodeIntegrity/Operational. In addition:
+PowerShell/Operational and CodeIntegrity/Operational. In addition:
 
-- **Sysmon**: install it with a maintained config. The ETW sensor (`etw.mode:
-  auto`) steps aside when Sysmon is present, so nothing is reported twice.
+- **Sysmon**: not needed. The agent's ETW sensor reports processes,
+  connections, DNS, files, image loads, process access and persistence
+  registry keys with Sysmon's event IDs and field names, and feeds execution
+  prevention, the ransomware guard, AMSI script scanning, the driver check
+  and the IOA rules. It runs even when Sysmon is installed. The
+  template no longer reads the Sysmon channel; agents configured before keep
+  `eventlog:Microsoft-Windows-Sysmon/Operational` in their config: remove it
+  there, or the same activity arrives twice.
 - **PowerShell script block logging** (GPO: *Turn on PowerShell Script Block
   Logging*): without it the PowerShell/Operational channel stays empty.
 - **Audit policy**: enable logon (4624/4625, logon types feed the lateral

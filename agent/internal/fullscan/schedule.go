@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"log/slog"
 	"os"
 	"strconv"
@@ -98,7 +99,7 @@ func loadState(path string) scheduleState {
 
 func saveState(path string, st scheduleState) {
 	b, _ := json.Marshal(st)
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := atomicfile.Write(path, b, 0o600); err != nil {
 		slog.Warn("file scan: schedule state not saved", "path", path, "err", err)
 	}
 }

@@ -1,0 +1,26 @@
+title: Beaconing To One External Host Spreading Across Hosts
+id: rule-behavior-beaconing-spread
+description: >-
+  More than three hosts of the group (behavior.fleet_hosts) started calling the
+  same external address and port (destination.ip, destination.port) on a
+  timer after they had finished learning: the timer is new on each of them.
+  Per-host beaconing goes quiet past three hosts, since a destination many
+  hosts call is usually an updater; one that hosts pick up one after another
+  is how a worm or a mass-deployed implant looks. Raised once a day per
+  destination. If it is new software being rolled out, add its program or
+  network to behavior_beacon_ignore; otherwise isolate the hosts, block the
+  destination on the IP Blocklist page and find the process
+  (process.executable) on one of them.
+logsource:
+  product: siem
+  service: behavior
+detection:
+  selection:
+    event.action: behavior_beaconing_spread
+  condition: selection
+level: critical
+tags:
+  - attack.command_and_control
+  - attack.t1071
+  - attack.lateral_movement
+  - attack.t1570

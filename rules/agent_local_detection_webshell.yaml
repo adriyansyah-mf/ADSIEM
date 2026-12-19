@@ -1,0 +1,21 @@
+title: "Agent Local Detection: Possible Web Shell Upload"
+id: rule-agent-local-detection-webshell
+description: >-
+  The agent's local webshell_upload rule saw a request for a script
+  (.php, .jsp, .ashx, .phtml) under an upload, temp, files or images path
+  in the web server's access log of this host. Alert only: nothing was
+  blocked. Check the file on disk and the requests from source.ip around it.
+detection:
+  selection:
+    event.action: local_detection
+    local_detection.rule: webshell_upload
+  condition: selection
+suppression:
+  timewindow: 3600
+  group_by:
+    - hostname
+    - source.ip
+level: critical
+tags:
+  - attack.persistence
+  - attack.t1505.003

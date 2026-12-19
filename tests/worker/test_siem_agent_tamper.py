@@ -167,6 +167,14 @@ def test_windows_service_start_type_and_registry(engines):
         engines, "windows_sysmon", reg.format("C:\\Windows\\System32\\services.exe"))[1]
 
 
+def test_windows_service_start_type_from_the_agent_registry_watcher(engines):
+    """Without Sysmon: the agent's own registry watcher reports the start type."""
+    line = ('EventID=13 Channel="ETW" Provider="SIEMAgent-Registry" EventType="SetValue" '
+            'TargetObject="HKLM\\SYSTEM\\CurrentControlSet\\Services\\{}\\Start" Details="DWORD (0x00000004)"')
+    assert "SIEM Agent Service Tampering" in _titles(engines, "windows_etw_registry", line.format("SIEMAgent"))[1]
+    assert "SIEM Agent Service Tampering" not in _titles(engines, "windows_etw_registry", line.format("Spooler"))[1]
+
+
 @pytest.mark.parametrize("event,fields,title", [
     ("agent_sensor_stopped", {"sensor": "etw", "error": "ETW session stopped"},
      "SIEM Agent Telemetry Sensor Stopped"),

@@ -32,7 +32,7 @@ Group policy **Vulnerable drivers** (`vulnerable_drivers`) applies to Windows dr
 - **Drivers already in memory:** unloading a driver is not safe from user mode, so a loaded one stays in memory until the host restarts. Disabling and quarantining stop it from loading again, and the stop works for drivers that allow it. A driver that is already loaded has done its damage if it was used. Isolate the host and investigate.
 - **Boot-start drivers** (`Start=0`): these are reported, never disabled or quarantined, because the host might not boot without them. The line carries `error="boot-start driver: ..."`.
 - **Exclusions:** the group's exclusions with the malware scope apply (path or SHA-256).
-- **Sysmon:** when the ETW sensor is off because Sysmon is installed, new loads are not checked as they happen. The sweeps still run.
+- **ETW off:** with `etw.mode: off` new loads are not checked as they happen. The sweeps still run.
 ## Linux kernel modules
 
 The same policy and the same hash set apply. The agent reads the modules loaded now from `/proc/modules` and finds each module's `.ko` file under `/lib/modules/<running kernel>`. A module's hash is taken from that file (`.ko`, `.ko.xz`, `.ko.zst`, `.ko.gz`).

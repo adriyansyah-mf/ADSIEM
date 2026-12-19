@@ -38,6 +38,10 @@ var machineSpecs = []regSpec{
 	{path: `SYSTEM\CurrentControlSet\Services`, depth: 1, values: []string{"ImagePath"}},
 	{path: `SYSTEM\CurrentControlSet\Services`, depth: 1, child: "Parameters", values: []string{"ServiceDll"}},
 	{path: `SYSTEM\CurrentControlSet\Control\Session Manager`, values: []string{"BootExecute"}},
+	// The agent's own service start type, written around the SCM (no System
+	// 7040) to keep it from coming back after a reboot
+	// (rules/win_siem_agent_service_tampering.yaml). ImagePath is above.
+	{path: `SYSTEM\CurrentControlSet\Services\SIEMAgent`, values: []string{"Start", "DelayedAutostart"}},
 }
 
 // userSpecs are watched under each signed-in user's hive (HKU\<SID>).

@@ -17,8 +17,14 @@ func TestScanPathLooksInsideArchives(t *testing.T) {
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	f, _ := w.Create("site/shell.php")
-	f.Write([]byte(`<?php eval($_POST["c"]); ?>`))
+	// enough repetition that deflate really compresses: a payload this small
+	// is otherwise kept as a stored block, and the outer zip itself would
+	// carry the plaintext and match
+	f.Write([]byte(strings.Repeat("<?php /* site backup */ ?> ", 200) + `<?php eval($_POST["c"]); ?>`))
 	w.Close()
+	if bytes.Contains(buf.Bytes(), []byte("eval($_POST")) {
+		t.Fatal("fixture: the payload must not be readable in the zip itself")
+	}
 	p := filepath.Join(t.TempDir(), "backup.zip")
 	os.WriteFile(p, buf.Bytes(), 0o644)
 

@@ -10,6 +10,7 @@ fields:
   network.transport: proto
   process.pid: pid
   process.name: comm
+  process.executable: exe
   user.id: uid
   event.start: ts
 static_fields:

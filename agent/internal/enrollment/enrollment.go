@@ -65,7 +65,7 @@ func Enroll(cfg *config.Config, configPath, enrollToken string) error {
 			}
 			continue
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // a reply, not a stream
 		resp.Body.Close()
 		if resp.StatusCode == 409 {
 			// another agent with this hostname is still connected (e.g. the old

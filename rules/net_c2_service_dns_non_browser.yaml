@@ -1,0 +1,121 @@
+title: Program Other Than A Browser Resolved A Service Abused For C2
+id: rule-net-c2-service-dns-non-browser
+description: >-
+  A program that is not a browser or the service's own app resolved a name of
+  a legitimate service that malware uses as its command channel or drop box:
+  the Telegram bot API, Discord webhooks and CDN, paste and file-drop sites,
+  tunnels that put a public name on the attacker's machine (ngrok, Cloudflare
+  quick tunnels, localhost.run, serveo, pinggy), dynamic DNS, and
+  out-of-band test collectors (interactsh, Burp Collaborator, webhook.site).
+  Traffic to them looks like any HTTPS to a reputable domain, so reputation
+  feeds and the IP blocklist never flag it; the program making the request is
+  the signal (process.name). Developers and admins use ngrok and dynamic DNS
+  on purpose: add a suppression for that program on those hosts. Raised once
+  a day per host, program and name.
+detection:
+  selection:
+    event.action: dns_query
+  service:
+    dns.question.name|endswith:
+      - api.telegram.org
+      - discord.com
+      - discordapp.com
+      - discordapp.net
+      - pastebin.com
+      - paste.ee
+      - hastebin.com
+      - ghostbin.co
+      - rentry.co
+      - transfer.sh
+      - temp.sh
+      - file.io
+      - anonfiles.com
+      - gofile.io
+      - ngrok.io
+      - ngrok.app
+      - ngrok-free.app
+      - ngrok.dev
+      - trycloudflare.com
+      - localhost.run
+      - lhr.life
+      - serveo.net
+      - pinggy.link
+      - pinggy.io
+      - loca.lt
+      - portmap.io
+      - playit.gg
+      - duckdns.org
+      - ddns.net
+      - hopto.org
+      - zapto.org
+      - sytes.net
+      - no-ip.org
+      - no-ip.biz
+      - dynu.net
+      - freedns.afraid.org
+      - webhook.site
+      - requestbin.net
+      - pipedream.net
+      - interact.sh
+      - oast.fun
+      - oast.pro
+      - oast.live
+      - oast.site
+      - oast.online
+      - oast.me
+      - burpcollaborator.net
+      - oastify.com
+  browser_windows:
+    process.name|endswith:
+      - \chrome.exe
+      - \msedge.exe
+      - \msedgewebview2.exe
+      - \firefox.exe
+      - \brave.exe
+      - \opera.exe
+      - \vivaldi.exe
+      - \iexplore.exe
+      - \arc.exe
+      - \telegram.exe
+      - \discord.exe
+      - \discordptb.exe
+      - \discordcanary.exe
+  browser_linux:
+    process.name:
+      - chrome
+      - chromium
+      - chromium-browse
+      - firefox
+      - firefox-bin
+      - firefox-esr
+      - brave
+      - opera
+      - vivaldi-bin
+      - Isolated Web Co
+      - Socket Process
+      - telegram-deskto
+      - Telegram
+      - Discord
+      - systemd-resolve
+      - dnsmasq
+      - unbound
+      - named
+  browser_linux_threads:
+    process.name|startswith:
+      - 'DNS Res'
+      - 'Chrome_'
+  condition: selection and service and not browser_windows and not browser_linux and not browser_linux_threads
+suppression:
+  timewindow: 86400
+  group_by:
+    - hostname
+    - process.name
+    - dns.question.name
+level: medium
+tags:
+  - attack.command_and_control
+  - attack.t1102
+  - attack.t1572
+  - attack.t1568
+  - attack.exfiltration
+  - attack.t1567

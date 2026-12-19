@@ -14,6 +14,12 @@ import (
 // alone decides while it exists.
 const isolateTable = "siem_isolate"
 
+// DNS (53, and 853 for DNS over TLS) is dropped before the allow sets: the
+// gateway stays reachable and is often the LAN's resolver, and a DNS tunnel
+// through it is C2 all the same. A local stub (systemd-resolved on lo) still
+// answers from its cache; the agent itself dials the server's pinned
+// addresses.
+//
 // nftIsolateScript replaces the isolation table in one nft transaction
 // (create-if-missing, delete, define): never half applied.
 func nftIsolateScript(allow []string) string {
@@ -26,6 +32,7 @@ func nftIsolateScript(allow []string) string {
 	b.WriteString(`	chain input {
 		type filter hook input priority -10; policy drop;
 		iif "lo" accept
+		meta l4proto { tcp, udp } th sport { 53, 853 } drop
 		ip saddr @allow4 accept
 		ip6 saddr @allow6 accept
 		udp sport 67 udp dport 68 accept
@@ -34,6 +41,7 @@ func nftIsolateScript(allow []string) string {
 	chain output {
 		type filter hook output priority -10; policy drop;
 		oif "lo" accept
+		meta l4proto { tcp, udp } th dport { 53, 853 } drop
 		ip daddr @allow4 accept
 		ip6 daddr @allow6 accept
 		udp sport 68 udp dport 67 accept

@@ -3,6 +3,7 @@ package task
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"os"
 	"path/filepath"
 	"time"
@@ -109,7 +110,7 @@ func writeBaseline(path string, base integrityBaseline) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := atomicfile.Write(path, data, 0o600); err != nil {
 		return fmt.Errorf("agent_integrity: write baseline: %w", err)
 	}
 	return nil

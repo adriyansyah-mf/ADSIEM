@@ -23,6 +23,9 @@ const (
 func builtinYara(t *testing.T) *yarascan.Scanner {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join("..", "..", "..", "yara", "builtin", "*.yar"))
+	if len(files) == 0 {
+		t.Fatal("no builtin YARA rules found under ../../../yara/builtin (run from the repository checkout)")
+	}
 	var rules []yarascan.Rule
 	for _, f := range files {
 		b, err := os.ReadFile(f)

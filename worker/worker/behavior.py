@@ -9,7 +9,20 @@ fallback and Windows ETW alike), per host, in Redis:
   host of the group runs.
 - beaconing: one program connecting to the same external address and port
   at a steady rhythm (at least BEACON_MIN_CONNECTIONS, median gap
-  10 s - 1 h, jitter at most BEACON_MAX_JITTER): what C2 implants do.
+  10 s - 6 h, jitter at most BEACON_MAX_JITTER; or, over at least
+  BEACON_JITTERED_MIN_CONNECTIONS, jitter up to BEACON_JITTERED_MAX with the
+  gaps still bounded, as Cobalt Strike / Mythic jitter makes them): what C2
+  implants do.
+- beaconing spread: past BEACON_FLEET_MAX hosts a destination is taken for a
+  fleet service and per-host beaconing goes quiet, but hosts that picked up
+  the timer after learning are counted; once more than BEACON_FLEET_MAX did,
+  one fleet-level finding per destination and day says the timer is spreading
+  (a worm or a mass-deployed implant, or a new rollout to add to the ignore
+  list). A program in a user-writable folder is never a fleet service.
+- DNS tunnel: one program on a host resolving at least DNS_TUNNEL_MIN_NAMES
+  distinct long, random-looking names under one registered domain within
+  DNS_TUNNEL_WINDOW: data carried in DNS (iodine, dnscat2, DNS C2 channels),
+  whatever the domain's reputation.
 - new listener: a program bound a port this host never saw it bind (ports
   from EPHEMERAL_FROM up count as one), that at most RARE_FLEET hosts of the
   group bind: a bind shell or backdoor listener. Loopback and port 0 (the
@@ -27,9 +40,14 @@ Beaconing is still reported while a host learns (an implant may predate the
 agent), but a program that kept a rhythm on a port during learning is the
 host's own timer: after learning it is not reported again, whatever address
 it calls (cloud services rotate them). That covers small deployments, where
-the fleet check (BEACON_FLEET_MAX hosts) never applies. Programs and
-addresses in `behavior_beacon_ignore` (platform setting: names, IPs or CIDRs,
-comma separated) are never beaconing.
+the fleet check (BEACON_FLEET_MAX hosts) never applies. A program is known by
+its full path where the telemetry has one (Windows Image, Linux exe=), so a
+lookalike svchost.exe in a temp folder is not the system's svchost timer.
+Programs and addresses in `behavior_beacon_ignore` (platform setting: names,
+full paths, IPs or CIDRs, comma separated) are never beaconing; a bare name
+does not cover a copy running from a user-writable folder. The DNS tunnel
+check learns the same way and skips the domains in
+`behavior_dns_tunnel_ignore`.
 
 Findings go back into the log stream as siem_behavior lines, so decoders,
 Sigma rules (rules/behavior_*.yaml), dedup and AI triage handle them like
@@ -37,6 +55,7 @@ any detection. Never raises into the pipeline (the caller also guards)."""
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import statistics
 import time
@@ -57,10 +76,22 @@ MAX_HOST_SET = 50_000          # first-seen memory per host and kind; past it no
 BASELINE_TTL = 90 * 86400
 BEACON_MIN_CONNECTIONS = 8
 BEACON_KEEP = 30
-BEACON_MIN_GAP, BEACON_MAX_GAP = 10.0, 3600.0
+BEACON_MIN_GAP, BEACON_MAX_GAP = 10.0, 6 * 3600.0
 BEACON_MAX_JITTER = 0.2        # median absolute deviation of the gaps / their median
+# implants that randomise their sleep (Cobalt Strike jitter 80 %, Mythic +/-50 %)
+# go past BEACON_MAX_JITTER; with more connections, a looser jitter still counts
+# as long as the gaps stay bounded (p90 / p10), which a person browsing never does
+BEACON_JITTERED_MAX = 0.4
+BEACON_JITTERED_MIN_CONNECTIONS = 12
+BEACON_JITTERED_SPREAD = 5.0
 BEACON_FLEET_MAX = 3           # beyond this many hosts, the destination is a fleet service (updates, monitoring)
 BEACON_REPORT_EVERY = 86400
+FLEET_TTL = 7 * 86400
+DNS_TUNNEL_MIN_NAMES = 30      # distinct random-looking names under one domain ...
+DNS_TUNNEL_WINDOW = 3600       # ... within this many seconds
+DNS_TUNNEL_LABEL_MIN = 20      # characters of the part left of the registered domain
+DNS_TUNNEL_ENTROPY = 3.5       # bits per character; hex is up to 4, words around 3
+DNS_TUNNEL_KEEP = 500          # names remembered per host, domain and window
 NOISY_PORTS = {53, 123, 137, 138, 5353}  # DNS, NTP, NetBIOS, mDNS: periodic by design
 
 PROCESS_TYPES = {"linux_process_exec", "windows_etw_process"}
@@ -68,6 +99,7 @@ PROCESS_TYPES = {"linux_process_exec", "windows_etw_process"}
 # the server (a feedback loop); they are never beaconing, UEBA or lateral input
 AGENT_PROGRAMS = {"siem-agent", "siem-agent.exe", "agent"}
 NETWORK_TYPES = {"linux_network_connect", "linux_network_snapshot", "windows_etw_network"}
+DNS_TYPES = {"linux_dns_query", "windows_etw_dns"}  # and windows_sysmon lines that are dns_query
 LISTEN_TYPES = {"linux_network_bind"}
 EPHEMERAL_FROM = 32768
 
@@ -131,7 +163,41 @@ def beacon_stats(times: list[float]) -> tuple[float, float] | None:
     if not BEACON_MIN_GAP <= med <= BEACON_MAX_GAP:
         return None
     jitter = statistics.median(abs(g - med) for g in gaps) / med
-    return (med, jitter) if jitter <= BEACON_MAX_JITTER else None
+    if jitter <= BEACON_MAX_JITTER:
+        return med, jitter
+    if jitter <= BEACON_JITTERED_MAX and len(gaps) >= BEACON_JITTERED_MIN_CONNECTIONS - 1:
+        deciles = statistics.quantiles(gaps, n=10)
+        if deciles[-1] <= deciles[0] * BEACON_JITTERED_SPREAD:
+            return med, jitter
+    return None
+
+
+_TWO_PART_SLD = {"co", "com", "net", "org", "ac", "gov", "edu", "or", "ne", "go", "mil", "sch", "web", "biz"}
+
+
+def registered_domain(name: str) -> str:
+    """The registered domain of a DNS name, without a suffix list: the last two
+    labels, three under a ccTLD's second level (example.co.uk, example.co.id);
+    "" for a bare label or an address."""
+    labels = [x for x in name.lower().rstrip(".").split(".") if x]
+    if len(labels) < 2 or labels[-1].isdigit():
+        return ""
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _TWO_PART_SLD:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def _entropy(s: str) -> float:
+    n = len(s)
+    return -sum(c / n * math.log2(c / n) for c in (s.count(ch) for ch in set(s)))
+
+
+def random_looking(prefix: str) -> bool:
+    """Whether the part of a name left of its registered domain looks like
+    encoded data: long and high-entropy (base32/base64/hex), not words or a
+    reversed IP."""
+    s = prefix.replace(".", "").replace("-", "").replace("_", "")
+    return len(s) >= DNS_TUNNEL_LABEL_MIN and _entropy(s) >= DNS_TUNNEL_ENTROPY
 
 
 def _event_time(decoded: dict, fallback: float) -> float:
@@ -153,23 +219,45 @@ def _external(ip: str) -> bool:
 
 
 @lru_cache(maxsize=8)
-def _parse_beacon_ignore(raw: str) -> tuple[frozenset[str], tuple]:
-    names, nets = set(), []
-    for item in re.split(r"[,\s]+", raw):
+def _parse_beacon_ignore(raw: str) -> tuple[frozenset[str], frozenset[str], tuple]:
+    """(bare program names, full program paths as exe_key, networks). Entries
+    are comma or newline separated; a full path may hold spaces."""
+    names, paths, nets = set(), set(), []
+    for item in re.split(r"[,\n]+", raw):
         item = item.strip().lower()
         if not item:
             continue
-        try:
-            nets.append(ipaddress.ip_network(item, strict=False))
-        except ValueError:
-            names.add(_base(item))
-    return frozenset(names), tuple(nets)
+        if "/" in item or "\\" in item:  # a CIDR or a full path (which may hold spaces)
+            try:
+                nets.append(ipaddress.ip_network(item, strict=False))
+            except ValueError:
+                paths.add(exe_key(item))
+            continue
+        for word in item.split():
+            try:
+                nets.append(ipaddress.ip_network(word, strict=False))
+            except ValueError:
+                names.add(_base(word))
+    return frozenset(names), frozenset(paths), tuple(nets)
 
 
-async def _beacon_ignore() -> tuple[frozenset[str], tuple]:
-    """(program names, networks) from the behavior_beacon_ignore setting; parsed
-    once per value, not on every connection."""
+async def _beacon_ignore() -> tuple[frozenset[str], frozenset[str], tuple]:
+    """(program names, program paths, networks) from the behavior_beacon_ignore
+    setting; parsed once per value, not on every connection."""
     return _parse_beacon_ignore(str(await get_setting("behavior_beacon_ignore", "") or ""))
+
+
+@lru_cache(maxsize=8)
+def _parse_domains(raw: str) -> tuple[str, ...]:
+    return tuple(d.strip().lower().strip(".") for d in re.split(r"[,\s]+", raw) if d.strip(". "))
+
+
+def _path_of(proc: str, exe: str) -> str:
+    """The program's full path when the telemetry has one, else ""."""
+    exe = exe.strip()
+    if exe:
+        return exe
+    return proc if ("/" in proc or "\\" in proc) else ""
 
 
 async def _setting_int(key: str, default: int) -> int:
@@ -263,10 +351,15 @@ class Behavior:
         if port_n in NOISY_PORTS or not _external(dst):
             return []
         await self.mark_seen(agent)
-        names, nets = await _beacon_ignore()
-        if _base(proc) in names or any(ipaddress.ip_address(dst) in n for n in nets):
+        path = _path_of(proc, str(decoded.get("process.executable") or ""))
+        image = path or proc
+        writable = bool(path) and user_writable(path)
+        names, paths, nets = await _beacon_ignore()
+        named = _base(proc) in names or (path and _base(path) in names)
+        if (path and exe_key(path) in paths) or (named and not writable) \
+                or any(ipaddress.ip_address(dst) in n for n in nets):
             return []
-        key = _k("bc", agent, f"{proc.lower()}|{dst}|{port_n}")
+        key = _k("bc", agent, f"{image.lower()}|{dst}|{port_n}")
         await self.r.lpush(key, str(_event_time(decoded, received)))
         await self.r.ltrim(key, 0, BEACON_KEEP - 1)
         await self.r.expire(key, BEACON_REPORT_EVERY)
@@ -274,26 +367,79 @@ class Behavior:
         stats = beacon_stats(times)
         if stats is None:
             return []
-        # the host's own timers: what kept a rhythm on this port while it learned
-        base_key, timer = _k("bcbase", agent), f"{_base(proc)}|{port_n}"
-        if await self.learning(agent):
+        # the host's own timers: what kept a rhythm on this port while it learned,
+        # known by full path where there is one
+        base_key = _k("bcbase", agent)
+        legacy = f"{_base(proc)}|{port_n}"
+        timer = f"{exe_key(path)}|{port_n}" if path else legacy
+        learning = await self.learning(agent)
+        if learning:
             await self.r.sadd(base_key, timer)
             await self.r.expire(base_key, BASELINE_TTL)
         elif await self.r.sismember(base_key, timer):
             return []
-        if not await self.r.set(_k("bcflag", agent, f"{proc.lower()}|{dst}|{port_n}"), "1",
+        elif timer != legacy and not writable and await self.r.sismember(base_key, legacy):
+            # learned by name before paths were kept: a system program keeps it, now by path
+            await self.r.sadd(base_key, timer)
+            return []
+        if not await self.r.set(_k("bcflag", agent, f"{image.lower()}|{dst}|{port_n}"), "1",
                                 nx=True, ex=BEACON_REPORT_EVERY):
             return []  # already reported today
-        fleet_key = _k("bcfleet", group, f"{dst}|{port_n}")
+        target = f"{dst}|{port_n}"
+        fleet_key = _k("bcfleet", group, target)
         await self.r.sadd(fleet_key, agent)
-        await self.r.expire(fleet_key, 7 * 86400)
+        await self.r.expire(fleet_key, FLEET_TTL)
         fleet = int(await self.r.scard(fleet_key))
-        if fleet > BEACON_FLEET_MAX:
-            return []  # many hosts call it on a timer: an update or monitoring service
         med, jitter = stats
-        return [("behavior_beaconing", {
-            "image": proc, "destination": dst, "port": port_n, "interval_s": round(med, 1),
-            "jitter": round(jitter, 3), "connections": len(times), "fleet_hosts": fleet})]
+        fields = {"image": image, "destination": dst, "port": port_n, "interval_s": round(med, 1),
+                  "jitter": round(jitter, 3), "connections": len(times), "fleet_hosts": fleet}
+        spread = 0
+        if not learning:  # a timer this host did not have while it learned: new on it
+            spread_key = _k("bcspread", group, target)
+            await self.r.sadd(spread_key, agent)
+            await self.r.expire(spread_key, FLEET_TTL)
+            spread = int(await self.r.scard(spread_key))
+        if fleet <= BEACON_FLEET_MAX or writable:
+            return [("behavior_beaconing", fields)]
+        # many hosts call it on a timer: an update or monitoring service, unless
+        # the hosts picked it up after they learned, which is how an implant spreads
+        if spread > BEACON_FLEET_MAX and await self.r.set(_k("bcspreadflag", group, target), "1",
+                                                           nx=True, ex=BEACON_REPORT_EVERY):
+            return [("behavior_beaconing_spread", {**fields, "fleet_hosts": spread})]
+        return []
+
+    async def dns(self, agent: str, group: str, log_type: str, decoded: dict,
+                  received: float) -> list[tuple[str, dict]]:
+        name = str(decoded.get("dns.question.name") or "").strip().lower().rstrip(".")
+        proc = str(decoded.get("process.executable") or decoded.get("process.name")
+                   or decoded.get("Image") or "").strip()
+        if not name or _base(proc) in AGENT_PROGRAMS:
+            return []
+        reg = registered_domain(name)
+        if not reg or name == reg or not random_looking(name[:-len(reg) - 1]):
+            return []
+        ignore = _parse_domains(str(await get_setting("behavior_dns_tunnel_ignore", "") or ""))
+        if any(reg == d or reg.endswith("." + d) or name.endswith("." + d) for d in ignore):
+            return []
+        await self.mark_seen(agent)
+        bucket = int(_event_time(decoded, received) // DNS_TUNNEL_WINDOW)
+        key = _k("dt", agent, reg, bucket)
+        if int(await self.r.scard(key)) < DNS_TUNNEL_KEEP:
+            await self.r.sadd(key, name)
+            await self.r.expire(key, 2 * DNS_TUNNEL_WINDOW)
+        count = int(await self.r.scard(key))
+        if count < DNS_TUNNEL_MIN_NAMES:
+            return []
+        base_key = _k("dtbase", agent)
+        if await self.learning(agent):
+            await self.r.sadd(base_key, reg)
+            await self.r.expire(base_key, BASELINE_TTL)
+        elif await self.r.sismember(base_key, reg):
+            return []  # the host's own lookups (antivirus, CDN) while it learned
+        if not await self.r.set(_k("dtflag", agent, reg), "1", nx=True, ex=BEACON_REPORT_EVERY):
+            return []
+        return [("behavior_dns_tunnel", {"image": proc, "domain": reg, "unique_names": count,
+                                         "query": name[:253]})]
 
 
 def outbound_connection(log_type: str, decoded: dict, raw: str = "") -> tuple[str, int, str] | None:
@@ -340,7 +486,9 @@ def _ss_peer(raw: str) -> tuple[str, str, str]:
 async def observe(redis, *, log_type: str, decoded: dict, agent_id, group_id: str, hostname: str,
                   received: float, raw: str = "") -> list[str]:
     """Run the detectors for one event and push their findings; returns the events pushed."""
-    if not agent_id or log_type not in PROCESS_TYPES | NETWORK_TYPES | LISTEN_TYPES:
+    is_dns = log_type in DNS_TYPES or (log_type == "windows_sysmon"
+                                       and decoded.get("event.action") == "dns_query")
+    if not agent_id or not (is_dns or log_type in PROCESS_TYPES | NETWORK_TYPES | LISTEN_TYPES):
         return []
     b = Behavior(redis)
     agent, group = str(agent_id), group_id or "default"
@@ -348,6 +496,8 @@ async def observe(redis, *, log_type: str, decoded: dict, agent_id, group_id: st
         found = await b.process(agent, group, decoded)
     elif log_type in LISTEN_TYPES:
         found = await b.listen(agent, group, decoded)
+    elif is_dns:
+        found = await b.dns(agent, group, log_type, decoded, received)
     else:
         found = await b.network(agent, group, log_type, decoded, received, raw)
     for event, fields in found:
@@ -357,5 +507,5 @@ async def observe(redis, *, log_type: str, decoded: dict, agent_id, group_id: st
             "received_at": datetime.fromtimestamp(received, timezone.utc).isoformat(),
             "location": "siem"})
         log.info("behavior_finding", finding=event, agent_id=agent, **{k: v for k, v in fields.items()
-                                                                     if k in ("pair", "image", "destination")})
+                                                                     if k in ("pair", "image", "destination", "domain")})
     return [e for e, _ in found]

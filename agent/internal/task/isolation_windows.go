@@ -20,6 +20,11 @@ const (
 	isolateAllowIn  = "SIEM-Isolate-Allow-In"
 )
 
+// isolationRuleNames: the firewall engine's isolation also adds these DNS
+// block rules (internal/firewall/netsh_isolate.go); releasing removes them.
+var isolationRuleNames = []string{isolateAllowOut, isolateAllowIn,
+	"SIEM-Isolate-Block-DNS-UDP", "SIEM-Isolate-Block-DNS-TCP"}
+
 func netsh(args ...string) error {
 	out, err := exec.Command("netsh", append([]string{"advfirewall"}, args...)...).CombinedOutput()
 	if err != nil {
@@ -55,8 +60,9 @@ func isolateHost(serverURL string) error {
 // outbound); a custom pre-isolation policy is not restored.
 func unisolateHost() error {
 	err := netsh("set", "allprofiles", "firewallpolicy", "blockinbound,allowoutbound")
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowOut)
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowIn)
+	for _, n := range isolationRuleNames {
+		_ = netsh("firewall", "delete", "rule", "name="+n)
+	}
 	return err
 }
 

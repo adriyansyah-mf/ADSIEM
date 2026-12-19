@@ -254,8 +254,10 @@ async def _detect(decoded: dict, event_id: uuid.UUID, agent_id, group_id: str, h
         log.warning("ueba_score_error", error=str(_ueba_exc))
 
     # host behaviour baselines (rare parent → child, new rare executable, beaconing,
-    # new listener) — best-effort, never block the main pipeline
-    if log_type in behavior.PROCESS_TYPES or log_type in behavior.NETWORK_TYPES or log_type in behavior.LISTEN_TYPES:
+    # new listener, DNS tunnel) — best-effort, never block the main pipeline
+    if (log_type in behavior.PROCESS_TYPES or log_type in behavior.NETWORK_TYPES or log_type in behavior.LISTEN_TYPES
+            or log_type in behavior.DNS_TYPES
+            or (log_type == "windows_sysmon" and decoded.get("event.action") == "dns_query")):
         try:
             await behavior.observe(await get_redis(), log_type=log_type, decoded=decoded, agent_id=agent_id,
                                    group_id=group_id, hostname=hostname, received=time.time(),

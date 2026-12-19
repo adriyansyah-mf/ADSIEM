@@ -32,9 +32,10 @@ type Guard struct {
 	// last lookup that worked: a failed lookup keeps them, or an isolated host
 	// whose DNS hiccups would drop the server from its allow list.
 	serverNets []*net.IPNet
-	// resolvConf is read for the DNS servers an isolated host may still ask
-	// (tests point it elsewhere).
-	resolvConf string
+	// serverHosts are the server's own addresses (no subnets), kept the same
+	// way: what an isolated host may still reach, and where the agent dials
+	// the server when DNS is cut (isolation closes it).
+	serverHosts []*net.IPNet
 	// selfNets are the host's own interface addresses, re-read at most every
 	// selfTTL. Kept apart from resolved: they are never blocked, but they are
 	// not isolation allow entries either (an "allow from my own address" rule
@@ -48,7 +49,7 @@ type Guard struct {
 const selfTTL = 30 * time.Second
 
 func NewGuard(serverURL string, extraIPs []string) *Guard {
-	g := &Guard{serverURL: serverURL, extraIPs: extraIPs, resolvConf: "/etc/resolv.conf"}
+	g := &Guard{serverURL: serverURL, extraIPs: extraIPs}
 	g.Refresh()
 	return g
 }
@@ -56,7 +57,7 @@ func NewGuard(serverURL string, extraIPs []string) *Guard {
 func (g *Guard) SetServerURL(raw string) {
 	g.mu.Lock()
 	if raw != g.serverURL {
-		g.serverNets = nil // another server: the old addresses are not it
+		g.serverNets, g.serverHosts = nil, nil // another server: the old addresses are not it
 	}
 	g.serverURL = raw
 	g.mu.Unlock()
@@ -77,9 +78,10 @@ func (g *Guard) Refresh() {
 	}
 
 	var resolveErr error
-	var server []*net.IPNet
+	var server, hosts []*net.IPNet
 	addServer := func(ip net.IP) {
 		server = append(server, hostNet(ip))
+		hosts = append(hosts, hostNet(ip))
 		if n := localNetFor(ip); n != nil {
 			server = append(server, n)
 		}
@@ -102,7 +104,7 @@ func (g *Guard) Refresh() {
 	}
 	if len(server) == 0 { // lookup failed: keep the last addresses that worked
 		g.mu.RLock()
-		server = g.serverNets
+		server, hosts = g.serverNets, g.serverHosts
 		g.mu.RUnlock()
 	}
 	nets = append(nets, server...)
@@ -125,7 +127,27 @@ func (g *Guard) Refresh() {
 	g.resolved = nets
 	g.resolveErr = resolveErr
 	g.serverNets = server
+	g.serverHosts = hosts
 	g.mu.Unlock()
+}
+
+// ServerAddrs are the server's addresses from the last lookup that worked
+// (or the literal IP in its URL), for dialing it without DNS.
+func (g *Guard) ServerAddrs() []string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	out := make([]string, 0, len(g.serverHosts))
+	for _, n := range g.serverHosts {
+		out = append(out, n.IP.String())
+	}
+	return out
+}
+
+// ServerHost is the host name (or IP) in the server URL.
+func (g *Guard) ServerHost() string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return hostFromURL(g.serverURL)
 }
 
 // HasServer: the server's address is known (now, or from the last lookup that
@@ -137,46 +159,42 @@ func (g *Guard) HasServer() bool {
 	return len(g.serverNets) > 0
 }
 
-// IsolationAllow is what an isolated host may still talk to: the protected
-// networks (server, loopback, link-local, the gateway, configured IPs) and
-// the DNS servers, so the server's name can still be looked up.
+// IsolationAllow is what an isolated host may still talk to: loopback and
+// link-local, the server's own addresses, the default gateway and the
+// configured IPs. Not the server's subnet (protected from block rules, but
+// allowing it would leave an isolated host its whole LAN when the server
+// sits on it) and not the DNS servers: DNS is how a C2 implant tunnels out
+// through the office resolver, so isolation closes it (the backends also
+// drop DNS to the gateway) and the agent dials the server's last good
+// addresses instead (ServerAddrs).
 func (g *Guard) IsolationAllow() []string {
-	out := g.ProtectedCIDRs()
-	g.mu.RLock()
-	conf := g.resolvConf
-	g.mu.RUnlock()
+	var out []string
 	seen := map[string]bool{}
-	for _, c := range out {
-		seen[c] = true
-	}
-	for _, ip := range readResolvers(conf) {
-		if c := hostNet(ip).String(); !seen[c] {
+	add := func(c string) {
+		if c != "" && !seen[c] {
 			seen[c] = true
 			out = append(out, c)
 		}
 	}
-	return out
-}
-
-// readResolvers: the nameserver lines of resolv.conf (Linux; none elsewhere).
-func readResolvers(path string) []net.IP {
-	if path == "" {
-		return nil
+	for _, c := range alwaysProtected {
+		add(c)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
+	g.mu.RLock()
+	for _, n := range g.serverHosts {
+		add(n.String())
 	}
-	defer f.Close()
-	var out []net.IP
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			if ip := net.ParseIP(strings.SplitN(fields[1], "%", 2)[0]); ip != nil {
-				out = append(out, ip)
-			}
+	extra := g.extraIPs
+	g.mu.RUnlock()
+	for _, c := range extra {
+		c = strings.TrimSpace(c)
+		if ip := net.ParseIP(c); ip != nil {
+			add(hostNet(ip).String())
+		} else if _, n, err := net.ParseCIDR(c); err == nil {
+			add(n.String())
 		}
+	}
+	if gw := g.Gateway(); gw != nil {
+		add(gw.String())
 	}
 	return out
 }

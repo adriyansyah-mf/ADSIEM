@@ -65,6 +65,7 @@ func pluginExec(ctx context.Context, args map[string]any, emit func(map[string]a
 	stdout, stderr := &capBuffer{max: limit}, &capBuffer{max: limit}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.WaitDelay = 2 * time.Second // a grandchild holding the pipes can't hang the flow
+	killTreeOnCancel(cmd)           // and the timeout ends the children too
 
 	started := time.Now()
 	err := ownproc.Run(cmd) // recorded: the ransomware guard knows its own commands

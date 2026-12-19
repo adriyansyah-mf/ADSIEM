@@ -80,7 +80,7 @@ func (e *windowsEngine) decide(p *Policy, ps ProcessStart) {
 	if c.block {
 		if why := refuseKill(ps); why != "" {
 			d.Error = why
-		} else if err := terminate(ps.PID); err != nil {
+		} else if err := terminate(ps.PID, ps.Image); err != nil {
 			d.Error = err.Error()
 		} else {
 			d.Terminated = true
@@ -105,12 +105,24 @@ func refuseKill(ps ProcessStart) string {
 	return ""
 }
 
-func terminate(pid uint32) error {
-	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid)
+// terminate ends pid if it still runs image. The decision may come a while
+// after the start (a hash rule reads the whole file, four at a time): a
+// program that exited meanwhile can have its PID reused, and the process
+// now behind it must not be the one terminated.
+func terminate(pid uint32, image string) error {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
 		return fmt.Errorf("open pid %d: %w", pid, err)
 	}
 	defer windows.CloseHandle(h)
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return fmt.Errorf("pid %d: image unknown, not terminated: %w", pid, err)
+	}
+	if now := windows.UTF16ToString(buf[:n]); !sameImage(now, image) {
+		return fmt.Errorf("pid %d now runs %s (the matched program exited, its PID reused): not terminated", pid, now)
+	}
 	if err := windows.TerminateProcess(h, 1); err != nil {
 		return fmt.Errorf("terminate pid %d: %w", pid, err)
 	}
@@ -177,4 +189,13 @@ func (h *hashCache) getWith(path string, compute func(string) (string, error)) (
 	h.m[key] = hashEntry{size: st.Size(), mtime: st.ModTime(), sum: sum}
 	h.mu.Unlock()
 	return sum, nil
+}
+
+// sameImage compares two Windows image paths: case-insensitively, without a
+// `\\?\` prefix; two spellings of one path (an 8.3 short name) still match by
+// file name.
+func sameImage(a, b string) bool {
+	norm := func(p string) string { return strings.ToLower(strings.TrimPrefix(p, `\\?\`)) }
+	a, b = norm(a), norm(b)
+	return a == b || filepath.Base(a) == filepath.Base(b)
 }

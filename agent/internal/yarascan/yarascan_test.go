@@ -266,3 +266,15 @@ func TestSyncLoopRetriesUntilLoaded(t *testing.T) {
 		t.Fatal("rules not cleared when the server has none")
 	}
 }
+
+// A parser behind a hook (TLSH, Authenticode, ML) that panics on a crafted
+// file costs that file's scan, not the agent.
+func TestScanSurvivesAPanickingHook(t *testing.T) {
+	s := New(Options{Roots: []string{t.TempDir()}, Push: func(string, string) {},
+		OnHash: func(string, string, int64, string) bool { panic("crafted file") }})
+	p := filepath.Join(t.TempDir(), "x.bin")
+	os.WriteFile(p, []byte("MZ crafted"), 0o644)
+	if _, err := s.ScanPath(context.Background(), p, "on_access"); err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Fatalf("want a panicked error, got %v", err)
+	}
+}

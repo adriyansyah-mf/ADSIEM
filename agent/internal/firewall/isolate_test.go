@@ -60,7 +60,7 @@ func (f *fakeIsolator) current() []string {
 }
 
 // enforcingEngine: an engine on the fake backend (New can only pick real
-// backends), with the server at 192.0.2.10 and no resolv.conf.
+// backends), with the server at 192.0.2.10.
 func enforcingEngine(t *testing.T, state string, opts Options) (*Engine, *fakeIsolator) {
 	t.Helper()
 	if opts.ServerURL == "" {
@@ -76,7 +76,6 @@ func enforcingEngine(t *testing.T, state string, opts Options) (*Engine, *fakeIs
 	e.degraded = ""
 	e.mu.Unlock()
 	e.guard.mu.Lock()
-	e.guard.resolvConf = ""
 	e.guard.mu.Unlock()
 	t.Cleanup(func() {
 		e.mu.Lock()

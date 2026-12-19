@@ -43,7 +43,18 @@ func TestSenderHoldsLinesOn429AndResendsAfterRetryAfter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	start := time.Now()
-	go senderLoop(ctx, buf, client.New(server.URL, "token"), &config.Config{}, spill, nil)
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		senderLoop(ctx, buf, client.New(server.URL, "token"), &config.Config{}, spill, nil)
+	}()
+	// stop the loop and release the spill file before TempDir is removed
+	// (an open file cannot be deleted on Windows)
+	defer func() {
+		cancel()
+		<-loopDone
+		spill.Close()
+	}()
 	select {
 	case <-delivered:
 	case <-ctx.Done():

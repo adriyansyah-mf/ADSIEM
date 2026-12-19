@@ -16,9 +16,6 @@ func Start(*buffer.Buffer, ...string) (*Sensor, error) { return nil, etw.ErrUnsu
 // StartWith is only available on Windows.
 func StartWith(*buffer.Buffer, Options) (*Sensor, error) { return nil, etw.ErrUnsupported }
 
-// SysmonInstalled is always false off Windows.
-func SysmonInstalled() bool { return false }
-
 // Dropped is always 0 off Windows.
 func (*Sensor) Dropped() uint64 { return 0 }
 

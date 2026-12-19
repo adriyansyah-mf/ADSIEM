@@ -124,15 +124,19 @@ def test_new_rare_executable_only_from_user_writable_folders():
                    for e, _ in run(b.process("h1", "blue", proc("/bin/bash", "/home/dev/bin/build.sh"))))
 
 
-def connect(dst, port="443", comm="update"):
-    return {"destination.address": dst, "destination.port": port, "process.name": comm}
+def connect(dst, port="443", comm="update", exe=None):
+    ev = {"destination.address": dst, "destination.port": port, "process.name": comm}
+    if exe:
+        ev["process.executable"] = exe
+    return ev
 
 
-def beacon(b, host, dst, gaps, start=1_800_000_000.0, log_type="linux_network_connect", port="443", comm="implant"):
+def beacon(b, host, dst, gaps, start=1_800_000_000.0, log_type="linux_network_connect", port="443", comm="implant",
+           exe=None, group="blue"):
     t, found = start, []
     for g in [0] + gaps:
         t += g
-        found += run(b.network(host, "blue", log_type, connect(dst, port, comm), t))
+        found += run(b.network(host, group, log_type, connect(dst, port, comm, exe), t))
     return found
 
 
@@ -364,3 +368,215 @@ def test_findings_become_alerts(engines, event, fields, title):
     assert name == "siem_behavior" and decoded["event.action"] == event
     fired = {m["title"] for m in asyncio.run(sig.evaluate(dict(decoded, raw_message=raw, log_type="siem_behavior")))}
     assert title in fired
+
+
+# --- C2 detection gaps -------------------------------------------------------
+
+def learned(r, clock, *hosts):
+    """Put hosts past their learning window."""
+    for h in hosts:
+        r.kv[behavior._k("host", h, "first")] = str(clock.t - 100 * HOUR)
+
+
+def test_an_implant_spreading_past_the_fleet_limit_raises_one_spread_finding():
+    r, clock = FakeRedis(), Clock()
+    b = behavior.Behavior(r, now=clock)
+    hosts = [f"h{i}" for i in range(6)]
+    learned(r, clock, *hosts)
+    results = [beacon(b, h, "45.33.32.156", [300] * 9, start=clock.t, comm="svc") for h in hosts]
+    assert [len(x) for x in results] == [1, 1, 1, 1, 0, 0]
+    event, fields = results[3][0]
+    assert event == "behavior_beaconing_spread" and fields["fleet_hosts"] == 4
+    assert fields["destination"] == "45.33.32.156" and fields["port"] == 443 and fields["image"] == "svc"
+    # once a day per destination: a seventh host the next hour adds nothing
+    learned(r, clock, "h6")
+    assert beacon(b, "h6", "45.33.32.156", [300] * 9, start=clock.t + HOUR, comm="svc") == []
+
+
+def test_a_fleet_timer_the_hosts_had_while_learning_never_counts_as_spread():
+    r, clock = FakeRedis(), Clock()
+    b = behavior.Behavior(r, now=clock)
+    hosts = [f"h{i}" for i in range(6)]
+    for h in hosts:  # learning: the updater's rhythm is the hosts' own
+        beacon(b, h, "52.84.1.1", [300] * 9, start=clock.t, comm="updater")
+    clock.t += 4 * 24 * HOUR
+    assert [beacon(b, h, "52.84.1.1", [300] * 9, start=clock.t, comm="updater") for h in hosts] == [[]] * 6
+
+
+def test_a_program_in_a_user_writable_folder_is_never_a_fleet_service():
+    b = behavior.Behavior(FakeRedis())
+    exe = "C:\\Users\\Public\\svchost.exe"
+    results = [beacon(b, f"h{i}", "45.33.32.156", [300] * 9, log_type="windows_etw_network", comm=exe)
+               for i in range(5)]
+    assert [len(x) for x in results] == [1, 1, 1, 1, 1]
+    assert all(x[0][0] == "behavior_beaconing" for x in results)
+
+
+def test_a_lookalike_name_in_another_folder_is_not_the_hosts_timer():
+    r, clock = FakeRedis(), Clock()
+    b = behavior.Behavior(r, now=clock)
+    real = "C:\\Windows\\System32\\svchost.exe"
+    assert len(beacon(b, "w1", "52.84.1.1", [300] * 9, start=clock.t, comm=real)) == 1  # learning
+    clock.t += 4 * 24 * HOUR
+    assert beacon(b, "w1", "52.84.9.9", [300] * 9, start=clock.t, comm=real) == []
+    fake = "C:\\Users\\a\\AppData\\Local\\Temp\\svchost.exe"
+    found = beacon(b, "w1", "45.33.32.156", [300] * 9, start=clock.t, comm=fake)
+    assert len(found) == 1 and found[0][1]["image"] == fake
+
+
+def test_linux_lookalike_with_the_same_comm_is_told_apart_by_exe():
+    r, clock = FakeRedis(), Clock()
+    b = behavior.Behavior(r, now=clock)
+    assert len(beacon(b, "l1", "52.84.1.1", [300] * 9, start=clock.t, comm="sshd", exe="/usr/sbin/sshd")) == 1
+    clock.t += 4 * 24 * HOUR
+    assert beacon(b, "l1", "52.84.9.9", [300] * 9, start=clock.t, comm="sshd", exe="/usr/sbin/sshd") == []
+    found = beacon(b, "l1", "45.33.32.156", [300] * 9, start=clock.t, comm="sshd", exe="/dev/shm/sshd")
+    assert len(found) == 1 and found[0][1]["image"] == "/dev/shm/sshd"
+
+
+def test_a_baseline_from_before_paths_were_kept_still_covers_system_programs():
+    r, clock = FakeRedis(), Clock()
+    b = behavior.Behavior(r, now=clock)
+    learned(r, clock, "w1")
+    r.sets[behavior._k("bcbase", "w1")] = {"svchost.exe|443"}  # written by the base-name version
+    assert beacon(b, "w1", "52.84.9.9", [300] * 9, start=clock.t, comm="C:\\Windows\\System32\\svchost.exe") == []
+    assert len(beacon(b, "w1", "45.33.32.156", [300] * 9, start=clock.t,
+                      comm="C:\\ProgramData\\svchost.exe")) == 1
+
+
+def test_beacon_ignore_names_do_not_cover_user_writable_lookalikes(monkeypatch):
+    async def get_setting(key, default=""):
+        return "telegraf, C:\\Program Files\\Agent\\agent2.exe" if key == "behavior_beacon_ignore" else default
+    monkeypatch.setattr(behavior, "get_setting", get_setting)
+    b = behavior.Behavior(FakeRedis())
+    assert beacon(b, "h1", "45.33.32.156", [60] * 9, comm="telegraf", exe="/usr/bin/telegraf") == []
+    assert len(beacon(b, "h2", "45.33.32.156", [60] * 9, comm="telegraf", exe="/tmp/telegraf")) == 1
+    assert beacon(b, "w1", "45.33.32.156", [60] * 9, log_type="windows_etw_network",
+                  comm="C:\\Program Files\\Agent\\agent2.exe") == []
+    assert len(beacon(b, "w2", "45.33.32.156", [60] * 9, log_type="windows_etw_network",
+                      comm="C:\\Program Files\\Other\\agent2.exe")) == 1
+
+
+def cobalt_gaps(sleep, jitter, n, seed=7):
+    import random
+    rnd = random.Random(seed)
+    return [round(sleep * (1 - rnd.random() * jitter), 1) for _ in range(n)]
+
+
+@pytest.mark.parametrize("gaps", [
+    cobalt_gaps(60, 0.8, 16),                                            # Cobalt Strike sleep 60 jitter 80%
+    [round(60 * (1 + d), 1) for d in                                     # Mythic-style +/-50%
+     (-.5, .4, -.2, .5, .1, -.45, .3, -.1, .45, -.35, .2, 0, -.3, .35, -.05)],
+])
+def test_jittered_beacons_are_still_beacons(gaps):
+    found = beacon(behavior.Behavior(FakeRedis()), "h1", "45.33.32.156", gaps)
+    assert len(found) == 1 and found[0][1]["jitter"] > behavior.BEACON_MAX_JITTER
+
+
+def test_long_sleep_beacons_up_to_six_hours():
+    found = beacon(behavior.Behavior(FakeRedis()), "h1", "45.33.32.156", [4 * HOUR + d for d in
+                                                                           (0, 60, -30, 10, -60, 30, 0, 20)])
+    assert len(found) == 1 and found[0][1]["interval_s"] > 3 * HOUR
+    assert beacon(behavior.Behavior(FakeRedis()), "h1", "45.33.32.156", [7 * HOUR] * 9) == []
+
+
+def test_a_person_browsing_for_a_long_time_is_not_a_jittered_beacon():
+    gaps = [5, 300, 12, 900, 40, 61, 2000, 33, 80, 7, 450, 15, 1200, 90, 25, 600]
+    assert beacon(behavior.Behavior(FakeRedis()), "h1", "45.33.32.156", gaps) == []
+
+
+def dns(name, comm="implant"):
+    return {"dns.question.name": name, "process.name": comm}
+
+
+def tunnel_names(domain, n, seed=3):
+    import random
+    rnd = random.Random(seed)
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    return ["".join(rnd.choice(alphabet) for _ in range(40)) + "." + domain for _ in range(n)]
+
+
+def query(b, host, names, log_type="linux_dns_query", comm="implant", group="blue"):
+    found = []
+    for i, n in enumerate(names):
+        found += run(b.dns(host, group, log_type, dns(n, comm), 1_800_000_000.0 + i))
+    return found
+
+
+def test_dns_tunnel_many_random_subdomains_of_one_domain():
+    b = behavior.Behavior(FakeRedis())
+    found = query(b, "h1", tunnel_names("evil-c2.com", 60))
+    assert len(found) == 1
+    event, fields = found[0]
+    assert event == "behavior_dns_tunnel" and fields["domain"] == "evil-c2.com"
+    assert fields["unique_names"] >= behavior.DNS_TUNNEL_MIN_NAMES and fields["image"] == "implant"
+    assert query(b, "h1", tunnel_names("evil-c2.com", 60, seed=9)) == []  # once a day
+
+
+@pytest.mark.parametrize("names", [
+    [f"www.site{i}.com" for i in range(80)],                       # many ordinary domains
+    [f"img{i}.cdn.example-shop.com" for i in range(80)],           # short, low-entropy labels
+    [f"{i}.{i}.168.192.zen.spamhaus.org" for i in range(80)],      # reversed-IP lookups
+])
+def test_ordinary_lookups_are_not_a_tunnel(names):
+    assert query(behavior.Behavior(FakeRedis()), "h1", names) == []
+
+
+def test_registered_domain():
+    assert behavior.registered_domain("a.b.evil-c2.com") == "evil-c2.com"
+    assert behavior.registered_domain("x.y.example.co.uk") == "example.co.uk"
+    assert behavior.registered_domain("x.evil.com.") == "evil.com"
+    assert behavior.registered_domain("localhost") == ""
+
+
+def test_a_tunnel_lookalike_the_host_had_while_learning_is_quiet_later():
+    r, clock = FakeRedis(), Clock()
+    b = behavior.Behavior(r, now=clock)
+    found = []
+    for i, n in enumerate(tunnel_names("avlookup.net", 60)):
+        found += run(b.dns("h1", "blue", "linux_dns_query", dns(n, "av"), clock.t + i))
+    assert len(found) == 1  # reported while learning (an implant may predate the agent) and remembered
+    clock.t += 4 * 24 * HOUR
+    later = []
+    for i, n in enumerate(tunnel_names("avlookup.net", 60, seed=11)):
+        later += run(b.dns("h1", "blue", "linux_dns_query", dns(n, "av"), clock.t + i))
+    assert later == []
+
+
+def test_observe_routes_dns_and_the_findings_become_alerts(engines):
+    dec, sig = engines
+    r = FakeRedis()
+    for i, n in enumerate(tunnel_names("evil-c2.com", 60)):
+        run(behavior.observe(r, log_type="windows_etw_dns", agent_id="w", group_id="blue", hostname="pc-01",
+                             decoded={"dns.question.name": n, "process.name": "C:\\Users\\a\\x.exe"},
+                             received=1_800_000_000.0 + i))
+    assert len(r.stream) == 1
+    raw = r.stream[0]["raw_message"]
+    decoded, name = dec.decode_named("siem_behavior", raw)
+    assert name == "siem_behavior" and decoded["dns.registered_domain"] == "evil-c2.com"
+    fired = {m["title"] for m in asyncio.run(sig.evaluate(dict(decoded, raw_message=raw, log_type="siem_behavior")))}
+    assert "Possible DNS Tunnel: Random Subdomains Of One Domain" in fired
+
+
+def test_spread_finding_becomes_an_alert(engines):
+    dec, sig = engines
+    raw = behavior.line("behavior_beaconing_spread", image="svc", destination="45.33.32.156", port=443,
+                        interval_s=300.0, jitter=0.0, connections=10, fleet_hosts=4)
+    decoded, _ = dec.decode_named("siem_behavior", raw)
+    fired = {m["title"]: m["level"] for m in asyncio.run(sig.evaluate(dict(decoded, raw_message=raw,
+                                                                            log_type="siem_behavior")))}
+    assert fired.get("Beaconing To One External Host Spreading Across Hosts") == "critical"
+
+
+def test_agent_exe_field_reaches_the_beacon_detector(engines):
+    dec, _ = engines
+    line = ("ts=2026-12-19T10:{m:02d}:00Z pid=50 tgid=50 uid=0 gid=0 comm=sshd action=network_connect proto=tcp "
+            "direction=outbound src=10.0.0.5 dport=443 dst=45.33.32.156 lport=40000 host= private_dst=false "
+            'exe="/dev/shm/.x/sshd (deleted)"')
+    decoded, name = dec.decode_named("linux_network_connect", line.format(m=0))
+    assert name == "linux_network_connect" and decoded["process.executable"] == "/dev/shm/.x/sshd (deleted)"
+    b, found = behavior.Behavior(FakeRedis()), []
+    for m in range(10):
+        decoded, _ = dec.decode_named("linux_network_connect", line.format(m=m))
+        found += run(b.network("l1", "blue", "linux_network_connect", decoded, 1_800_000_000.0))
+    assert len(found) == 1 and found[0][1]["image"] == "/dev/shm/.x/sshd (deleted)"

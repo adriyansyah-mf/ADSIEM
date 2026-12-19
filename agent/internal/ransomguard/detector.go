@@ -156,7 +156,14 @@ type procWindow struct {
 }
 
 type detector struct {
-	allow  map[string]bool
+	// allow: the operator's allow_images, by basename wherever the program
+	// lives (their own backup tool). builtin: DefaultAllowImages, honoured
+	// only for a program in a system or program location (systemLocation):
+	// by name alone, ransomware called robocopy.exe, rsync or go in a temp
+	// folder (or a Linux process that renamed its comm to one) skipped every
+	// heuristic.
+	allow   map[string]bool
+	builtin map[string]bool
 	ignore func(string) bool // in-place writes not counted (skipInplace)
 	// skipMass: file events not counted toward mass_modify (skipMass)
 	skipMass func(string) bool
@@ -212,13 +219,49 @@ func (d *detector) touchedBy(pid uint32) (time.Time, []string) {
 }
 
 func newDetector(allow []string) *detector {
-	d := &detector{allow: map[string]bool{}, ignore: skipInplace, skipMass: skipMass, procs: map[uint32]*procWindow{},
-		touched: map[uint32]*touch{},
+	d := &detector{allow: map[string]bool{}, builtin: map[string]bool{}, ignore: skipInplace, skipMass: skipMass,
+		procs: map[uint32]*procWindow{}, touched: map[uint32]*touch{},
 		trusted: func(image string) bool { return trustedSync(image, microsoftSigned) }}
-	for _, a := range append(append([]string{}, DefaultAllowImages...), allow...) {
+	for _, a := range DefaultAllowImages {
+		d.builtin[strings.ToLower(a)] = true
+	}
+	for _, a := range allow {
 		d.allow[strings.ToLower(a)] = true
 	}
 	return d
+}
+
+// allowed: a program whose bulk file work is normal (see detector.allow).
+// The comm (a name a Linux process sets itself) counts only for the
+// operator's list and only when the image path is unknown.
+func (d *detector) allowed(ev linsensor.FileEvent) bool {
+	name := strings.ToLower(base(ev.Image))
+	if d.allow[name] || (ev.Image == "" && d.allow[strings.ToLower(ev.Comm)]) {
+		return true
+	}
+	return d.builtin[name] && systemLocation(ev.Image)
+}
+
+// systemLocation: an image path only administrators write to. Windows: the
+// Windows directory, Program Files and Defender's platform folder on the
+// system drive; Linux: the OS and package directories.
+func systemLocation(image string) bool {
+	l := strings.ToLower(strings.ReplaceAll(image, `\`, "/"))
+	if len(l) > 2 && l[1] == ':' {
+		for _, p := range []string{"/windows/", "/program files/", "/program files (x86)/",
+			"/programdata/microsoft/windows defender/"} {
+			if strings.HasPrefix(l, systemDrive+p) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range []string{"/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/", "/snap/"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // finding is a heuristic hit waiting for entropy confirmation.
@@ -262,7 +305,7 @@ func base(p string) string { return p[strings.LastIndexAny(p, `/\`)+1:] }
 // observe adds one event and returns a finding the first time a process
 // crosses a threshold in its window.
 func (d *detector) observe(ev linsensor.FileEvent) *finding {
-	if d.allow[strings.ToLower(base(ev.Image))] || d.allow[strings.ToLower(ev.Comm)] || d.trusted(ev.Image) {
+	if d.allowed(ev) || d.trusted(ev.Image) {
 		return nil
 	}
 	w := d.procs[ev.PID]

@@ -27,7 +27,7 @@ Code: `agent/internal/persist`.
 | | `autostart` | `/etc/xdg/autostart`, `~/.config/autostart` |
 | | `motd` | `/etc/update-motd.d` |
 
-Windows uses the same registry watcher as the ETW sensor (`windows_etw_registry` lines). When the ETW sensor is off (Sysmon installed, `etw.mode: off`, or `registry` in `etw.disabled_events`), a watcher of its own runs that sends no lines.
+Windows uses the same registry watcher as the ETW sensor (`windows_etw_registry` lines). When the ETW sensor is off (`etw.mode: off`, failed to start, or `registry` in `etw.disabled_events`), a watcher of its own runs that sends no lines.
 
 ## What counts as suspicious (`persistence.reasons`)
 

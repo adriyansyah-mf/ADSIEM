@@ -62,7 +62,7 @@ func (c *Client) downloadFrom(ctx context.Context, path string, w io.Writer, off
 	if offset > 0 {
 		req.Header.Set("Range", "bytes="+strconv.FormatInt(offset, 10)+"-")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := streamClient.Do(req)
 	if err != nil {
 		return 0, true, err // no connection: try again
 	}

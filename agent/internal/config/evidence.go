@@ -87,7 +87,7 @@ func descendant(parent, child string) bool {
 }
 
 // Resolve existing ancestors so validation works before first startup creates
-// directories. EvalSymlinks also resolves Windows junctions/reparse links.
+// directories. realPath also follows Windows junctions/reparse points.
 func resolveExisting(path string) (string, error) {
 	_, err := os.Lstat(path)
 	if err == nil {
@@ -98,7 +98,7 @@ func resolveExisting(path string) (string, error) {
 		if !info.IsDir() {
 			return "", fmt.Errorf("storage path is not a directory: %w", evidence.ErrInvalidOptions)
 		}
-		return filepath.EvalSymlinks(path)
+		return realPath(path)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", err

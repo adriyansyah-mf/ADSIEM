@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -300,4 +301,13 @@ func mergeAllow(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+// ServerAddrsFor is the client's dial fallback: the server's last good
+// addresses when host is the server's name, nothing for any other host.
+func (e *Engine) ServerAddrsFor(host string) []string {
+	if e == nil || e.guard == nil || !strings.EqualFold(host, e.guard.ServerHost()) {
+		return nil
+	}
+	return e.guard.ServerAddrs()
 }

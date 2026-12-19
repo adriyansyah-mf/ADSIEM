@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"os"
 	"runtime"
 
@@ -52,9 +53,11 @@ type NetwatchConfig struct {
 	SnapshotFallback bool `yaml:"snapshot_fallback"`
 }
 
-// ETWConfig controls the Windows ETW sensor (process, network and DNS
-// telemetry without Sysmon). Mode: "auto" (default) runs it unless Sysmon is
-// installed, so the same activity is not reported twice; "on" and "off".
+// ETWConfig controls the Windows ETW sensor (process, network, DNS, file,
+// image, access and registry telemetry; no Sysmon needed). Mode: "auto"
+// (default) and "on" run it, Sysmon installed or not: execution prevention,
+// the ransomware guard, AMSI script scanning, the driver check and the IOA
+// rules depend on it. "off" stops it and all of those on Windows.
 type ETWConfig struct {
 	Mode string `yaml:"mode"`
 	// DisabledEvents switches event groups off: "file" (Kernel-File creates,
@@ -276,5 +279,5 @@ func Save(path string, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	return atomicfile.Write(path, data, 0o644)
 }

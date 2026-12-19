@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/siem-platform/agent/internal/atomicfile"
 	"io"
 	"log/slog"
 	"net"
@@ -233,7 +234,7 @@ func storeUninstallHash(hash string) {
 	if old, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(old)) == hash {
 		return
 	}
-	if err := os.WriteFile(path, []byte(hash+"\n"), 0o600); err != nil {
+	if err := atomicfile.Write(path, []byte(hash+"\n"), 0o600); err != nil {
 		slog.Warn("could not store the uninstall token hash", "err", err)
 	}
 }
@@ -509,7 +510,7 @@ func Loop(
 			time.Sleep(interval)
 			continue
 		}
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20)) // a reply, not a stream
 		resp.Body.Close()
 
 		if resp.StatusCode == 200 {
@@ -578,7 +579,7 @@ func VerifyUninstallToken(configPath, token string) error {
 			slog.Warn("uninstall token hash unavailable", "err", ferr)
 			return ErrUninstallUnverifiable
 		}
-		if werr := os.WriteFile(UninstallHashPath(configPath), []byte(hash+"\n"), 0o600); werr != nil {
+		if werr := atomicfile.Write(UninstallHashPath(configPath), []byte(hash+"\n"), 0o600); werr != nil {
 			slog.Warn("could not store the uninstall token hash", "err", werr)
 		}
 		want = []byte(hash)
