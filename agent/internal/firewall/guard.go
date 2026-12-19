@@ -159,8 +159,8 @@ func (g *Guard) HasServer() bool {
 	return len(g.serverNets) > 0
 }
 
-// IsolationAllow is what an isolated host may still talk to: loopback and
-// link-local, the server's own addresses, the default gateway and the
+// IsolationAllow is what an isolated host may still talk to: loopback, the
+// server's own addresses, the default gateway and the
 // configured IPs. Not the server's subnet (protected from block rules, but
 // allowing it would leave an isolated host its whole LAN when the server
 // sits on it) and not the DNS servers: DNS is how a C2 implant tunnels out
@@ -177,7 +177,9 @@ func (g *Guard) IsolationAllow() []string {
 		}
 	}
 	for _, c := range alwaysProtected {
-		add(c)
+		if !linkScoped(c) {
+			add(c)
+		}
 	}
 	g.mu.RLock()
 	for _, n := range g.serverHosts {
@@ -195,6 +197,32 @@ func (g *Guard) IsolationAllow() []string {
 	}
 	if gw := g.Gateway(); gw != nil {
 		add(gw.String())
+	}
+	return out
+}
+
+// linkScoped: IPv4/IPv6 link-local and IPv6 multicast. Isolation does not
+// keep them open: every LAN neighbour has an fe80:: address (SMB, WinRM or
+// SSH to fe80::x%eth0 need no routed one) and 169.254.169.254 is the cloud
+// metadata service. Neighbour discovery and DHCP, what the host needs of
+// them, the backends allow by protocol (nft) or Windows' Core Networking
+// rules already do.
+func linkScoped(cidr string) bool {
+	ip, _, err := net.ParseCIDR(cidr)
+	return err == nil && (ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast())
+}
+
+// withoutLinkScoped drops link-scoped ranges from an isolation allow list:
+// the backends apply it so a list saved by an earlier version (which kept
+// fe80::/10 and 169.254.0.0/16), merged back in at a restart, can't reopen
+// them.
+func withoutLinkScoped(allow []string) []string {
+	out := make([]string, 0, len(allow))
+	for _, c := range allow {
+		if _, n, err := parseTarget(strings.TrimSpace(c)); err == nil && linkScoped(n.String()) {
+			continue
+		}
+		out = append(out, c)
 	}
 	return out
 }

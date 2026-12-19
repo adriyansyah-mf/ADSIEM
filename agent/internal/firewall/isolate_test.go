@@ -95,9 +95,16 @@ func TestIsolateAllowsServerLoopbackAndIPv6(t *testing.T) {
 	if res["isolated"] != true || res["direction"] != DirBoth || res["ipv6"] != true {
 		t.Fatalf("result: %v", res)
 	}
-	for _, want := range []string{"192.0.2.10/32", "127.0.0.0/8", "::1/128", "fe80::/10"} {
+	for _, want := range []string{"192.0.2.10/32", "127.0.0.0/8", "::1/128"} {
 		if !slices.Contains(f.current(), want) {
 			t.Fatalf("%s not kept reachable: %v", want, f.current())
+		}
+	}
+	// link-local reaches every LAN neighbour (SMB to fe80::x%eth0) and the
+	// cloud metadata service: not an address range isolation keeps open
+	for _, no := range []string{"fe80::/10", "ff02::/16", "169.254.0.0/16"} {
+		if slices.Contains(f.current(), no) {
+			t.Fatalf("%s kept reachable: %v", no, f.current())
 		}
 	}
 	if !e.Isolated() {

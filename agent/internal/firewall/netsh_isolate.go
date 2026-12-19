@@ -26,7 +26,7 @@ var isolationRuleNames = []string{isolateAllowOut, isolateAllowIn, isolateBlockD
 
 // Isolate (and, when already isolated, an allow list update).
 func (b *NetshBackend) Isolate(allow []string) error {
-	remote := netshRemoteIPs(allow)
+	remote := netshRemoteIPs(withoutLinkScoped(allow))
 	if remote == "" {
 		return fmt.Errorf("no address to keep reachable: refusing to isolate")
 	}
@@ -34,7 +34,7 @@ func (b *NetshBackend) Isolate(allow []string) error {
 	steps := [][]string{
 		{"firewall", "add", "rule", "name=" + isolateAllowOut, "dir=out", "action=allow", "remoteip=" + remote, "enable=yes"},
 		{"firewall", "add", "rule", "name=" + isolateAllowIn, "dir=in", "action=allow", "remoteip=" + remote, "enable=yes"},
-		{"firewall", "add", "rule", "name=" + isolateBlockDNSUDP, "dir=out", "action=block", "protocol=UDP", "remoteport=53", "enable=yes"},
+		{"firewall", "add", "rule", "name=" + isolateBlockDNSUDP, "dir=out", "action=block", "protocol=UDP", "remoteport=53,853", "enable=yes"},
 		{"firewall", "add", "rule", "name=" + isolateBlockDNSTCP, "dir=out", "action=block", "protocol=TCP", "remoteport=53,853", "enable=yes"},
 		{"set", "allprofiles", "state", "on"},
 		{"set", "allprofiles", "firewallpolicy", "blockinbound,blockoutbound"},

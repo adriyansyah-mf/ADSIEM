@@ -34,12 +34,17 @@ func netsh(args ...string) error {
 }
 
 func isolateHost(serverURL string) error {
-	siemIP, err := resolveSIEMIP(serverURL)
+	siemIP, err := resolveSIEMIPs(serverURL)
 	if err != nil {
 		return fmt.Errorf("resolve SIEM IP: %w", err)
 	}
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowOut)
-	_ = netsh("firewall", "delete", "rule", "name="+isolateAllowIn)
+	for _, n := range isolationRuleNames {
+		_ = netsh("firewall", "delete", "rule", "name="+n)
+	}
+	// DNS is left open here, unlike the firewall engine's isolation: this
+	// path has no dead-man switch and does not keep re-resolving the server,
+	// so a closed DNS could strand the host for good. firewall.enabled
+	// (the default) isolates with both.
 	steps := [][]string{
 		{"firewall", "add", "rule", "name=" + isolateAllowOut, "dir=out", "action=allow", "remoteip=" + siemIP},
 		{"firewall", "add", "rule", "name=" + isolateAllowIn, "dir=in", "action=allow", "remoteip=" + siemIP},

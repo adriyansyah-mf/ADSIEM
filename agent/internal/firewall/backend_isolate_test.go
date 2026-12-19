@@ -12,7 +12,10 @@ func TestNetshIsolateBlocksBothDirectionsAndAllowsTheList(t *testing.T) {
 	b := f.backend()
 	// loopback is dropped: Windows Firewall does not filter it, and netsh
 	// rejects ::1 in remoteip, which failed the whole isolation
-	if err := b.Isolate([]string{"192.0.2.10/32", "::1/128", "127.0.0.0/8", "2001:db8::1/128", "bogus"}); err != nil {
+	// so are link-scoped ranges (an earlier version's saved list had them):
+	// fe80:: reaches every LAN neighbour, 169.254.169.254 is cloud metadata
+	if err := b.Isolate([]string{"192.0.2.10/32", "::1/128", "127.0.0.0/8", "2001:db8::1/128", "bogus",
+		"fe80::/10", "ff02::/16", "169.254.0.0/16"}); err != nil {
 		t.Fatal(err)
 	}
 	var policy, allowOut, allowIn, dnsUDP, dnsTCP bool
@@ -26,7 +29,7 @@ func TestNetshIsolateBlocksBothDirectionsAndAllowsTheList(t *testing.T) {
 		case strings.Contains(line, "name="+isolateAllowIn) && strings.Contains(line, "add"):
 			allowIn = strings.Contains(line, "dir=in") && strings.Contains(line, "remoteip=192.0.2.10/32,2001:db8::1/128 ")
 		case strings.Contains(line, "name="+isolateBlockDNSUDP) && strings.Contains(line, "add"):
-			dnsUDP = strings.Contains(line, "action=block") && strings.Contains(line, "protocol=UDP remoteport=53 ")
+			dnsUDP = strings.Contains(line, "action=block") && strings.Contains(line, "protocol=UDP remoteport=53,853 ")
 		case strings.Contains(line, "name="+isolateBlockDNSTCP) && strings.Contains(line, "add"):
 			dnsTCP = strings.Contains(line, "action=block") && strings.Contains(line, "protocol=TCP remoteport=53,853 ")
 		}
@@ -116,5 +119,19 @@ func TestNftIsolateDropsDNSBeforeTheAllowList(t *testing.T) {
 	allow := strings.Index(out, "ip daddr @allow4 accept")
 	if drop < 0 || allow < 0 || drop > allow {
 		t.Fatalf("DNS must be dropped before the allow set:\n%s", s)
+	}
+}
+
+// Link-scoped ranges never reach the allow sets (a saved list from an
+// earlier version had them); neighbour discovery is allowed by type.
+func TestNftIsolateKeepsLinkLocalClosedButNeighbourDiscoveryOpen(t *testing.T) {
+	s := nftIsolateScript([]string{"192.0.2.1/32", "fe80::/10", "ff02::/16", "169.254.0.0/16", "fd00::2/128"})
+	for _, no := range []string{"fe80::", "ff02::", "169.254."} {
+		if strings.Contains(s, no) {
+			t.Fatalf("%s in the isolation table:\n%s", no, s)
+		}
+	}
+	if !strings.Contains(s, "fd00::2/128") || strings.Count(s, "nd-neighbor-solicit") != 2 {
+		t.Fatalf("server or NDP missing:\n%s", s)
 	}
 }

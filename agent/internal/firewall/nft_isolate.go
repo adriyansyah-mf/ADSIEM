@@ -14,6 +14,11 @@ import (
 // alone decides while it exists.
 const isolateTable = "siem_isolate"
 
+// Neighbour discovery (and MLD, which it relies on) is accepted by type:
+// those packets carry hop limit 255 and never leave the link, while the
+// link-local addresses themselves are not in the allow sets (see
+// linkScoped): an fe80:: address reaches any LAN neighbour.
+//
 // DNS (53, and 853 for DNS over TLS) is dropped before the allow sets: the
 // gateway stays reachable and is often the LAN's resolver, and a DNS tunnel
 // through it is C2 all the same. A local stub (systemd-resolved on lo) still
@@ -23,7 +28,7 @@ const isolateTable = "siem_isolate"
 // nftIsolateScript replaces the isolation table in one nft transaction
 // (create-if-missing, delete, define): never half applied.
 func nftIsolateScript(allow []string) string {
-	v4, v6 := splitFamilies(allow)
+	v4, v6 := splitFamilies(withoutLinkScoped(allow))
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {}\ndelete table inet %s\n", isolateTable, isolateTable)
 	fmt.Fprintf(&b, "table inet %s {\n", isolateTable)
@@ -32,6 +37,7 @@ func nftIsolateScript(allow []string) string {
 	b.WriteString(`	chain input {
 		type filter hook input priority -10; policy drop;
 		iif "lo" accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-redirect, packet-too-big, mld-listener-query } accept
 		meta l4proto { tcp, udp } th sport { 53, 853 } drop
 		ip saddr @allow4 accept
 		ip6 saddr @allow6 accept
@@ -41,6 +47,7 @@ func nftIsolateScript(allow []string) string {
 	chain output {
 		type filter hook output priority -10; policy drop;
 		oif "lo" accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld-listener-report, mld2-listener-report } accept
 		meta l4proto { tcp, udp } th dport { 53, 853 } drop
 		ip daddr @allow4 accept
 		ip6 daddr @allow6 accept
