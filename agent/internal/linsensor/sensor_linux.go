@@ -113,6 +113,13 @@ func Start(opts Options) (*Sensor, error) {
 	s.proc = newProcessor(opts.Push, opts.OnFile, disabled, linuxProc{})
 	s.proc.hostPath = func(tgid uint32, p string) string { return mountns.HostPath(int(tgid), p) }
 	s.self = self
+	if self != uint32(os.Getpid()) {
+		// The sensor reports the kernel's PIDs, a PID namespace (a container
+		// without the host's PID namespace, WSL) has other numbers: stopping
+		// a process (ransomware guard, quarantine) would miss or hit another.
+		slog.Warn("linsensor: the agent runs in its own PID namespace; process responses act on the wrong PIDs (run it with the host PID namespace)",
+			"kernel_pid", self, "pid", os.Getpid())
+	}
 	if !disabled[GroupFile] {
 		s.health = newHealthChecker(fmt.Sprintf("/var/tmp/.siem-sensor-canary-%d", os.Getpid()))
 		s.proc.canary = s.health.claim
