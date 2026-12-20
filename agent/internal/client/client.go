@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -98,6 +99,19 @@ func (c *Client) GetContext(ctx context.Context, path string) (*http.Response, e
 	if err != nil {
 		return nil, fmt.Errorf("new request: %w", err)
 	}
+	c.setToken(req)
+	return streamClient.Do(req)
+}
+
+// PutStream sends size bytes of body as application/octet-stream, bound by
+// ctx (no 10s cap): malware sample uploads.
+func (c *Client) PutStream(ctx context.Context, path string, body io.Reader, size int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "PUT", c.BaseURL+path, body)
+	if err != nil {
+		return nil, fmt.Errorf("new request: %w", err)
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/octet-stream")
 	c.setToken(req)
 	return streamClient.Do(req)
 }

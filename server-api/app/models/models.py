@@ -1578,3 +1578,50 @@ class LateralEdge(Base):
     first_seen = Column(DateTime(timezone=True), nullable=False, default=now_utc)
     last_seen  = Column(DateTime(timezone=True), nullable=False, default=now_utc)
     __table_args__ = (Index("ix_lateral_edges_group_last", "group_id", "last_seen"),)
+
+
+class MalwareSample(Base):
+    """A file an agent detected as malware, uploaded once per SHA-256
+    (app/services/malware_samples.py stores the bytes under MALWARE_SAMPLES_DIR).
+    stored is false until the bytes arrive (the sighting comes first) and after
+    an analyst deletes the file; the metadata and sightings stay."""
+    __tablename__ = "malware_samples"
+    sha256     = Column(String(64), primary_key=True)
+    size       = Column(BigInteger, nullable=False, default=0, server_default="0")
+    file_type  = Column(String(32), nullable=False, default="", server_default="")
+    md5        = Column(String(32), nullable=False, default="", server_default="")
+    sha1       = Column(String(40), nullable=False, default="", server_default="")
+    file_name  = Column(String(255), nullable=False, default="", server_default="")
+    # what named it: the known-malware label, the YARA rule or the ML verdict of the latest sighting
+    label      = Column(String(255), nullable=False, default="", server_default="")
+    stored     = Column(Boolean, nullable=False, default=False, server_default="false")
+    stored_at  = Column(DateTime(timezone=True))
+    sightings  = Column(Integer, nullable=False, default=0, server_default="0")
+    first_seen = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    last_seen  = Column(DateTime(timezone=True), nullable=False, default=now_utc, index=True)
+
+
+class MalwareSampleSighting(Base):
+    """One host and path a sample was detected at, by one engine (source: the
+    agent log type: yara_match, known_malware, ml_detection). count and
+    last_seen grow when the same detection repeats."""
+    __tablename__ = "malware_sample_sightings"
+    id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sha256          = Column(String(64), ForeignKey("malware_samples.sha256", ondelete="CASCADE"), nullable=False)
+    agent_id        = Column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
+    group_id        = Column(String(100), nullable=False, default="default")
+    hostname        = Column(String(255), nullable=False, default="", server_default="")
+    path            = Column(Text, nullable=False, default="", server_default="")
+    source          = Column(String(32), nullable=False, default="", server_default="")
+    rule            = Column(String(255), nullable=False, default="", server_default="")
+    action          = Column(String(32), nullable=False, default="", server_default="")
+    # the hash the detection named when it differs (a match inside an archive: the sample is the archive)
+    detected_sha256 = Column(String(64), nullable=False, default="", server_default="")
+    count           = Column(Integer, nullable=False, default=1, server_default="1")
+    first_seen      = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    last_seen       = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    __table_args__ = (
+        UniqueConstraint("sha256", "agent_id", "path", "source", "rule", name="uq_malware_sample_sighting"),
+        Index("ix_malware_sample_sightings_group", "group_id", "last_seen"),
+        Index("ix_malware_sample_sightings_detected", "detected_sha256"),
+    )

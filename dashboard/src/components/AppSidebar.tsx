@@ -1,6 +1,6 @@
 import { NavLink, matchPath, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Bell, BookOpen, ChartColumn, ClipboardList, CodeXml, Crosshair, FolderOpen, Hash, House,
+import { Activity, Bell, BookOpen, Bug, ChartColumn, ClipboardList, CodeXml, Crosshair, FolderOpen, Hash, House,
   LayoutGrid, LogOut, Monitor, Network, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Terminal, Users,
   Workflow, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -56,6 +56,9 @@ export const NAVIGATION: readonly { readonly label: string | null; readonly item
       { to: '/network-flows', label: 'Overview' },
       { to: '/network-conversations', label: 'Conversations' },
       { to: '/network-exporters', label: 'Exporters' },
+    ] },
+    { key: 'samples', label: 'Malware samples', icon: Bug, pages: [
+      { to: '/malware-samples', label: 'Malware samples', minRole: 'analyst' },
     ] },
     { key: 'intel', label: 'Threat intel', icon: Hash, pages: [
       { to: '/threat-iocs', label: 'Threat IoCs' },
