@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -41,7 +42,10 @@ type Guard struct {
 	// not isolation allow entries either (an "allow from my own address" rule
 	// would let all outbound traffic through).
 	selfNets []*net.IPNet
-	selfAt   time.Time
+	// trusted are the server's IoC-whitelisted IPs and networks (SetTrusted):
+	// never blocked, whoever asks (server rule, task, local detection, IoC list).
+	trusted []netip.Prefix
+	selfAt  time.Time
 }
 
 // selfTTL: how long the host's interface addresses are cached; DHCP or a new
@@ -257,7 +261,12 @@ func (g *Guard) Protect(rule Rule) error {
 
 	g.mu.RLock()
 	nets := g.resolved
+	trusted := g.trusted
 	g.mu.RUnlock()
+
+	if t, ok := overlapping(rule.CIDR, trusted); ok {
+		return fmt.Errorf("refusing to block %s: whitelisted (%s)", rule.CIDR, t)
+	}
 
 	// The host's own addresses: blocking one drops the host's own traffic. A
 	// case that named the victim host as an attacker once cut a Zimbra proxy

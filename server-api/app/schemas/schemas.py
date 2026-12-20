@@ -324,6 +324,45 @@ class SensorStat(BaseModel):
         return value[:300] if isinstance(value, str) else value
 
 
+def _clip(limit: int):
+    def clip(value):
+        return value[:limit] if isinstance(value, str) else value
+    return clip
+
+
+class FirewallBlock(BaseModel):
+    """One rule in force on the host (agent/internal/firewall ReportedRule)."""
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(max_length=200)
+    action: str = Field(default="block", max_length=10)
+    cidr: str = Field(max_length=64)
+    proto: str = Field(default="any", max_length=10)
+    port: int = Field(default=0, ge=0, le=65535)
+    direction: str = Field(default="both", max_length=10)
+    origin: Literal["server", "task", "local"] = "task"
+    reason: str = Field(default="", max_length=300)
+    backend: str = Field(default="", max_length=20)
+    created_at: datetime | None = None
+    expires_at: datetime | None = None
+
+    _clip_reason = field_validator("reason", mode="before")(_clip(300))
+
+
+class FirewallBlocks(BaseModel):
+    """What the host blocks, from each heartbeat (agents >= 1.41)."""
+    model_config = ConfigDict(extra="ignore")
+    enforcing: bool = False
+    dry_run: bool = False
+    backend: str = Field(default="", max_length=30)
+    degraded: str = Field(default="", max_length=300)
+    total: int = Field(default=0, ge=0, le=10_000_000)
+    rules: list[FirewallBlock] = Field(default_factory=list, max_length=200)
+    ioc_entries: int = Field(default=0, ge=0, le=10_000_000)
+    ioc_rejected: int = Field(default=0, ge=0, le=10_000_000)
+
+    _clip_degraded = field_validator("degraded", mode="before")(_clip(300))
+
+
 class HeartbeatRequest(BaseModel):
     agent_id: UUID
     status: str = "online"
@@ -344,6 +383,8 @@ class HeartbeatRequest(BaseModel):
     # the host's network isolation as the agent sees it (agents >= 1.34.4):
     # ransomguard isolates without a task, so only the agent knows
     isolated: bool | None = None
+    # what the host blocks (agents >= 1.41); unset keeps the stored report
+    firewall_blocks: FirewallBlocks | None = None
     # the agent config overlay running ("" for the local config) and the last
     # config error (agents with the dashboard config); unset keeps the stored ones
     config_version: str | None = Field(None, max_length=64)
@@ -358,7 +399,7 @@ class HeartbeatRequest(BaseModel):
         return value[:500] if isinstance(value, str) else value
 
     @field_validator("evidence_health", "update", "web_block_health", "sensor_health", "config_version",
-                     mode="wrap")
+                     "firewall_blocks", mode="wrap")
     @classmethod
     def drop_invalid_evidence_health(cls, value, handler):
         # An invalid or unbounded health object is rejected on its own: the
@@ -382,6 +423,8 @@ class HeartbeatResponse(BaseModel):
     fim_paths: list[str] = []
     tasks: list[AgentTaskDef] = []
     firewall: list[dict] = []
+    # IoC-whitelisted IPs/CIDRs the agent must never block (agents >= 1.41); None = not sent
+    trusted_ips: list[str] | None = None
     uninstall_token_sha256: str = ""  # agents >= 1.8.0 refuse removal without the token
     yara_rules_hash: str = ""  # enabled YARA rule set; agents fetch it from /api/ingest/yara-rules
     policy_version: str = ""  # the group policy; agents fetch it from /api/ingest/policy

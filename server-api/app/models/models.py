@@ -106,6 +106,11 @@ class Agent(Base):
     # (services/agent_addresses.py)
     ip_addresses    = Column(JSONB)
     ip_addresses_at = Column(DateTime(timezone=True))
+    # What the host blocks right now (heartbeat "firewall_blocks", agents >= 1.41):
+    # firewall rules from the server, block_ip tasks, local detection, and the
+    # IoC blocklist's size (schemas.FirewallBlocks). Listed on the Firewall page.
+    firewall_blocks    = Column(JSONB)
+    firewall_blocks_at = Column(DateTime(timezone=True))
     enrolled_at  = Column(DateTime(timezone=True), default=now_utc)
     created_at   = Column(DateTime(timezone=True), default=now_utc)
     updated_at   = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)

@@ -101,3 +101,55 @@ export function useDeleteFirewallRule(agentId: string) {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['firewall', agentId] }),
   })
 }
+/** One rule in force on the host, from the agent's heartbeat (agents >= 1.41). */
+export interface BlockedIp {
+  id: string
+  action: 'block' | 'allow'
+  cidr: string
+  proto: string
+  port?: number
+  direction: string
+  origin: 'server' | 'task' | 'local'
+  reason?: string
+  backend?: string
+  created_at: string | null
+  expires_at?: string | null
+}
+
+export interface BlockedIps {
+  report: {
+    enforcing: boolean
+    dry_run: boolean
+    backend: string
+    degraded?: string
+    total: number
+    rules: BlockedIp[]
+    ioc_entries: number
+    ioc_rejected: number
+  } | null
+  reported_at: string | null
+  agent_status: string
+  agent_version: string | null
+  pending_unblocks: string[]
+}
+
+export function useBlockedIps(agentId: string) {
+  return useQuery<BlockedIps>({
+    queryKey: ['blocked-ips', agentId],
+    queryFn: () => api.get(`/api/agents/${agentId}/blocked-ips`).then(r => r.data),
+    enabled: !!agentId,
+    refetchInterval: 15_000,
+  })
+}
+
+export function useUnblockIps(agentId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (items: Pick<BlockedIp, 'id' | 'cidr' | 'origin'>[]) =>
+      api.post(`/api/agents/${agentId}/blocked-ips/unblock`, { items }).then(r => r.data as { server_rules_removed: number; tasks: string[] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['blocked-ips', agentId] })
+      void qc.invalidateQueries({ queryKey: ['firewall', agentId] })
+    },
+  })
+}

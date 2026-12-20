@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useAgent, useFirewallRules, useAddFirewallRule, useDeleteFirewallRule } from '@/hooks/useAgents'
 import { Trash2, Plus, ArrowLeft } from 'lucide-react'
-import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
+import { CanvasHeader, CanvasPage, SectionTitle } from '@/components/canvas/Canvas'
+import { BlockedIpsSection, TrustedIpsSection } from '@/components/firewall/BlockedIps'
 
 const ACTIONS = ['block', 'allow']
 const PROTOS = ['any', 'tcp', 'udp', 'icmp']
@@ -56,10 +57,14 @@ export default function FirewallPage() {
 
   return (
     <CanvasPage>
-      <CanvasHeader title="Firewall" tabs={[]}
+      <CanvasHeader title="Firewall" sub="What this host blocks, the addresses it never blocks, and its firewall rules" tabs={[]}
         crumb={<><Link to="/agents">Agents</Link> / {agent?.hostname ?? 'agent'} / Firewall</>}
         actions={<button type="button" onClick={() => navigate(`/agents/${id}/sources`)} className="cv-btn"><ArrowLeft size={14} /> Back to {agent?.hostname ?? 'agent'}</button>} />
       <div className="cv-body">
+      <BlockedIpsSection agentId={id!} hostname={agent?.hostname ?? 'agent'} groupId={agent?.group_id} />
+      <TrustedIpsSection groupId={agent?.group_id} />
+
+      <SectionTitle>Firewall rules</SectionTitle>
       <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 0, marginBottom: 20 }}>
         Rules are pushed on the next heartbeat. The agent refuses anything that would cover
         its own management path (the SIEM server, its subnet, the default gateway, or loopback).

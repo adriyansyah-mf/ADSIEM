@@ -48,9 +48,15 @@ func (r *Runner) handleBlockIP(params map[string]any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if r.fw != nil {
+			if t, ok := r.fw.TrustedCovering(rule.CIDR); ok {
+				return nil, fmt.Errorf("refusing to block %s: whitelisted (%s)", rule.CIDR, t)
+			}
+		}
 		if err := nativeBlock(rule); err != nil {
 			return nil, err
 		}
+		nativeBlocks.add(rule)
 		return map[string]any{"cidr": rule.CIDR, "action": "block", "ttl": rule.TTLSeconds(), "backend": "netsh"}, nil
 	}
 	eng, err := r.firewallEngine()
@@ -66,6 +72,9 @@ func (r *Runner) handleBlockIP(params map[string]any) (any, error) {
 		return nil, err
 	}
 
+	// a task's block is not on the server's rule list: marked as such, the
+	// next heartbeat's Sync leaves it in place until its TTL or an unblock
+	rule.Origin = firewall.OriginTask
 	applied, err := eng.Add(rule)
 	if err != nil {
 		return nil, err
@@ -91,6 +100,7 @@ func (r *Runner) handleUnblockIP(params map[string]any) (any, error) {
 		if err := nativeUnblock(rule); err != nil {
 			return nil, err
 		}
+		nativeBlocks.remove(rule.CIDR)
 		return map[string]any{"removed": rule.CIDR}, nil
 	}
 	eng, err := r.firewallEngine()
@@ -108,6 +118,14 @@ func (r *Runner) handleUnblockIP(params map[string]any) (any, error) {
 	}
 
 	if err := eng.Remove(id); err != nil {
+		// blocked through netsh before the engine enforced (Windows)
+		if cidr := paramCIDR(params); nativeFirewall && cidr != "" && nativeBlocks.has(cidr) {
+			if nerr := nativeUnblock(firewall.Rule{CIDR: cidr}); nerr != nil {
+				return nil, nerr
+			}
+			nativeBlocks.remove(cidr)
+			return map[string]any{"removed": cidr, "backend": "netsh"}, nil
+		}
 		return nil, err
 	}
 	return map[string]any{"removed": id}, nil
@@ -249,4 +267,103 @@ func (r *Runner) handleFirewallFlush() (any, error) {
 		return nil, err
 	}
 	return map[string]any{"flushed": true}, nil
+}
+
+func paramCIDR(params map[string]any) string {
+	if v, _ := params["cidr"].(string); v != "" {
+		return v
+	}
+	v, _ := params["ip"].(string)
+	return v
+}
+
+// nativeBlocks remembers the blocks made through netsh directly (Windows,
+// engine not enforcing) so the heartbeat can report them. In memory only:
+// after a restart the SIEM-Block-* rules stay but are no longer listed.
+var nativeBlocks = &nativeBlockSet{rules: map[string]firewall.Rule{}, now: time.Now}
+
+type nativeBlockSet struct {
+	mu    sync.Mutex
+	rules map[string]firewall.Rule
+	now   func() time.Time
+}
+
+func (s *nativeBlockSet) add(r firewall.Rule) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r.Origin = firewall.OriginTask
+	r.ID = "netsh:" + r.CIDR
+	r.CreatedAt = s.now().UTC()
+	s.rules[r.CIDR] = r
+}
+
+func (s *nativeBlockSet) remove(cidr string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rules, cidr)
+}
+
+func (s *nativeBlockSet) has(cidr string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.rules[cidr]
+	return ok
+}
+
+// list returns the blocks still in force (nativeBlock's timer removes an
+// expired one from netsh; it is dropped here as well).
+func (s *nativeBlockSet) list() []firewall.Rule {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	out := make([]firewall.Rule, 0, len(s.rules))
+	for cidr, r := range s.rules {
+		if r.TTL > 0 && !now.Before(r.CreatedAt.Add(r.TTL)) {
+			delete(s.rules, cidr)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// FirewallReport is the heartbeat's firewall_blocks: the engine's rules plus
+// the blocks made through netsh directly.
+func FirewallReport(eng *firewall.Engine) firewall.Report {
+	rep := firewall.Report{Backend: "none", Rules: []firewall.ReportedRule{}}
+	if eng != nil {
+		rep = eng.Report()
+	}
+	native := nativeBlocks.list()
+	firewall.SortNewestFirst(native)
+	rep.Total += len(native)
+	for _, r := range native {
+		if len(rep.Rules) >= firewall.MaxReportedRules {
+			break
+		}
+		item := firewall.Reported(r)
+		item.Backend = "netsh"
+		rep.Rules = append(rep.Rules, item)
+	}
+	return rep
+}
+
+// ApplyTrusted hands the server's IoC whitelist to the firewall: no block may
+// cover a whitelisted address from now on, and blocks in force that do (the
+// engine's and the ones made through netsh directly) are lifted. It reports
+// whether the whitelist changed.
+func ApplyTrusted(eng *firewall.Engine, cidrs []string) bool {
+	if eng == nil {
+		return false
+	}
+	changed, _ := eng.SetTrusted(cidrs)
+	for _, r := range nativeBlocks.list() {
+		if _, ok := eng.TrustedCovering(r.CIDR); !ok {
+			continue
+		}
+		if err := nativeUnblock(r); err == nil {
+			nativeBlocks.remove(r.CIDR)
+		}
+	}
+	return changed
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +41,9 @@ type Engine struct {
 	enabled  bool
 	applied  map[string]Rule
 	degraded string
+	// the IP IoC blocklist SetIOCs last enforced, for Report
+	iocApplied  int
+	iocRejected int
 
 	isolation    *isolationState
 	isolatedAt   time.Time // isolation applied or restored in this process
@@ -282,7 +284,9 @@ func (e *Engine) Sync(rules []ServerRule) (added, removed int, rejected []string
 	defer e.mu.Unlock()
 
 	for id, applied := range e.applied {
-		if strings.HasPrefix(applied.Reason, "local:") {
+		// only the server's own rules: a block_ip task or a local detection
+		// is not on the server's list and must outlive the next heartbeat
+		if applied.Source() != OriginServer {
 			continue
 		}
 		if _, keep := desired[id]; keep {
@@ -309,6 +313,7 @@ func (e *Engine) Sync(rules []ServerRule) (added, removed int, rejected []string
 			Direction: Direction(r.Direction),
 			TTL:       time.Duration(r.TTLSeconds) * time.Second,
 			Reason:    "server:" + r.Reason,
+			Origin:    OriginServer,
 		}.normalize()
 
 		if err := rule.Validate(); err != nil {
