@@ -52,6 +52,7 @@ const YaraPage = lazy(() => import('@/pages/YaraPage'))
 const AiSkillsPage = lazy(() => import('@/pages/AiSkillsPage'))
 const PreventionPage = lazy(() => import('@/pages/PreventionPage'))
 const MalwareHashesPage = lazy(() => import('@/pages/MalwareHashesPage'))
+const MalwareSamplesPage = lazy(() => import('@/pages/MalwareSamplesPage'))
 const ThreatIocsPage = lazy(() => import('@/pages/ThreatIocsPage'))
 const WebProtectionPage = lazy(() => import('@/pages/WebProtectionPage'))
 const IpBlocklistPage = lazy(() => import('@/pages/IpBlocklistPage'))
@@ -125,6 +126,7 @@ export default function App() {
             <Route path="/ai-skills" element={<AiSkillsPage />} />
             <Route path="/prevention" element={<PreventionPage />} />
             <Route path="/malware-hashes" element={<MalwareHashesPage />} />
+            <Route path="/malware-samples" element={<ProtectedRoute minRole="analyst"><MalwareSamplesPage /></ProtectedRoute>} />
             <Route path="/threat-iocs" element={<ThreatIocsPage />} />
             <Route path="/web-protection" element={<ProtectedRoute minRole="analyst"><WebProtectionPage /></ProtectedRoute>} />
             <Route path="/ip-blocklist" element={<ProtectedRoute minRole="analyst"><IpBlocklistPage /></ProtectedRoute>} />

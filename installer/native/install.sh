@@ -168,6 +168,7 @@ layout() {
   install -d -m 0750 -o root -g adsiem $ETC
   install -d -m 0755 -o adsiem -g adsiem $VAR $VAR/mmdb $VAR/packages $VAR/backups
   install -d -m 0750 -o adsiem -g adsiem $VAR/backups/archive
+  install -d -m 0750 -o adsiem -g adsiem $VAR/malware-samples  # Malware Samples page, no quota
   log "source -> $APP"
   if [ "$SOURCE" != "$APP" ]; then
     install -d -m 0755 $APP
@@ -224,6 +225,7 @@ GEOIP_DIR=$VAR/mmdb
 PACKAGES_DIR=$VAR/packages
 ARCHIVE_DIR=$VAR/backups/archive
 ARCHIVE_STORE=local
+MALWARE_SAMPLES_DIR=$VAR/malware-samples
 DECODERS_DIR=$APP/decoders
 RULES_DIR=$APP/rules
 YARA_BUILTIN_DIR=$APP/yara/builtin

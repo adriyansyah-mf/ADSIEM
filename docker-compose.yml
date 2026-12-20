@@ -232,8 +232,11 @@ services:
       ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
       ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
       ARCHIVE_SPOOL_DIR: ${ARCHIVE_SPOOL_DIR:-}
+      # files agents detected as malware, one per SHA-256 (Malware Samples page); no quota
+      MALWARE_SAMPLES_DIR: /samples
     volumes:
       - agent_packages:/app/packages:ro
+      - malware_samples:/samples
       - ./mmdb:/app/mmdb:ro
       # the worker's log archive, read-only: the Log Archive page lists, verifies and downloads it
       - ${BACKUP_DIR:-./backups}/archive:/archive:ro
@@ -455,6 +458,7 @@ volumes:
   es_data:
   ninerouter_data:
   agent_packages:
+  malware_samples:
 
 networks:
   siem-net:

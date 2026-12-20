@@ -53,6 +53,7 @@ import (
 	"github.com/siem-platform/agent/internal/projscan"
 	"github.com/siem-platform/agent/internal/ransomguard"
 	"github.com/siem-platform/agent/internal/rollback"
+	"github.com/siem-platform/agent/internal/samples"
 	"github.com/siem-platform/agent/internal/scriptscan"
 	"github.com/siem-platform/agent/internal/sensorstat"
 	"github.com/siem-platform/agent/internal/tailer"
@@ -353,7 +354,10 @@ func run(configPath string, stop <-chan struct{}) {
 	latGuard := &lateral.Guard{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}
 	ipWatcher := ipblock.NewWatcher(func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		ipEnforced.Load)
+	// Files detected as malware go to the server once per SHA-256 (Malware Samples page).
+	sampleUp := samples.New(c, filepath.Join(task.StateDir(cfg), samples.FileName))
 	buf.SetObserver(func(entry string) {
+		sampleUp.Observe(entry)
 		ioaEngine.Observe(entry)
 		ipWatcher.Observe(entry)
 		latGuard.Observe(entry)
@@ -455,6 +459,7 @@ func run(configPath string, stop <-chan struct{}) {
 	persistFiles := &persist.FileWatcher{Patterns: persist.Patterns(persistVault), Guard: persistGuard,
 		Vault: persistVault, After: persist.AfterRevert}
 	go persistFiles.Run(flowCtx, 10*time.Second)
+	go sampleUp.Run(flowCtx)
 	onRegistrySet := func(r winsensor.RegSet) {
 		persist.Registry(persistGuard, persistVault, persist.RegChange(r))
 	}

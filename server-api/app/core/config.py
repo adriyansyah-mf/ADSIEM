@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     ARCHIVE_SPOOL_DIR: str = ""
     ARCHIVE_S3_OBJECT_LOCK_DAYS: int = 0
     EVIDENCE_INGEST_ENABLED: bool = False
+    # Files agents detected as malware, one per SHA-256 (services/malware_samples.py):
+    # the malware_samples volume in Docker, /var/lib/adsiem/malware-samples natively.
+    MALWARE_SAMPLES_DIR: str = "/samples"
     # Agent self-update: base64 ed25519 public keys (comma separated). When set,
     # only packages they verify are offered; agents verify with their own keys
     # either way (services/agent_update.py).
