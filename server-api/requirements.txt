@@ -30,4 +30,4 @@ fastembed>=0.9.1
 nh3==0.3.8
 boto3>=1.36
 # malware samples download as an AES zip with the usual "infected" password (services/malware_samples.py)
-pyzipper==0.3.6
+pyzipper==0.4.0
