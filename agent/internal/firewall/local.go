@@ -11,6 +11,7 @@ func (e *Engine) BlockFromDetection(ruleKey, cidr string, ttlSeconds int) error 
 		CIDR:      cidr,
 		Direction: DirBoth,
 		Reason:    fmt.Sprintf("local:%s", ruleKey),
+		Origin:    OriginLocal,
 	}
 	if ttlSeconds > 0 {
 		rule.TTL = secondsToDuration(ttlSeconds)

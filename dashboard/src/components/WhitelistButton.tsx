@@ -47,8 +47,12 @@ function covering(entries: Entry[], type: WhitelistType, value: string): Entry |
 /** Trusts one IoC for the caller's group. Mode protect: alerts keep showing,
  *  automation never blocks it. Mode silence: no alert either. Shows a chip
  *  instead when an entry already covers it. */
-export function WhitelistButton({ value, reason, mode = 'protect', type }: {
+export function WhitelistButton({ value, reason, mode = 'protect', type, groupId, onDone }: {
   value: string; reason: string; mode?: Mode; type?: WhitelistType
+  /** the group to trust it for (default: the caller's own) */
+  groupId?: string
+  /** called once the entry is saved */
+  onDone?: () => void
 }) {
   const canManage = useAuthStore(state => state.hasRole('analyst'))
   const client = useQueryClient()
@@ -66,12 +70,13 @@ export function WhitelistButton({ value, reason, mode = 'protect', type }: {
   const add = useMutation({
     mutationFn: async (): Promise<void> => {
       if (upgrade) await api.patch(`/api/ioc-whitelist/${upgrade.id}`, { mode })
-      else await api.post('/api/ioc-whitelist', { ioc_type: kind, value, mode, reason })
+      else await api.post('/api/ioc-whitelist', { ioc_type: kind, value, mode, reason, ...(groupId ? { group_id: groupId } : {}) })
     },
     onSuccess: () => {
       emitToast(DONE[mode](value), 'success')
       void client.invalidateQueries({ queryKey: ['ioc-whitelist'] })
       void client.invalidateQueries({ queryKey: ['netflow-summary'] })
+      onDone?.()
     },
     onError: e => emitToast(apiError(e), 'error'),
   })

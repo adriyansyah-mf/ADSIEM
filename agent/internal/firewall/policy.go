@@ -32,6 +32,32 @@ type Rule struct {
 	TTL       time.Duration `json:"ttl"`
 	Reason    string        `json:"reason"`
 	CreatedAt time.Time     `json:"created_at"`
+	// Origin is who put the rule in place (OriginServer, OriginTask,
+	// OriginLocal). A heartbeat's Sync owns only the server's rules.
+	Origin string `json:"origin,omitempty"`
+}
+
+// Rule origins.
+const (
+	OriginServer = "server" // the per-agent rule list the heartbeat carries
+	OriginTask   = "task"   // a block_ip task (SOAR, case remediation, AI chat, an analyst)
+	OriginLocal  = "local"  // the agent's own detection (brute force)
+)
+
+// Source is the rule's origin. Rules saved before Origin existed tell it by
+// their reason: Sync wrote "server:", local detection "local:", and a task
+// wrote whatever reason it was given.
+func (r Rule) Source() string {
+	switch {
+	case r.Origin != "":
+		return r.Origin
+	case strings.HasPrefix(r.Reason, "server:"):
+		return OriginServer
+	case strings.HasPrefix(r.Reason, "local:"):
+		return OriginLocal
+	default:
+		return OriginTask
+	}
 }
 
 func (r Rule) normalize() Rule {

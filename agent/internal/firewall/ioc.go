@@ -38,6 +38,7 @@ func (e *Engine) SetIOCs(cidrs []string) (IOCResult, error) {
 	res := IOCResult{Backend: e.backend.Name()}
 	setter, ok := e.backend.(IOCSetter)
 	if !ok {
+		e.iocApplied, e.iocRejected = 0, 0
 		return res, ErrIOCUnsupported
 	}
 	v4, v6 := make([]string, 0, len(cidrs)), []string{}
@@ -69,6 +70,7 @@ func (e *Engine) SetIOCs(cidrs []string) (IOCResult, error) {
 		return res, err
 	}
 	res.Applied = len(v4) + len(v6)
+	e.iocApplied, e.iocRejected = res.Applied, len(res.Rejected)
 	if via, ok := e.backend.(interface{ IOCVia() string }); ok && via.IOCVia() != "" {
 		res.Backend += "/" + via.IOCVia()
 	}

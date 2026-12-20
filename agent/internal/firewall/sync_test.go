@@ -138,3 +138,57 @@ func TestSyncCarriesServerReasonAndTTL(t *testing.T) {
 		t.Fatalf("reason=%q must be prefixed to survive local/remote distinction", rules[0].Reason)
 	}
 }
+
+// A block_ip task's rule is not on the server's list: the heartbeat after the
+// task used to remove it, so SOAR, case remediation and the AI chat blocked an
+// address for a few seconds only.
+func TestSyncKeepsTaskRules(t *testing.T) {
+	e := newSyncEngine(t)
+	r, err := ParseRule(map[string]any{"ip": "198.51.100.7", "reason": "soar: case 12", "duration_seconds": float64(3600)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Origin = OriginTask
+	if _, err := e.Add(r); err != nil {
+		t.Fatal(err)
+	}
+	e.Sync([]ServerRule{{ID: "srv-1", Action: "block", CIDR: "203.0.113.9", Direction: "both"}})
+	_, removed, _ := e.Sync(nil)
+	if removed != 1 {
+		t.Fatalf("the server rule must go when the server drops it, removed=%d", removed)
+	}
+	rules := e.List()
+	if len(rules) != 1 || rules[0].CIDR != "198.51.100.7" || rules[0].Source() != OriginTask {
+		t.Fatalf("the task's block must survive the sync: %+v", rules)
+	}
+}
+
+// Rules saved by an older agent carry no origin: the reason tells it.
+func TestSourceOfLegacyRules(t *testing.T) {
+	for reason, want := range map[string]string{
+		"server:from the console": OriginServer,
+		"local:ssh_bruteforce":    OriginLocal,
+		"soar: case 12":           OriginTask,
+		"":                        OriginTask,
+	} {
+		if got := (Rule{Reason: reason}).Source(); got != want {
+			t.Errorf("reason %q: source %q, want %q", reason, got, want)
+		}
+	}
+	if got := (Rule{Reason: "server:x", Origin: OriginTask}).Source(); got != OriginTask {
+		t.Errorf("an explicit origin wins over the reason, got %q", got)
+	}
+}
+
+func TestSyncKeepsLegacyTaskRuleReplayedFromState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fw.json")
+	opts := Options{Enabled: true, DryRun: true, ServerURL: "http://172.20.0.4:8000", StatePath: path}
+	first := New(opts)
+	if _, err := first.Add(Rule{Action: ActionBlock, CIDR: "198.51.100.8", Reason: "case 4", TTL: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	second := New(opts)
+	if _, removed, _ := second.Sync(nil); removed != 0 {
+		t.Fatalf("a saved task rule must survive the sync after a restart, removed=%d", removed)
+	}
+}

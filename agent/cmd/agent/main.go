@@ -829,6 +829,7 @@ func run(configPath string, stop <-chan struct{}) {
 	heartbeat.WebBlockHealth = func() any { return webCtl.Health() }
 	heartbeat.SensorHealth = func() any { return sensorstat.Default.Snapshot() }
 	heartbeat.Isolation = func() *bool { return task.HostIsolated(fwEngine) }
+	heartbeat.FirewallBlocks = func() any { return task.FirewallReport(fwEngine) }
 	// OnChange applies the store's newest list, never an older one that lost
 	// a race with it.
 	webStore.OnChange = func(*webblock.List) { webCtl.ApplyCurrent(webStore.Current); kickSink() }
@@ -1027,6 +1028,10 @@ func run(configPath string, stop <-chan struct{}) {
 			ipStore.Want(resp.IPBlocklistVersion)
 			polStore.Want(resp.PolicyVersion)
 			fwEngine.RefreshGuard(cfg.Server.URL)
+			// the IoC whitelist first: Sync and the IoC list must not block it
+			if resp.TrustedIPs != nil && task.ApplyTrusted(fwEngine, *resp.TrustedIPs) {
+				go applyIP(ipStore.Current()) // whitelisted entries leave the IoC set
+			}
 
 			if len(resp.Firewall) > 0 || fwEngine.BlockedEntries() > 0 {
 				rules := make([]firewall.ServerRule, 0, len(resp.Firewall))

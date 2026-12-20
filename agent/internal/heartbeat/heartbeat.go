@@ -68,6 +68,10 @@ type HeartbeatRequest struct {
 	// Isolated: whether the host is network-isolated (Isolation); ransomguard
 	// isolates without a task, so the server learns it only from here.
 	Isolated *bool `json:"isolated,omitempty"`
+	// FirewallBlocks: the addresses the host blocks right now (firewall
+	// rules from the server, block_ip tasks and local detection, plus the IoC
+	// blocklist's size), from FirewallBlocks; the dashboard lists and unblocks them.
+	FirewallBlocks any `json:"firewall_blocks,omitempty"`
 	// The dashboard config overlay running ("" for the local config) and the
 	// last config error ("" for none), from ConfigStatus. The loop always sets
 	// both, so "" reaches the server and clears what it stored; heartbeats
@@ -356,6 +360,9 @@ type HeartbeatResponse struct {
 	FimPaths   []string       `json:"fim_paths"`
 	Tasks      []AgentTask    `json:"tasks"`
 	Firewall   []FirewallRule `json:"firewall"`
+	// TrustedIPs: the IoC whitelist's IPs and CIDRs, never to be blocked
+	// (nil: a server that does not send it; the agent keeps what it has).
+	TrustedIPs *[]string `json:"trusted_ips"`
 	// SHA-256 of this agent's uninstall token (server-side secret); kept
 	// locally so package removal can be refused without it.
 	UninstallTokenSHA256 string `json:"uninstall_token_sha256"`
@@ -422,6 +429,9 @@ var SensorHealth func() any
 
 // Isolation, when set, returns whether the host is isolated (nil: unknown).
 var Isolation func() *bool
+
+// FirewallBlocks, when set, returns what the host blocks for the heartbeat.
+var FirewallBlocks func() any
 
 // ConfigStatus, when set, returns the dashboard config version running and
 // the last config error for the heartbeat.
@@ -501,6 +511,9 @@ func Loop(
 		}
 		if Isolation != nil {
 			payload.Isolated = Isolation()
+		}
+		if FirewallBlocks != nil {
+			payload.FirewallBlocks = FirewallBlocks()
 		}
 		addConfigStatus(&payload)
 		payload.Update = updateStatus()

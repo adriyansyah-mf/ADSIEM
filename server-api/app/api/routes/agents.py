@@ -439,6 +439,15 @@ async def delete_log_source(
 
 # --- Firewall policy --------------------------------------------
 
+async def _refuse_trusted(db: AsyncSession, agent: Agent, action: str, cidr: str) -> None:
+    """422 for a block covering an IoC-whitelisted address: the agent would refuse it anyway."""
+    from app.services import ip_blocks
+    if action != "block":
+        return
+    covered = ip_blocks.trusted(cidr, await ip_blocks.trusted_entries(db, agent.group_id or "default"))
+    if covered:
+        raise HTTPException(422, f"{cidr} is whitelisted ({covered}); remove the whitelist entry first")
+
 def _rule_payload(rule: AgentFirewallRule) -> dict:
     return {
         "id": str(rule.id),
@@ -474,7 +483,8 @@ async def add_firewall_rule(
     current_user: Annotated[User, Depends(Perm)],
     group_filter: Annotated[str | None, Depends(get_scoped_group)],
 ):
-    await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
+    agent = await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
+    await _refuse_trusted(db, agent, body.action, body.cidr)
     rule = AgentFirewallRule(agent_id=agent_id, created_by=current_user.id, **body.model_dump())
     db.add(rule)
     await db.commit()
@@ -491,7 +501,7 @@ async def update_firewall_rule(
     current_user: Annotated[User, Depends(Perm)],
     group_filter: Annotated[str | None, Depends(get_scoped_group)],
 ):
-    await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
+    agent = await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
     result = await db.execute(
         select(AgentFirewallRule).where(
             AgentFirewallRule.id == rule_id, AgentFirewallRule.agent_id == agent_id
@@ -500,6 +510,7 @@ async def update_firewall_rule(
     rule = result.scalar_one_or_none()
     if not rule:
         raise HTTPException(404, "Firewall rule not found")
+    await _refuse_trusted(db, agent, body.action, body.cidr)
     for field, value in body.model_dump().items():
         setattr(rule, field, value)
     await db.commit()
@@ -529,6 +540,76 @@ async def delete_firewall_rule(
     await db.commit()
     background.add_task(audit_log, db, current_user.id, "firewall_rule_deleted",
                         "agent_firewall_rule", str(rule_id))
+
+# --- Blocked IPs (what the host reports it blocks) ----------------------------
+
+class BlockedIpRef(BaseModel):
+    """One entry of the agent's firewall_blocks report to remove."""
+    id: str = Field(..., min_length=1, max_length=200)
+    cidr: str = Field(..., min_length=1, max_length=64)
+    origin: Literal["server", "task", "local"]
+
+
+class UnblockRequest(BaseModel):
+    items: list[BlockedIpRef] = Field(..., min_length=1, max_length=200)
+
+
+@router.get("/api/agents/{agent_id}/blocked-ips")
+async def list_blocked_ips(
+    agent_id: UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[User, Depends(get_current_user)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+):
+    """The agent's last firewall_blocks report, plus the unblocks still on their way."""
+    agent = await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
+    pending = (await db.execute(
+        select(AgentTask.params).where(AgentTask.agent_id == agent_id, AgentTask.task_type == "unblock_ip",
+                                       AgentTask.status.in_(("pending", "dispatched")))
+    )).scalars().all()
+    return {
+        "report": agent.firewall_blocks,
+        "reported_at": agent.firewall_blocks_at.isoformat() if agent.firewall_blocks_at else None,
+        "agent_status": agent.status,
+        "agent_version": agent.version,
+        "pending_unblocks": sorted({p.get("rule_id") or p.get("cidr") for p in pending if isinstance(p, dict)} - {None}),
+    }
+
+
+@router.post("/api/agents/{agent_id}/blocked-ips/unblock")
+async def unblock_ips(
+    agent_id: UUID, body: UnblockRequest,
+    background: BackgroundTasks,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(Perm)],
+    group_filter: Annotated[str | None, Depends(get_scoped_group)],
+):
+    """Lift blocks the agent reported. A server rule is deleted (the agent drops
+    it on its next heartbeat, as it would after a delete on this page); a
+    block_ip task's or local detection's block gets an unblock_ip task."""
+    await fetch_scoped(db, Agent, agent_id, group_filter, detail="Agent not found")
+    rules_removed, tasks = 0, []
+    for item in body.items:
+        if item.origin == "server":
+            try:
+                rule_id = UUID(item.id)
+            except ValueError:
+                raise HTTPException(422, f"invalid server rule id {item.id!r}")
+            rule = (await db.execute(select(AgentFirewallRule).where(
+                AgentFirewallRule.id == rule_id, AgentFirewallRule.agent_id == agent_id))).scalar_one_or_none()
+            if rule is not None:
+                await db.delete(rule)
+                rules_removed += 1
+            continue
+        task = AgentTask(agent_id=agent_id, task_type="unblock_ip", created_by=current_user.id,
+                         params={"rule_id": item.id, "cidr": item.cidr, "reason": "unblocked from the dashboard"})
+        db.add(task)
+        tasks.append(task)
+    await db.commit()
+    background.add_task(audit_log, db, current_user.id, "agent_ip_unblocked", "agent", str(agent_id),
+                        {"items": [{"cidr": i.cidr, "origin": i.origin} for i in body.items]})
+    return {"server_rules_removed": rules_removed, "tasks": [str(t.id) for t in tasks]}
+
 
 class FileScanRequest(BaseModel):
     """quick: the folders malware is dropped in; full: every local disk;

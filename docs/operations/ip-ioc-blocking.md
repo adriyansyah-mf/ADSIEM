@@ -45,11 +45,22 @@ A whitelisted IoC (IoC whitelist page, `/api/ioc-whitelist`) is never put on thi
 - `protect` (default): alerts stay visible and carry a "Trusted IoC" label.
 - `silence`: no alert is created when the source or destination IP, domain, URL or file hash matches, in any role: an attack aimed at a silenced server is hidden too. Use it for known noise only. Alert creation reads entries through a 30 second cache.
 - Blocking protection covers IP addresses and networks. Domain and hash entries only silence or label alerts; Web Protection keeps its own allowlist for domains.
+- On the agent (1.41.0 and later): the heartbeat response carries the group's whitelisted IPs and CIDRs (`trusted_ips`, part of `config_hash`). The firewall guard refuses any block that equals, sits inside or contains one, whatever asks: a per-agent firewall rule, a `block_ip` task, local detection (brute force) or the IoC blocklist. A block already in force is lifted when the entry arrives (`firewall_rule_whitelisted` event), and the IoC set is re-applied without it. The server also stops sending per-agent rules that cover a whitelisted address and refuses new ones (422). Removing the entry makes the address blockable again.
 - Entries hold an IP, a CIDR (no broader than /8 IPv4, /32 IPv6), a domain (covers its subdomains) or a SHA-256, for one group or `*` (superadmin). The agent still refuses its own addresses and the SIEM server on its own.
+
+## What a host blocks (Firewall page)
+
+Agents → host → **Firewall & blocked IPs** (`/agents/{id}/firewall`) lists every address the host blocks right now, from the agent's heartbeat `firewall_blocks` (agents 1.41.0 and later; `GET /api/agents/{id}/blocked-ips`):
+
+- **Source**: `Firewall rule` (the per-agent rules on the same page), `Response` (a `block_ip` task: SOAR, case remediation, AI chat), `Local detection` (the agent's own brute-force or scan block). The IoC blocklist is shown as a count; it is managed on the IP Blocklist page.
+- **Unblock** (`POST /api/agents/{id}/blocked-ips/unblock`, `agents:manage`): a firewall rule is deleted (the agent drops it on its next heartbeat); a response or local detection block gets an `unblock_ip` task. "Unblock all" does the same for every listed block.
+- **Whitelist**: adds the address to the IoC whitelist in mode silence for the host's group (no alerts, never blocked) and unblocks it. The "Whitelisted addresses" section lists, adds and removes the group's IP and CIDR entries.
+
+A `block_ip` task's block stays until its TTL or an unblock. Before 1.41.0 the agent's firewall sync, which runs on every config change and on the first heartbeat after a restart, removed every rule that was not on the server's per-agent list except local detection ones, so responses lasted only until then.
 
 ## Troubleshooting
 
 - No `ioc_match` but traffic dropped: on Windows a WFP block happens before the connect completes and ETW may not report it; the block is still in force (`firewall_gate` `ioc_set_applied`).
 - `firewall backend cannot enforce the IP IoC blocklist` in the agent log: `firewall.enabled` is false or the backend degraded (no `nft`/`CAP_NET_ADMIN`, not elevated). Matches are still reported, as not blocked.
 
-Tests: `tests/worker/test_ioc_whitelist.py`, `tests/worker/test_alert_whitelist.py`, `tests/server-api/test_ioc_whitelist.int.py`, `tests/server-api/test_ip_blocks.int.py`, `tests/worker/test_ip_iocs.py`, `tests/worker/test_ioc_match.py`, `tests/worker/test_soar_new_nodes.py`, `agent/internal/ipblock`, `agent/internal/firewall/ioc_test.go`, `wfp_types_test.go`, and `wfp_windows_test.go` on the windows-agent runner.
+Tests: `tests/server-api/test_agent_blocked_ips.int.py`, `agent/internal/firewall/trusted_test.go`, `report_test.go`, `sync_test.go`, `agent/internal/task/firewall_report_test.go`, `tests/worker/test_ioc_whitelist.py`, `tests/worker/test_alert_whitelist.py`, `tests/server-api/test_ioc_whitelist.int.py`, `tests/server-api/test_ip_blocks.int.py`, `tests/worker/test_ip_iocs.py`, `tests/worker/test_ioc_match.py`, `tests/worker/test_soar_new_nodes.py`, `agent/internal/ipblock`, `agent/internal/firewall/ioc_test.go`, `wfp_types_test.go`, and `wfp_windows_test.go` on the windows-agent runner.

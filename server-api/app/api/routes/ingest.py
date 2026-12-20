@@ -305,6 +305,8 @@ async def heartbeat(
                if body.sensor_health is not None else None)
     if sensors is not None:
         evidence |= {"sensor_health": sensors, "sensor_health_at": now}
+    if body.firewall_blocks is not None:
+        evidence |= {"firewall_blocks": body.firewall_blocks.model_dump(mode="json"), "firewall_blocks_at": now}
     # the agent config overlay status (agents with the dashboard config)
     if body.config_version is not None:
         evidence["config_version"] = body.config_version
@@ -397,6 +399,12 @@ async def heartbeat(
         .order_by(AgentFirewallRule.created_at)
     )
     fw_rules = fw_result.scalars().all()
+    # Whitelisted IPs and CIDRs (IoC whitelist, ip/cidr entries of the agent's
+    # group and "*"): the agent never blocks them (agents >= 1.41 refuse and lift
+    # any block covering one), and a per-agent rule covering one is not sent.
+    trusted_list = await ip_blocks.trusted_entries(db, agent.group_id or "default")
+    trusted_ips = sorted({e.value for e in trusted_list})
+    fw_rules = [r for r in fw_rules if r.action != "block" or not ip_blocks.trusted(r.cidr, trusted_list)]
     firewall_data = [
         {
             "id": str(r.id),
@@ -424,7 +432,7 @@ async def heartbeat(
         json.dumps(
             {"sources": sources_data, "fim_paths": fim_paths, "firewall": firewall_data, "yara": yara_hash,
              "malware": malware_version, "web": web_version, "policy": policy_version,
-             "ip": ip_version},
+             "ip": ip_version, "trusted": trusted_ips},
             sort_keys=True,
         ).encode()
     ).hexdigest()
@@ -438,6 +446,7 @@ async def heartbeat(
         evidence_protocols=protocols,
         evidence_batch_max=MAX_BATCH_EVENTS if protocols else 0,
         config_hash=config_hash,
+        trusted_ips=trusted_ips,
         log_sources=[LogSourceOut.model_validate(s) for s in sources],
         fim_paths=fim_paths,
         tasks=[AgentTaskDef(id=t.id, task_type=t.task_type, params=t.params or {}) for t in pending_tasks],
