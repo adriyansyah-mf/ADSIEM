@@ -44,3 +44,16 @@ def test_tls_verify_uses_cip_ca_file_when_set(monkeypatch):
     assert cip_client.tls_verify() == "/etc/adsiem/cip-ca.pem"
     monkeypatch.setenv("CIP_CA_FILE", "  ")
     assert cip_client.tls_verify() is True
+
+
+VECTOR_GET = json.load(open(os.path.join(os.path.dirname(__file__), "../fixtures/cip_signing_vector_get.json")))
+
+
+def test_get_vector_matches():
+    c = canonical(VECTOR_GET["method"], VECTOR_GET["path"], VECTOR_GET["timestamp"],
+                  VECTOR_GET["counter"], VECTOR_GET["body"].encode())
+    assert c == VECTOR_GET["canonical"]
+    seed = base64.b64decode(VECTOR_GET["seed_b64"])
+    assert sign(seed, c) == VECTOR_GET["signature_b64"]
+    pub = Ed25519PrivateKey.from_private_bytes(seed).public_key()
+    pub.verify(base64.b64decode(VECTOR_GET["signature_b64"]), c.encode())

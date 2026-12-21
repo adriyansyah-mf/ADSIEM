@@ -1,0 +1,11 @@
+{
+  "body": "",
+  "canonical": "CIP1\nGET\n/api/v1/sync/community?cursor=42\n1766300000\n8\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "counter": 8,
+  "method": "GET",
+  "path": "/api/v1/sync/community?cursor=42",
+  "public_key_b64": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+  "seed_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  "signature_b64": "P6U7zOGcCkTwVwb2n5D7EFVo7caQngOSA/t5W8bfuLXRSq6lpORAWQT4JMSwjYnDH61aqLcs8zpSPrjoJ4GsBg==",
+  "timestamp": 1766300000
+}
