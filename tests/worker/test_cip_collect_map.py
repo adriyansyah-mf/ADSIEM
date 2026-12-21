@@ -43,6 +43,14 @@ def test_allowlist_not_denylist():
     ([{"id": "T1071"}], "c2"),
     (["T1059", "T1046"], "scanning"),
     (["T1046", "T1110"], "bruteforce"),  # fixed priority, not list order
+    # ADSIEM stores "<id>: <name>" (worker/ai_analyst.py, worker/ti/mitre.py)
+    (["T1110: Brute Force"], "bruteforce"),
+    (["T1110.001: Password Guessing"], "bruteforce"),
+    (["  t1071.001: Web Protocols"], "c2"),
+    (["T1059: Command and Scripting Interpreter", "T1190: Exploit Public-Facing Application"], "exploit"),
+    (["Brute Force T1110"], "other"),  # the id must lead
+    (["T1110.0011"], "other"),
+    (["T1110x"], "bruteforce"),
 ])
 def test_category_from_mitre(techniques, category):
     assert cc.category_from_mitre(techniques) == category
@@ -54,7 +62,7 @@ def test_category_from_mitre_ignores_junk():
 
 
 def test_safe_family_drops_local_rule_and_junk():
-    local = {"Acme_Internal_Dropper"}
+    local = cc.local_rule_names([("Acme_Internal_Dropper", "")])
     assert cc.safe_family("Emotet", local) == "Emotet"
     assert cc.safe_family("Win32.Agent-Tesla_v2", local) == "Win32.Agent-Tesla_v2"
     assert cc.safe_family("Acme_Internal_Dropper", local) is None
@@ -144,7 +152,32 @@ def test_url_report_guard():
     assert cc.shareable_url("http://example.com/payload.exe") == "http://example.com/payload.exe"
     assert cc.shareable_url("ftp://example.com/x") is None
     assert cc.shareable_url("http://user:pw@example.com/x") is None
-    assert cc.shareable_url("http://example.com/?to=alice@example.com") is None
+    assert cc.shareable_url("http://example.com/?to=alice@example.com") == "http://example.com/"
+    assert cc.shareable_url("http://example.com") == "http://example.com"
+    assert cc.shareable_url("HTTPS://Login.Example.COM:8443/a/B?x=1#y") == "https://login.example.com:8443/a/B"
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://login.example.com/?u=alice%40corp.com", "https://login.example.com/"),
+    ("https://login.example.com/verify?u=alice%2540corp.com&t=1", "https://login.example.com/verify"),
+    ("https://login.example.com/verify#alice@corp.com", "https://login.example.com/verify"),
+    ("https://login.example.com/verify#YWxpY2VAY29ycC5jb20=", "https://login.example.com/verify"),
+    ("https://login.example.com/o365/login.php?" + "&".join(f"k{i}=alice-corp.com-{i}" for i in range(200)),
+     "https://login.example.com/o365/login.php"),
+    ("https://login.example.com/u/alice%2540corp.com/login", None),     # double-encoded in the path
+    ("https://login.example.com/u/alice%252540corp.com", None),        # triple-encoded
+    ("https://login.example.com/u/alice%40corp.com", None),
+    ("https://login.example.com/u/alice(at)corp.com", None),
+    ("https://login.example.com/u/alice%20%5Bat%5D%20corp.com", None),
+    ("https://alice%40corp.com@login.example.com/x", None),            # userinfo
+    ("https://login.example.com/" + "%25" * 12 + "40", None),           # never settles: dropped
+])
+def test_url_query_and_fragment_stripped_and_encoded_addresses_dropped(url, expected):
+    out = cc.shareable_url(url)
+    assert out == expected
+    if out is not None:
+        for secret in ("alice", "corp.com", "YWxp"):
+            assert secret not in out
     assert cc.shareable_url("http://10.0.0.5/x") is None
     assert cc.shareable_url("http://185.220.101.1/x") == "http://185.220.101.1/x"
     assert cc.shareable_url("http://intranet.corp/x") is None

@@ -246,15 +246,25 @@ async def test_sample_url_becomes_url_report(sessions):
     reports, _ = await collect(sessions)
     by = {r.type: r for r in reports}
     assert set(by) == {"domain", "url"}
-    assert by["url"].value == "https://login.example.com/verify?id=1"
+    assert by["url"].value == "https://login.example.com/verify"  # the query never leaves
     for r in reports:
         assert (r.kind, r.category, r.severity) == ("alert", "phishing", "high")
 
 
-async def test_sample_url_with_an_email_address_is_dropped(sessions):
-    await add(sessions, web("login.example.com", sample_url="https://login.example.com/?u=alice@example.com"))
+async def test_sample_url_victim_tokens_never_sent(sessions):
+    long_query = "&".join(f"p{i}=alice.corp.com" for i in range(150))
+    await add(sessions,
+              web("a.example.com", sample_url="https://a.example.com/?u=alice@corp.com"),
+              web("b.example.com", sample_url="https://b.example.com/login?u=alice%40corp.com"),
+              web("c.example.com", sample_url="https://c.example.com/u/alice%2540corp.com/login"),
+              web("d.example.com", sample_url="https://d.example.com/verify#alice@corp.com"),
+              web("e.example.com", sample_url="https://e.example.com/o365/index.php?" + long_query))
     reports, _ = await collect(sessions)
-    assert values(reports) == {("domain", "login.example.com")}
+    urls = {r.value for r in reports if r.type == "url"}
+    assert urls == {"https://a.example.com/", "https://b.example.com/login", "https://d.example.com/verify",
+                    "https://e.example.com/o365/index.php"}
+    blob = json.dumps([r.to_json() for r in reports])
+    assert "alice" not in blob and "corp.com" not in blob
 
 
 async def test_sighting_aggregated_per_source_with_md5_sha1(sessions):

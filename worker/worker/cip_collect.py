@@ -9,13 +9,16 @@ Privacy is the point of this module. Only rows of an allowlisted local source
 leave (ALLOWED_SOURCES: a source added later is never sent by accident); feed and
 community rows never do. A value is dropped when it is not public (private,
 CGNAT, loopback... addresses, networks wider than /24 or /48, internal domain
-names, URLs carrying an e-mail address or credentials) or when any trust list of
-any group covers it (ioc_whitelist, the web allowlist, ML false positives, a
-hash an analyst allowed). An IP blocked from an alert leaves only when that alert
-is high/critical and its techniques make it a brute force, C2 or exploit (spec
-§7.1); one without an alert or techniques stays local. The queries read the value, source, status, times, the
-alert's severity and techniques, labels and sample_url, never reason, reference,
-group_id, added_by, hostname or path, so those cannot end up in a Report.
+names, URLs with credentials or an address in their path) or when any trust list
+of any group covers it (ioc_whitelist, the web allowlist, ML false positives, a
+hash an analyst allowed). A URL is sent as scheme://host[:port]/path only: its
+query and fragment never leave. An IP blocked from an alert leaves only when
+that alert is high/critical and its techniques make it a brute force, C2 or
+exploit (spec §7.1); one without an alert or techniques stays local.
+
+The queries read the value, source, status, times, the alert's severity and
+techniques, labels and sample_url, never reason, reference, group_id, added_by,
+hostname or path, so those cannot end up in a Report.
 
 Cursors: ip_block_entries, web_block_entries and malware_hashes advance by seq.
 Their writers take an exclusive advisory lock around nextval, so a seq that is
@@ -37,7 +40,9 @@ import re
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+
+from sqlalchemy import text
 
 from worker import ioc_whitelist, web_domains
 from worker.malware_hashes import clean_sha256
@@ -69,7 +74,13 @@ FAMILY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _YARA_RULE = re.compile(r"\brule\s+([A-Za-z_][A-Za-z0-9_]*)")
 MAX_PREFIX_V4 = 24
 MAX_PREFIX_V6 = 48
-MAX_URL = 2048
+MAX_URL = 2048          # the URL sent (scheme, host and path)
+MAX_URL_INPUT = 65536   # a sample_url longer than this is not parsed at all
+MAX_DECODE_PASSES = 8
+# an address written to dodge an '@' check: "alice(at)corp.com", "alice [at] corp.com"
+_OBFUSCATED_EMAIL = re.compile(r"[\w.+-]\s*[(\[{]\s*at\s*[)\]}]\s*[\w-]+\.[a-z]{2,}", re.IGNORECASE)
+# the leading technique id of a stored entry ("T1110: Brute Force", "T1110.001", "t1071")
+_TECHNIQUE_ID = re.compile(r"^\s*(T\d{4})(?:\.\d{3})?(?![\d.])", re.IGNORECASE)
 # names that resolve only inside a network, or are reserved for tests and docs
 NON_PUBLIC_TLDS = frozenset({"arpa"}) | web_domains.DOCUMENTATION_TLDS
 SIGHTING_SETTLE_SECONDS = 300
@@ -117,35 +128,39 @@ def kind_for(table: str, source: str) -> str | None:
 
 
 def category_from_mitre(techniques) -> str:
-    ids = []
+    """Category of an alert from the leading technique id of each entry (ADSIEM
+    stores "T1110: Brute Force"); sub-techniques count as their parent."""
+    ids = set()
     for t in techniques or ():
         if isinstance(t, dict):
             t = t.get("id") or t.get("technique_id")
-        if isinstance(t, str) and t.strip():
-            ids.append(t.strip().upper())
+        m = _TECHNIQUE_ID.match(t) if isinstance(t, str) else None
+        if m:
+            ids.add(m.group(1).upper())
     for category, prefixes in MITRE_CATEGORIES:
-        if any(i == p or i.startswith(p + ".") for i in ids for p in prefixes):
+        if ids.intersection(prefixes):
             return category
     return "other"
 
 
-def local_rule_names(rules) -> set[str]:
-    """Names of local YARA rules from (name, content) rows: the row name and every
-    rule identifier in the content, since a match names the identifier."""
+def local_rule_names(rules) -> frozenset[str]:
+    """Lower-cased names of local YARA rules from (name, content) rows: the row name
+    and every rule identifier in the content, since a match names the identifier."""
     names = set()
     for name, content in rules:
         if name:
-            names.add(name)
-        names.update(_YARA_RULE.findall(content or ""))
-    return names
+            names.add(name.lower())
+        names.update(n.lower() for n in _YARA_RULE.findall(content or ""))
+    return frozenset(names)
 
 
 def safe_family(label, local_rule_names: set[str]) -> str | None:
     """`label` as the family when it looks like one and is not a local YARA rule
-    name (B19; case-insensitive, so a renamed copy is caught too). Never mapped."""
+    name (B19). local_rule_names is the lower-cased set local_rule_names() builds
+    once per collect, so the check is case-insensitive. Never mapped."""
     if not isinstance(label, str) or not FAMILY.match(label):
         return None
-    if label.lower() in {n.lower() for n in local_rule_names}:
+    if label.lower() in local_rule_names:
         return None
     return label
 
@@ -182,24 +197,46 @@ def shareable_domain(value) -> str | None:
     return domain
 
 
+def _fully_decoded(path: str) -> str | None:
+    """`path` percent-decoded until it stops changing; None when it never settles."""
+    for _ in range(MAX_DECODE_PASSES):
+        decoded = unquote(path)
+        if decoded == path:
+            return path
+        path = decoded
+    return None
+
+
 def shareable_url(value) -> str | None:
-    """The URL when it can leave: http(s), a public host, no credentials and no '@'
-    anywhere (phishing links often carry the recipient's address in the query)."""
+    """scheme://host[:port]/path of a URL that can leave, else None. The query and
+    fragment are always cut: phishing links carry the recipient (alice%40corp.com,
+    double-encoded, base64 tokens) there, and the path is enough for the IOC. The
+    URL is dropped when the host is not public, it has credentials, or its fully
+    decoded path holds an '@' or an obfuscated address ("alice(at)corp.com")."""
     url = str(value or "").strip()
-    if not url or len(url) > MAX_URL or "@" in url or any(c.isspace() for c in url):
+    if not url or len(url) > MAX_URL_INPUT or any(c.isspace() for c in url):
         return None
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
+        parts.port  # noqa: B018 - raises on a malformed port
     except ValueError:
         return None
-    if parts.scheme.lower() not in ("http", "https") or not host:
+    if parts.scheme.lower() not in ("http", "https") or not host or "@" in parts.netloc:
+        return None
+    decoded = _fully_decoded(parts.path)
+    if decoded is None or "@" in decoded or _OBFUSCATED_EMAIL.search(decoded):
         return None
     try:
         ipaddress.ip_address(host)
     except ValueError:
-        return url if shareable_domain(host) else None
-    return url if is_shareable_ip(host) else None
+        if not shareable_domain(host):
+            return None
+    else:
+        if not is_shareable_ip(host):
+            return None
+    out = f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path}"
+    return out if len(out) <= MAX_URL else None
 
 
 def alert_severity(value) -> str:
@@ -270,8 +307,6 @@ class _Trust:
 
 
 async def _load_trust(db) -> _Trust:
-    from sqlalchemy import text
-
     allow = (await db.execute(text("SELECT domain, include_subdomains FROM web_allowlist WHERE enabled"))).all()
     fps = (await db.execute(text(
         "SELECT sha256 FROM ml_false_positives UNION SELECT sha256 FROM malware_hashes WHERE status = 'allowed'"
@@ -360,8 +395,6 @@ def _seq_position(value) -> int:
 
 
 async def _collect_seq(db, source: str, after: int, budget: int, trust: _Trust) -> tuple[list[Report], int]:
-    from sqlalchemy import text
-
     out: list[Report] = []
     scanned = 0
     while scanned < SCAN_CAP:
@@ -398,8 +431,6 @@ _SIGHTINGS_QUERY = """
 async def _collect_sightings(db, position, budget: int, trust: _Trust) -> tuple[list[Report], tuple[datetime, str]]:
     """One report per (sha256, source) among the rows read: count summed, first and
     last seen widened. family is the detection's rule or label (never for ML)."""
-    from sqlalchemy import text
-
     groups: dict[tuple[str, str], Report] = {}
     scanned = 0
     while scanned < SCAN_CAP:
@@ -439,7 +470,6 @@ async def collect(db, limit: int = 5000) -> tuple[list[Report], dict[str, str]]:
     as a string, sightings as "<iso>|<uuid>", "" before the first). Writes nothing."""
     if limit < 2:
         raise ValueError("limit must be at least 2: one web row can give two reports")
-    from sqlalchemy import text
 
     saved = dict((await db.execute(text("SELECT source, position FROM cip_upload_cursors"))).all())
     trust = await _load_trust(db)
