@@ -49,9 +49,18 @@ def _checked_url(url: str) -> str:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def tls_verify() -> bool | str:
+    """TLS trust for CIP. CIP_CA_FILE (read at call time) points at a PEM file
+    that is trusted in addition to the default store; use it for CIP servers
+    with a self-signed or private-CA certificate. Unset: standard verification."""
+    ca_file = os.environ.get("CIP_CA_FILE", "").strip()
+    return ca_file if ca_file else True
+
+
 async def _post(base: str, path: str, payload: dict, transport: httpx.AsyncBaseTransport | None) -> dict:
     try:
-        async with httpx.AsyncClient(transport=transport, timeout=CIP_TIMEOUT, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=transport, timeout=CIP_TIMEOUT, follow_redirects=False,
+                                     verify=tls_verify()) as client:
             resp = await client.post(base + path, json=payload)
     except httpx.HTTPError as exc:
         reason = str(exc) or type(exc).__name__

@@ -283,3 +283,14 @@ async def test_bad_content_public_key_is_502_and_writes_nothing(cip, bad_key):
     r = await cip.api.post("/api/central-intel/connect", json=_CONNECT)
     assert r.status_code == 502 and r.json()["detail"].startswith("Central Intel tidak bisa dihubungi: ")
     assert await _row(cip) is None
+
+
+def test_tls_verify_uses_cip_ca_file_when_set(monkeypatch):
+    from app.services import central_intel
+
+    monkeypatch.delenv("CIP_CA_FILE", raising=False)
+    assert central_intel.tls_verify() is True
+    monkeypatch.setenv("CIP_CA_FILE", "  /etc/adsiem/cip-ca.pem  ")
+    assert central_intel.tls_verify() == "/etc/adsiem/cip-ca.pem"
+    monkeypatch.setenv("CIP_CA_FILE", "   ")
+    assert central_intel.tls_verify() is True
