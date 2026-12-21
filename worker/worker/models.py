@@ -633,6 +633,9 @@ class CipConnection(Base):
     last_sync_at       = Column(DateTime(timezone=True))
     last_ok_at         = Column(DateTime(timezone=True))
     last_error         = Column(Text)
+    community_cursor   = Column(BigInteger, nullable=False, default=0, server_default="0")
+    sharing_stale      = Column(Boolean, nullable=False, default=False, server_default="false")
+    last_upload_ok_at  = Column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_cip_connection_single_row"),
         CheckConstraint("status IN ('disconnected', 'connected', 'frozen', 'revoked')",

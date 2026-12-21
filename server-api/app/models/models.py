@@ -1399,7 +1399,7 @@ _malware_hashes_seq = Sequence("malware_hashes_seq")
 class MalwareHash(Base):
     """Known-malware SHA-256 set agents check on exec and on file writes
     (worker/worker/malware_hashes.py: every change takes the next seq, so
-    agents sync deltas). source: malwarebazaar, analyst, yara, loldrivers. status:
+    agents sync deltas). source: malwarebazaar, analyst, yara, loldrivers, community. status:
     active, allowed (analyst verdict: not malware), expired."""
     __tablename__ = "malware_hashes"
     sha256     = Column(String(64), primary_key=True)
@@ -1648,8 +1648,79 @@ class CipConnection(Base):
     last_sync_at       = Column(DateTime(timezone=True))
     last_ok_at         = Column(DateTime(timezone=True))
     last_error         = Column(Text)
+    community_cursor   = Column(BigInteger, nullable=False, default=0, server_default="0")
+    sharing_stale      = Column(Boolean, nullable=False, default=False, server_default="false")
+    last_upload_ok_at  = Column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_cip_connection_single_row"),
         CheckConstraint("status IN ('disconnected', 'connected', 'frozen', 'revoked')",
                         name="ck_cip_connection_status"),
     )
+
+
+class CipCommunityIoc(Base):
+    """An IOC received from the Central Intel community feed. The worker syncs it
+    by SQL (worker/worker/); state is active or withdrawn, own marks one this
+    installation shared, dismissed_reason is an analyst's verdict that stops it
+    acting here."""
+    __tablename__ = "cip_community_iocs"
+    ioc_type         = Column(String(10), primary_key=True)
+    value            = Column(Text, primary_key=True)
+    state            = Column(String(12), nullable=False, default="active", server_default="active")
+    score            = Column(SmallInteger)
+    org_count        = Column(Integer)
+    own              = Column(Boolean, nullable=False, default=False, server_default="false")
+    category         = Column(String(20))
+    family           = Column(String(64))
+    severity         = Column(String(10))
+    first_seen       = Column(DateTime(timezone=True))
+    last_seen        = Column(DateTime(timezone=True))
+    expires_at       = Column(DateTime(timezone=True))
+    tlp              = Column(String(16))
+    dismissed_reason = Column(String(20))
+    dismissed_by     = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    dismissed_at     = Column(DateTime(timezone=True))
+    received_at      = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    updated_at       = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    __table_args__ = (
+        CheckConstraint("state IN ('active', 'withdrawn')", name="ck_cip_community_iocs_state"),
+        CheckConstraint("dismissed_reason IS NULL OR dismissed_reason IN ('false_positive', 'not_relevant')",
+                        name="ck_cip_community_iocs_dismissed_reason"),
+    )
+
+
+class CipSentIoc(Base):
+    """What this installation sent to Central Intel, one row per IOC per batch."""
+    __tablename__ = "cip_sent_iocs"
+    id       = Column(BigInteger, primary_key=True, autoincrement=True)
+    batch_id = Column(UUID(as_uuid=True), nullable=False)
+    ioc_type = Column(String(10), nullable=False)
+    value    = Column(Text, nullable=False)
+    kind     = Column(String(10))
+    category = Column(String(20))
+    sent_at  = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    __table_args__ = (
+        Index("ix_cip_sent_iocs_sent_at", text("sent_at DESC")),
+        Index("ix_cip_sent_iocs_batch_id", "batch_id"),
+    )
+
+
+class CipUploadCursor(Base):
+    """How far each local IOC source has been uploaded (source: ip_block_entries,
+    web_block_entries, malware_hashes, malware_sample_sightings)."""
+    __tablename__ = "cip_upload_cursors"
+    source     = Column(String(30), primary_key=True)
+    position   = Column(Text, nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+
+
+class CipPendingFeedback(Base):
+    """A false-positive verdict on a community IOC, waiting to be sent to Central Intel."""
+    __tablename__ = "cip_pending_feedback"
+    id         = Column(BigInteger, primary_key=True, autoincrement=True)
+    ioc_type   = Column(String(10), nullable=False)
+    value      = Column(Text, nullable=False)
+    reason     = Column(String(20), nullable=False, default="false_positive", server_default="false_positive")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    sent_at    = Column(DateTime(timezone=True))
+    __table_args__ = (CheckConstraint("reason = 'false_positive'", name="ck_cip_pending_feedback_reason"),)

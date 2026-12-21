@@ -16,9 +16,10 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import CipConnection
+from app.models.models import CipConnection, CipUploadCursor
 
 CIP_TIMEOUT = 10.0
 CLIENT_PRODUCT = "adsiem"
@@ -132,6 +133,10 @@ async def enroll(db: AsyncSession, user, cip_url: str, token: str, consent_versi
     row.last_sync_at = None
     row.last_ok_at = None
     row.last_error = None
+    # a new identity starts the IOC streams over (upload cursors and community cursor)
+    row.community_cursor = 0
+    row.sharing_stale = False
+    await db.execute(delete(CipUploadCursor))
     await db.commit()
     return row
 
