@@ -133,3 +133,7 @@ async def test_split_trusted_separates_whitelisted_addresses():
 async def test_split_trusted_without_entries_keeps_everything():
     allowed, refused = await ip_iocs.split_trusted(FakeDb(), ["45.33.32.156"], "blue")
     assert allowed == ["45.33.32.156"] and refused == {}
+
+
+def test_community_is_a_known_source():
+    assert "community" in ip_iocs.SOURCES
