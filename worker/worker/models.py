@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Float, Index, Integer, String, Text,
+    BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Float, Index, Integer, SmallInteger, String, Text,
     UniqueConstraint, ARRAY, text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -611,3 +611,30 @@ class LateralEdge(Base):
     first_seen = Column(DateTime(timezone=True), nullable=False, default=now_utc)
     last_seen  = Column(DateTime(timezone=True), nullable=False, default=now_utc)
     __table_args__ = (Index("ix_lateral_edges_group_last", "group_id", "last_seen"),)
+
+
+class CipConnection(Base):
+    """Mirror of server-api's cip_connection (app/models/models.py), one row with
+    id = 1. The API owns the schema; the worker's sync loop reads and updates it.
+    Column names match the API copy. enrolled_by is the API's FK to users."""
+    __tablename__ = "cip_connection"
+    id                 = Column(SmallInteger, primary_key=True, autoincrement=False)
+    cip_url            = Column(Text)
+    installation_id    = Column(UUID(as_uuid=True))
+    org_id             = Column(UUID(as_uuid=True))
+    private_key        = Column(Text)
+    public_key         = Column(Text)
+    content_public_key = Column(Text)
+    counter            = Column(BigInteger, nullable=False, default=0, server_default="0")
+    status             = Column(String(20), nullable=False, default="disconnected", server_default="disconnected")
+    consent_version    = Column(Integer)
+    enrolled_at        = Column(DateTime(timezone=True))
+    enrolled_by        = Column(UUID(as_uuid=True))
+    last_sync_at       = Column(DateTime(timezone=True))
+    last_ok_at         = Column(DateTime(timezone=True))
+    last_error         = Column(Text)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_cip_connection_single_row"),
+        CheckConstraint("status IN ('disconnected', 'connected', 'frozen', 'revoked')",
+                        name="ck_cip_connection_status"),
+    )

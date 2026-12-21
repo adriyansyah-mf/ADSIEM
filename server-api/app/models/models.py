@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    BigInteger, Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary,
+    BigInteger, Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary, SmallInteger,
     String, Text, ARRAY, UniqueConstraint, CheckConstraint, Index, Sequence, text
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -1624,4 +1624,32 @@ class MalwareSampleSighting(Base):
         UniqueConstraint("sha256", "agent_id", "path", "source", "rule", name="uq_malware_sample_sighting"),
         Index("ix_malware_sample_sightings_group", "group_id", "last_seen"),
         Index("ix_malware_sample_sightings_detected", "detected_sha256"),
+    )
+
+
+class CipConnection(Base):
+    """This installation's connection to Central Intel (CIP): one row, id = 1.
+    private_key is the base64 Ed25519 seed. counter is the signed-request
+    counter, raised and saved before every send. The worker keeps a column
+    mirror (worker/worker/models.py): keep the names identical."""
+    __tablename__ = "cip_connection"
+    id                 = Column(SmallInteger, primary_key=True, autoincrement=False)
+    cip_url            = Column(Text)
+    installation_id    = Column(UUID(as_uuid=True))
+    org_id             = Column(UUID(as_uuid=True))
+    private_key        = Column(Text)
+    public_key         = Column(Text)
+    content_public_key = Column(Text)
+    counter            = Column(BigInteger, nullable=False, default=0, server_default="0")
+    status             = Column(String(20), nullable=False, default="disconnected", server_default="disconnected")
+    consent_version    = Column(Integer)
+    enrolled_at        = Column(DateTime(timezone=True))
+    enrolled_by        = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    last_sync_at       = Column(DateTime(timezone=True))
+    last_ok_at         = Column(DateTime(timezone=True))
+    last_error         = Column(Text)
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_cip_connection_single_row"),
+        CheckConstraint("status IN ('disconnected', 'connected', 'frozen', 'revoked')",
+                        name="ck_cip_connection_status"),
     )
