@@ -197,14 +197,39 @@ async def test_alert_ip_gets_category_and_severity(sessions):
               ip("185.220.101.2/32", source="alert"),
               ip("185.220.101.3/32", source="soar"),
               ip("185.220.101.4/32", source="manual"))
-    reports, _ = await collect(sessions)
+    reports, positions = await collect(sessions)
     by = {r.value: r for r in reports}
     assert (by[PUBLIC].kind, by[PUBLIC].category, by[PUBLIC].severity) == ("alert", "bruteforce", "critical")
-    assert (by["45.33.32.156/32"].category, by["45.33.32.156/32"].severity) == ("c2", "medium")
-    assert (by["185.220.101.2/32"].category, by["185.220.101.2/32"].severity) == ("other", "high")
+    # spec §7.1: an alert IP leaves only for a high/critical brute force, C2 or exploit
+    assert "45.33.32.156/32" not in by and "185.220.101.2/32" not in by
+    assert positions["ip_block_entries"] == str(await max_seq(sessions, "ip_block_entries"))
     assert (by["185.220.101.3/32"].kind, by["185.220.101.3/32"].severity) == ("automatic", "medium")
     assert (by["185.220.101.4/32"].kind, by["185.220.101.4/32"].severity) == ("analyst", "high")
     assert all(r.count == 1 and r.family is None for r in reports)
+
+
+async def test_alert_ip_sent_only_for_high_bruteforce_c2_exploit(sessions):
+    medium_brute = Alert(title="a", severity="medium", group_id="g", mitre_techniques=["T1110"])
+    high_scan = Alert(title="b", severity="high", group_id="g", mitre_techniques=["T1046"])
+    high_c2 = Alert(title="c", severity="high", group_id="g", mitre_techniques=["T1071.001"])
+    no_techniques = Alert(title="d", severity="critical", group_id="g", mitre_techniques=[])
+    await add(sessions, medium_brute, high_scan, high_c2, no_techniques)
+    await add(sessions, ip("185.220.101.1/32", source="alert", alert_id=medium_brute.id),
+              ip("185.220.101.2/32", source="alert", alert_id=high_scan.id),
+              ip("185.220.101.3/32", source="alert", alert_id=high_c2.id),
+              ip("185.220.101.4/32", source="alert", alert_id=no_techniques.id),
+              ip("185.220.101.5/32", source="alert"))
+    reports, positions = await collect(sessions)
+    assert [(r.value, r.category, r.severity) for r in reports] == [("185.220.101.3/32", "c2", "high")]
+    assert positions["ip_block_entries"] == str(await max_seq(sessions, "ip_block_entries"))
+
+
+async def test_web_alert_rows_are_not_narrowed(sessions):
+    medium = Alert(title="p", severity="medium", group_id="g", mitre_techniques=["T1566"])
+    await add(sessions, medium)
+    await add(sessions, web("a.example.com", source="alert", alert_id=medium.id), web("b.example.com", source="alert"))
+    reports, _ = await collect(sessions)
+    assert values(reports) == {("domain", "a.example.com"), ("domain", "b.example.com")}
 
 
 async def test_same_ip_in_two_groups_is_one_report_with_the_strongest_kind(sessions):

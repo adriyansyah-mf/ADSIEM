@@ -11,7 +11,9 @@ community rows never do. A value is dropped when it is not public (private,
 CGNAT, loopback... addresses, networks wider than /24 or /48, internal domain
 names, URLs carrying an e-mail address or credentials) or when any trust list of
 any group covers it (ioc_whitelist, the web allowlist, ML false positives, a
-hash an analyst allowed). The queries read the value, source, status, times, the
+hash an analyst allowed). An IP blocked from an alert leaves only when that alert
+is high/critical and its techniques make it a brute force, C2 or exploit (spec
+§7.1); one without an alert or techniques stays local. The queries read the value, source, status, times, the
 alert's severity and techniques, labels and sample_url, never reason, reference,
 group_id, added_by, hostname or path, so those cannot end up in a Report.
 
@@ -46,6 +48,10 @@ ALLOWED_SOURCES: dict[str, dict[str, str]] = {
     "malware_hashes": {"analyst": "analyst", "yara": "alert"},
     "malware_sample_sightings": {"known_malware": "alert", "yara_match": "alert", "ml_detection": "automatic"},
 }
+# spec §7.1: an ip_block_entries row of source alert is shared only for a high or
+# critical brute force, C2 or exploit alert (web, hash and sighting rows are not narrowed)
+ALERT_IP_CATEGORIES = frozenset({"bruteforce", "c2", "exploit"})
+ALERT_IP_SEVERITIES = frozenset({"high", "critical"})
 SEQ_SOURCES = ("ip_block_entries", "web_block_entries", "malware_hashes")
 SIGHTINGS = "malware_sample_sightings"
 SEVERITIES = ("low", "medium", "high", "critical")
@@ -285,6 +291,8 @@ def _ip_reports(row, trust: _Trust) -> list[Report]:
     if trust.ip(cidr):
         return []
     category, severity = _alert_fields(kind, row)
+    if kind == "alert" and (category not in ALERT_IP_CATEGORIES or severity not in ALERT_IP_SEVERITIES):
+        return []  # spec §7.1: other alert IPs stay local (no alert or no techniques included)
     return [Report("ip", cidr, kind, category, None, severity, _utc(row.created_at), _utc(row.updated_at))]
 
 
