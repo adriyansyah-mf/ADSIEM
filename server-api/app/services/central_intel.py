@@ -7,6 +7,7 @@ enrollment leaves nothing behind."""
 from __future__ import annotations
 
 import base64
+import ipaddress
 import os
 import uuid
 from datetime import datetime, timezone
@@ -16,10 +17,11 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import CipConnection, CipUploadCursor
+from app.models.models import CipCommunityIoc, CipConnection, CipPendingFeedback, CipUploadCursor, User
 
 CIP_TIMEOUT = 10.0
 CLIENT_PRODUCT = "adsiem"
@@ -153,3 +155,62 @@ async def disconnect(db: AsyncSession) -> None:
     row.counter = 0
     row.status = "disconnected"
     await db.commit()
+
+
+DISMISS_REASONS = ("false_positive", "not_relevant")
+DISMISS_REQUIRED = "Pilih alasan: false_positive atau not_relevant"
+BULK_COMMUNITY_REFUSED = "entri komunitas: hapus satu per satu dengan alasan"
+
+
+def ip_value(cidr: str) -> str:
+    """The value a community IP IOC is keyed by: a single host without its /32 or /128."""
+    try:
+        net = ipaddress.ip_network(cidr, strict=False)
+    except ValueError:
+        return cidr
+    return str(net.network_address) if net.num_addresses == 1 else str(net)
+
+
+def require_dismiss_reason(reason: str | None) -> str:
+    """The verdict a removed community entry needs. 422 when missing or unknown."""
+    if reason not in DISMISS_REASONS:
+        raise HTTPException(status_code=422, detail=DISMISS_REQUIRED)
+    return reason
+
+
+async def community_info(db: AsyncSession, ioc_type: str, values: list[str]) -> dict[str, dict]:
+    """Active community knowledge of these values, one query for the whole list page.
+    others = how many other organisations reported it (own is this installation)."""
+    wanted = list({v for v in values if v})
+    if not wanted:
+        return {}
+    rows = (await db.execute(select(CipCommunityIoc).where(
+        CipCommunityIoc.ioc_type == ioc_type, CipCommunityIoc.value.in_(wanted),
+        CipCommunityIoc.state == "active"))).scalars().all()
+
+    def iso(v):
+        return v.isoformat() if v else None
+    out = {}
+    for r in rows:
+        count = r.org_count or 0
+        out[r.value] = {"org_count": count, "others": max(count - (1 if r.own else 0), 0),
+                        "category": r.category, "family": r.family, "score": r.score,
+                        "last_seen": iso(r.last_seen), "expires_at": iso(r.expires_at)}
+    return out
+
+
+async def dismiss(db: AsyncSession, user, ioc_type: str, value: str, reason: str) -> None:
+    """Record an analyst's permanent verdict on a community IOC (B18) and, for a
+    false positive, queue the feedback. Does not commit: the caller's removal does,
+    so the verdict and the removal land together. Creates a withdrawn row when the
+    feed never recorded the value, so the receiver still sees the dismissal."""
+    actor = user.id if await db.get(User, user.id) is not None else None
+    stmt = pg_insert(CipCommunityIoc).values(
+        ioc_type=ioc_type, value=value, state="withdrawn", own=False,
+        dismissed_reason=reason, dismissed_by=actor, dismissed_at=func.now())
+    await db.execute(stmt.on_conflict_do_update(
+        index_elements=["ioc_type", "value"],
+        set_={"dismissed_reason": reason, "dismissed_by": actor, "dismissed_at": func.now(),
+              "updated_at": func.now()}))
+    if reason == "false_positive":
+        db.add(CipPendingFeedback(ioc_type=ioc_type, value=value, reason="false_positive"))
