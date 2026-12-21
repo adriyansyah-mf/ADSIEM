@@ -33,3 +33,14 @@ def test_canonical_empty_body_and_query():
 def test_cip_error_attrs():
     e = CipError(401, "revoked", "msg")
     assert (e.status, e.code) == (401, "revoked")
+
+
+def test_tls_verify_uses_cip_ca_file_when_set(monkeypatch):
+    from worker import cip_client
+
+    monkeypatch.delenv("CIP_CA_FILE", raising=False)
+    assert cip_client.tls_verify() is True
+    monkeypatch.setenv("CIP_CA_FILE", " /etc/adsiem/cip-ca.pem ")
+    assert cip_client.tls_verify() == "/etc/adsiem/cip-ca.pem"
+    monkeypatch.setenv("CIP_CA_FILE", "  ")
+    assert cip_client.tls_verify() is True

@@ -8,6 +8,7 @@ is the shared test vector.
 import base64
 import hashlib
 import json
+import os
 import time
 
 import httpx
@@ -17,6 +18,14 @@ from sqlalchemy import update
 from worker.models import CipConnection
 
 TIMEOUT = 15.0
+
+
+def tls_verify() -> bool | str:
+    """TLS trust for CIP, same rule as server-api: CIP_CA_FILE (read at call time)
+    names a PEM file to trust for a self-signed or private-CA CIP; unset is
+    standard verification."""
+    ca_file = os.environ.get("CIP_CA_FILE", "").strip()
+    return ca_file if ca_file else True
 
 
 class CipError(Exception):
@@ -80,7 +89,7 @@ async def signed_post(db, path: str, payload: dict, *,
     }
     url = row.cip_url.rstrip("/") + path
     if client is None:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+        async with httpx.AsyncClient(timeout=TIMEOUT, verify=tls_verify()) as c:
             resp = await c.post(url, content=body, headers=headers)
     else:
         resp = await client.post(url, content=body, headers=headers, timeout=TIMEOUT)
