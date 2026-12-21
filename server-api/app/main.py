@@ -825,5 +825,7 @@ from app.api.routes.saved_searches import router as saved_searches_router  # noq
 from app.api.routes.dashboards import router as dashboards_router  # noqa: E402
 app.include_router(saved_searches_router)
 app.include_router(dashboards_router)
+from app.api.routes.central_intel import router as central_intel_router  # noqa: E402
+app.include_router(central_intel_router)
 from app.core.request_context import RequestContextMiddleware  # noqa: E402
 app.add_middleware(RequestContextMiddleware)
