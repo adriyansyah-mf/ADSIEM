@@ -6,14 +6,15 @@ from typing import Annotated, Literal, Optional
 
 import httpx
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
-from app.models.models import CipConnection, User
+from app.models.models import CipCommunityIoc, CipConnection, CipSentIoc, User
 from app.services import central_intel as svc
 from app.services.audit import audit_safe
 
@@ -59,6 +60,9 @@ def _view(row: CipConnection | None) -> dict:
         "last_sync_at": iso(r.last_sync_at) if r else None,
         "last_ok_at": iso(r.last_ok_at) if r else None,
         "last_error": r.last_error if r else None,
+        "sharing_stale": bool(r.sharing_stale) if r else False,
+        "last_upload_ok_at": iso(r.last_upload_ok_at) if r else None,
+        "community_cursor": r.community_cursor if r else 0,
     }
 
 
@@ -96,3 +100,45 @@ async def disconnect(user: Superadmin, db: Annotated[AsyncSession, Depends(get_d
 async def sync_now(_: Superadmin, redis=Depends(get_redis)):
     await redis.set(svc.SYNC_NOW_KEY, "1", ex=600)
     return {"queued": True}
+
+
+def _iso(v):
+    return v.isoformat() if v else None
+
+
+@router.get("/sent")
+async def sent(_: Superadmin, db: Annotated[AsyncSession, Depends(get_db)],
+               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """What this installation sent to Central Intel, newest first (the Dikirim view)."""
+    total = (await db.execute(select(func.count()).select_from(CipSentIoc))).scalar_one()
+    rows = (await db.execute(select(CipSentIoc).order_by(CipSentIoc.sent_at.desc(), CipSentIoc.id.desc())
+                             .limit(limit).offset(offset))).scalars().all()
+    return {"total": total, "items": [
+        {"batch_id": str(r.batch_id), "ioc_type": r.ioc_type, "value": r.value, "kind": r.kind,
+         "category": r.category, "sent_at": _iso(r.sent_at)} for r in rows]}
+
+
+@router.get("/received")
+async def received(_: Superadmin, db: Annotated[AsyncSession, Depends(get_db)],
+                   type: Optional[Literal["ip", "domain", "url", "sha256"]] = None,
+                   state: Optional[Literal["active", "withdrawn"]] = None,
+                   q: str = Query("", max_length=512),
+                   limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """What Central Intel's community sent this installation (the Diterima view)."""
+    query = select(CipCommunityIoc)
+    if type:
+        query = query.where(CipCommunityIoc.ioc_type == type)
+    if state:
+        query = query.where(CipCommunityIoc.state == state)
+    if q.strip():
+        term = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(CipCommunityIoc.value.ilike(f"%{term}%", escape="\\"))
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    rows = (await db.execute(query.order_by(CipCommunityIoc.last_seen.desc().nulls_last(),
+                                            CipCommunityIoc.received_at.desc(), CipCommunityIoc.value)
+                             .limit(limit).offset(offset))).scalars().all()
+    return {"total": total, "items": [
+        {"ioc_type": r.ioc_type, "value": r.value, "state": r.state, "score": r.score,
+         "org_count": r.org_count, "own": r.own, "category": r.category, "family": r.family,
+         "severity": r.severity, "last_seen": _iso(r.last_seen), "expires_at": _iso(r.expires_at),
+         "dismissed_reason": r.dismissed_reason} for r in rows]}

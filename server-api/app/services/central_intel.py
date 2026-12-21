@@ -16,9 +16,11 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import CipConnection
+from app.models.models import CipCommunityIoc, CipConnection, CipPendingFeedback, CipUploadCursor, User
 
 CIP_TIMEOUT = 10.0
 CLIENT_PRODUCT = "adsiem"
@@ -49,9 +51,18 @@ def _checked_url(url: str) -> str:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def tls_verify() -> bool | str:
+    """TLS trust for CIP. CIP_CA_FILE (read at call time) points at a PEM file
+    that is trusted in addition to the default store; use it for CIP servers
+    with a self-signed or private-CA certificate. Unset: standard verification."""
+    ca_file = os.environ.get("CIP_CA_FILE", "").strip()
+    return ca_file if ca_file else True
+
+
 async def _post(base: str, path: str, payload: dict, transport: httpx.AsyncBaseTransport | None) -> dict:
     try:
-        async with httpx.AsyncClient(transport=transport, timeout=CIP_TIMEOUT, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=transport, timeout=CIP_TIMEOUT, follow_redirects=False,
+                                     verify=tls_verify()) as client:
             resp = await client.post(base + path, json=payload)
     except httpx.HTTPError as exc:
         reason = str(exc) or type(exc).__name__
@@ -123,6 +134,10 @@ async def enroll(db: AsyncSession, user, cip_url: str, token: str, consent_versi
     row.last_sync_at = None
     row.last_ok_at = None
     row.last_error = None
+    # a new identity starts the IOC streams over (upload cursors and community cursor)
+    row.community_cursor = 0
+    row.sharing_stale = False
+    await db.execute(delete(CipUploadCursor))
     await db.commit()
     return row
 
@@ -139,3 +154,62 @@ async def disconnect(db: AsyncSession) -> None:
     row.counter = 0
     row.status = "disconnected"
     await db.commit()
+
+
+DISMISS_REASONS = ("false_positive", "not_relevant")
+DISMISS_REQUIRED = "Pilih alasan: false_positive atau not_relevant"
+NOT_SUPERADMIN = "Hanya superadmin yang dapat menolak entri komunitas"
+BULK_COMMUNITY_REFUSED = "entri komunitas: hapus satu per satu dengan alasan"
+
+
+def require_dismiss_reason(reason: str | None) -> str:
+    """The verdict a removed community entry needs. 422 when missing or unknown."""
+    if reason not in DISMISS_REASONS:
+        raise HTTPException(status_code=422, detail=DISMISS_REQUIRED)
+    return reason
+
+
+async def community_info(db: AsyncSession, ioc_type: str, values: list[str]) -> dict[str, dict]:
+    """Active community knowledge of these values, one query for the whole list page.
+    others = how many other organisations reported it (own is this installation)."""
+    wanted = list({v for v in values if v})
+    if not wanted:
+        return {}
+    rows = (await db.execute(select(CipCommunityIoc).where(
+        CipCommunityIoc.ioc_type == ioc_type, CipCommunityIoc.value.in_(wanted),
+        CipCommunityIoc.state == "active"))).scalars().all()
+
+    def iso(v):
+        return v.isoformat() if v else None
+    out = {}
+    for r in rows:
+        count = r.org_count or 0
+        out[r.value] = {"org_count": count, "others": max(count - (1 if r.own else 0), 0),
+                        "category": r.category, "family": r.family, "score": r.score,
+                        "last_seen": iso(r.last_seen), "expires_at": iso(r.expires_at)}
+    return out
+
+
+async def dismiss(db: AsyncSession, user, ioc_type: str, value: str, reason: str) -> bool:
+    """Record an analyst's permanent verdict on a community IOC (B18) and, for a
+    false positive, queue the feedback. Does not commit: the caller's removal does,
+    so the verdict and the removal land together. Creates a withdrawn row when the
+    feed never recorded the value, so the receiver still sees the dismissal.
+
+    The first verdict stands: a value already dismissed is left alone (no change,
+    no second feedback) and False is returned. The caller takes the seq advisory
+    lock first, the order the receiver uses."""
+    # a caller may have no users row (the audit log still names them); the FK would fail
+    actor = user.id if await db.get(User, user.id) is not None else None
+    stmt = pg_insert(CipCommunityIoc).values(
+        ioc_type=ioc_type, value=value, state="withdrawn", own=False,
+        dismissed_reason=reason, dismissed_by=actor, dismissed_at=func.now())
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["ioc_type", "value"],
+        set_={"dismissed_reason": reason, "dismissed_by": actor, "dismissed_at": func.now(),
+              "updated_at": func.now()},
+        where=CipCommunityIoc.dismissed_reason.is_(None)).returning(CipCommunityIoc.value)
+    recorded = (await db.execute(stmt)).first() is not None
+    if recorded and reason == "false_positive":
+        db.add(CipPendingFeedback(ioc_type=ioc_type, value=value, reason="false_positive"))
+    return recorded

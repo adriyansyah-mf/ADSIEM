@@ -208,6 +208,16 @@ async def _seed_settings() -> None:
             scan.description = VULN_SCAN_HOURS_DESC
         await db.commit()
 
+async def _migrate_cip_columns() -> None:
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        await conn.execute(text("""
+            ALTER TABLE cip_connection
+            ADD COLUMN IF NOT EXISTS community_cursor BIGINT NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS sharing_stale BOOLEAN NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS last_upload_ok_at TIMESTAMPTZ
+        """))
+
 async def _migrate_ueba_columns() -> None:
     from sqlalchemy import text
     async with engine.begin() as conn:
@@ -711,6 +721,7 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(Base.metadata.create_all)
         await _seed_settings()
         await _migrate_ueba_columns()
+        await _migrate_cip_columns()
         await _migrate_alerts_columns()
         from app.services.soar_schema import migrate_soar
         await migrate_soar()

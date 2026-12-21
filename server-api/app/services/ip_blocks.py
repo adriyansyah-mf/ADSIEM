@@ -18,7 +18,8 @@ from worker.ip_iocs import ALL_GROUPS, IP_BLOCK_SEQ_LOCK, IPError, normalize, tr
 
 SYNC_PAGE = 5000
 CACHE_SECONDS = 30.0
-_SOURCE_RANK = {"manual": 0, "soar": 1, "alert": 2}
+# lower wins; community data from Central Intel (worker/cip_community.py) last
+_SOURCE_RANK = {"manual": 0, "soar": 1, "alert": 2, "feed": 3, "community": 4}
 
 _version_cache: dict[str, tuple[float, str]] = {}
 
@@ -125,7 +126,8 @@ async def agent_version(db, agent: Agent) -> str:
 
 
 async def _active(db, groups: list[str], cidrs: list[str] | None) -> dict[str, IPBlockEntry]:
-    """Per CIDR, the active unexpired entry to report: manual over soar over alert over feeds, newest first."""
+    """Per CIDR, the active unexpired entry to report: manual over soar over alert over feeds
+    over community, newest first."""
     query = select(IPBlockEntry).where(
         IPBlockEntry.group_id.in_(groups), IPBlockEntry.status == "active",
         or_(IPBlockEntry.expires_at.is_(None), IPBlockEntry.expires_at > func.now()))

@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { CanvasHeader, CanvasPage, Chip, type Tone } from '@/components/canvas/Canvas'
 import { QueryState } from '@/components/Workspace'
 import { WorkspaceDialog } from '@/components/WorkspaceDialog'
+import { ago, categoryLabel } from '@/lib/community'
 
 interface Connection {
   status: 'disconnected' | 'connected' | 'frozen' | 'revoked'
@@ -15,6 +16,9 @@ interface Connection {
   last_sync_at: string | null
   last_ok_at: string | null
   last_error: string | null
+  sharing_stale?: boolean
+  community_cursor?: number
+  last_upload_ok_at?: string | null
 }
 interface Consent { version: number; text: string; org_name: string }
 
@@ -32,13 +36,74 @@ function errorText(e: unknown): string {
   return 'Permintaan gagal. Periksa URL dan token, lalu coba lagi.'
 }
 
-function ago(iso: string | null): string {
-  if (!iso) return 'belum pernah'
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
-  if (s < 60) return 'baru saja'
-  if (s < 3600) return `${Math.floor(s / 60)} menit lalu`
-  if (s < 86400) return `${Math.floor(s / 3600)} jam lalu`
-  return `${Math.floor(s / 86400)} hari lalu`
+const PAGE = 50
+type Tab = 'status' | 'sent' | 'received'
+interface SentItem { batch_id: string; ioc_type: string; value: string; kind: string; category: string | null; sent_at: string }
+interface ReceivedItem {
+  ioc_type: string; value: string; state: 'active' | 'withdrawn'; score: number | null; org_count: number | null
+  category: string | null; family: string | null; expires_at: string | null; dismissed_reason: string | null
+}
+const DISMISSED: Record<string, string> = { false_positive: 'False positive', not_relevant: 'Tidak relevan' }
+
+function IocTable<T>({ path, columns, row, empty }: {
+  readonly path: string
+  readonly columns: readonly string[]
+  readonly row: (item: T) => { key: string; cells: ReactNode[] }
+  readonly empty: string
+}) {
+  const [offset, setOffset] = useState(0)
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['central-intel', path, offset],
+    queryFn: async () => (await api.get<{ total: number; items: T[] }>(path, { params: { limit: PAGE, offset } })).data,
+    placeholderData: keepPreviousData,
+  })
+  if (isLoading) return <QueryState kind="loading" title="Memuat…" />
+  if (isError || !data) return <QueryState kind="error" title="Daftar tidak dapat dimuat" />
+  return (
+    <div className="cv-stack" style={{ gap: 8 }}>
+      <div className="cv-tablewrap">
+        <table className="cv-table">
+          <thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead>
+          <tbody>
+            {data.items.length === 0 && <tr><td colSpan={columns.length} className="cv-muted" style={{ textAlign: 'center' }}>{empty}</td></tr>}
+            {data.items.map(item => {
+              const r = row(item)
+              return <tr key={r.key}>{r.cells.map((c, i) => <td key={columns[i]}>{c}</td>)}</tr>
+            })}
+          </tbody>
+        </table>
+      </div>
+      {data.total > PAGE && (
+        <div className="cv-row cv-small">
+          <button className="cv-btn cv-btn--sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Sebelumnya</button>
+          <span>{offset + 1}-{Math.min(offset + PAGE, data.total)} dari {data.total}</span>
+          <button className="cv-btn cv-btn--sm" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Berikutnya</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SentTab() {
+  return (
+    <IocTable<SentItem> path="/api/central-intel/sent" empty="Belum ada IOC yang dikirim."
+      columns={['Tipe', 'Nilai', 'Jenis', 'Kategori', 'Batch', 'Waktu']}
+      row={i => ({ key: `${i.batch_id}${i.ioc_type}${i.value}`, cells: [
+        i.ioc_type, <span className="cv-mono">{i.value}</span>, i.kind, i.category ?? '—',
+        <span className="cv-mono" title={i.batch_id}>{i.batch_id.slice(0, 8)}…</span>, ago(i.sent_at)] })} />
+  )
+}
+
+function ReceivedTab() {
+  return (
+    <IocTable<ReceivedItem> path="/api/central-intel/received" empty="Belum ada IOC komunitas yang diterima."
+      columns={['Tipe', 'Nilai', 'Status', 'Skor', 'Org', 'Kategori/Family', 'Kedaluwarsa', 'Diabaikan']}
+      row={i => ({ key: `${i.ioc_type}${i.value}`, cells: [
+        i.ioc_type, <span className="cv-mono">{i.value}</span>, i.state === 'active' ? 'Aktif' : 'Ditarik',
+        i.score ?? '—', i.org_count ?? '—', categoryLabel(i.category) || i.family || '—',
+        i.expires_at ? new Date(i.expires_at).toLocaleDateString() : '—',
+        i.dismissed_reason ? (DISMISSED[i.dismissed_reason] ?? i.dismissed_reason) : '—'] })} />
+  )
 }
 
 /** Short form of an identifier; the full value is in the tooltip. */
@@ -119,6 +184,7 @@ export default function CentralIntelPage() {
     queryFn: async () => (await api.get<Connection>('/api/central-intel')).data,
     refetchInterval: 30_000,
   })
+  const [tab, setTab] = useState<Tab>('status')
   const [enrolling, setEnrolling] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -143,8 +209,23 @@ export default function CentralIntelPage() {
         actions={status && <Chip tone={status.tone}>{status.label}</Chip>} />
       {isLoading && <QueryState kind="loading" title="Memuat status Central Intel…" />}
       {isError && <QueryState kind="error" title="Status Central Intel tidak dapat dimuat" description="Hanya superadmin yang dapat membuka halaman ini." />}
-      {data && !connected && <EnrollForm initialUrl="" onDone={() => setNotice(null)} />}
-      {data && connected && (
+      {/* the tabs stay after a disconnect or revoke: §10 lets an admin audit everything that ever left or arrived */}
+      {data && (
+        <div className="cv-seg self-start" style={{ marginBottom: 12 }}>
+          {([['status', 'Status'], ['sent', 'Dikirim'], ['received', 'Diterima']] as const).map(([key, label]) => (
+            <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>
+          ))}
+        </div>
+      )}
+      {data && connected && data.sharing_stale && (
+        <div role="alert" style={{ border: '1px solid rgba(234,179,8,0.5)', background: 'rgba(234,179,8,0.1)', padding: 12, borderRadius: 6, marginBottom: 12 }}>
+          Daftar komunitas dihentikan: belum ada unggahan IOC yang berhasil dalam 7 hari. Rules dan update tetap berjalan.
+        </div>
+      )}
+      {data && !connected && tab === 'status' && <EnrollForm initialUrl="" onDone={() => setNotice(null)} />}
+      {data && tab === 'sent' && <SentTab />}
+      {data && tab === 'received' && <ReceivedTab />}
+      {data && connected && tab === 'status' && (
         <section className="cv-card cv-stack" style={{ padding: 16, gap: 12, maxWidth: 760 }} aria-label="Koneksi Central Intel">
           {broken && (
             <div role="alert" style={{ border: '1px solid rgba(239,68,68,0.5)', background: 'rgba(239,68,68,0.1)', color: '#f87171', padding: 12, borderRadius: 6 }}>

@@ -17,7 +17,7 @@ ALL_GROUPS = "*"
 # Broader networks would cut off whole providers; an IoC is a host or a small range.
 MIN_PREFIX_V4 = 16
 MIN_PREFIX_V6 = 48
-SOURCES = ("manual", "soar", "alert", "feed")
+SOURCES = ("manual", "soar", "alert", "feed", "community")
 
 # Shared by SOAR (and any automatic source): revives a removed entry and only
 # ever extends an expiry, so an automatic re-block never shortens a manual one.

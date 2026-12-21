@@ -148,3 +148,52 @@ def test_non_json_error_body(env):
     with pytest.raises(CipError) as ei:
         _post(handler, {})
     assert ei.value.status == 502 and ei.value.code == "unknown"
+
+
+def test_get_sends_exact_query_and_empty_body_hash(env):
+    import httpx
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from worker.cip_client import canonical, signed_request
+    from worker.database import AsyncSessionLocal
+    seen = {}
+
+    def handler(req: httpx.Request):
+        seen["req"] = req
+        return httpx.Response(200, json={})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            async with AsyncSessionLocal() as db:
+                return await signed_request(db, "GET", "/api/v1/sync/community?cursor=42", client=client)
+    _run(go())
+    req = seen["req"]
+    assert req.method == "GET"
+    assert req.url.raw_path == b"/api/v1/sync/community?cursor=42"
+    assert req.content == b""
+    c = canonical("GET", "/api/v1/sync/community?cursor=42", int(req.headers["x-cip-timestamp"]),
+                  int(req.headers["x-cip-counter"]), b"")
+    assert c.endswith(hashlib.sha256(b"").hexdigest())
+    Ed25519PrivateKey.from_private_bytes(SEED).public_key().verify(
+        base64.b64decode(req.headers["x-cip-signature"]), c.encode())
+
+
+def test_default_client_uses_tls_verify(env, monkeypatch):
+    import httpx
+
+    from worker.cip_client import signed_request
+    from worker.database import AsyncSessionLocal
+    monkeypatch.setenv("CIP_CA_FILE", "/etc/adsiem/cip-ca.pem")
+    real = httpx.AsyncClient
+    made = {}
+
+    def factory(*a, **kw):
+        made.update(kw)
+        return real(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            return await signed_request(db, "GET", "/api/v1/sync/community?cursor=1")
+    _run(go())
+    assert made["verify"] == "/etc/adsiem/cip-ca.pem"

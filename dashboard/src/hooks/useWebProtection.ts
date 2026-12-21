@@ -1,17 +1,19 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
+import type { CommunityInfo } from '@/lib/community'
 
 export interface WebBlock {
   id: string
   domain: string
   group_id: string
-  source: 'manual' | 'alert' | 'urlhaus' | 'phishtank'
+  source: 'manual' | 'alert' | 'urlhaus' | 'phishtank' | 'community'
   status: 'active' | 'pending' | 'removed' | 'suppressed'  // pending: AI-proposed, waits for approval
   reason: string
   sample_url: string | null
   alert_id: string | null
   created_at: string | null
   expires_at: string | null
+  community?: CommunityInfo | null
 }
 
 export interface AllowRule {
@@ -98,7 +100,8 @@ export function useApproveWeb() {
 export function useUnblockWeb() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api.delete(`/api/web-blocks/${id}`).then(r => r.data as { status: string }),
+    mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
+      api.delete(`/api/web-blocks/${id}`, reason ? { params: { reason } } : undefined).then(r => r.data as { status: string }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: KEY }); qc.invalidateQueries({ queryKey: ['iocs'] }) },
   })
 }

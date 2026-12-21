@@ -17,7 +17,7 @@ from app.core.deps import get_agent, get_scoped_group, require_permission
 from app.core.llm_gateway import get_setting
 from app.core.redis_client import get_redis
 from app.models.models import Agent, User, WebAllowRule, WebBlockEntry, WebBlockPolicy
-from app.services import retro_hunts, web_blocks, web_page
+from app.services import central_intel, retro_hunts, web_blocks, web_page
 from app.services.audit import audit_log
 from worker.web_domains import DomainError, normalize
 
@@ -139,7 +139,8 @@ async def list_blocks(
         query = query.where(WebBlockEntry.status == status)
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     rows = (await db.execute(query.order_by(WebBlockEntry.updated_at.desc()).offset(offset).limit(limit))).scalars().all()
-    return {"total": total, "items": [_block_out(r) for r in rows]}
+    info = await central_intel.community_info(db, "domain", [r.domain for r in rows])
+    return {"total": total, "items": [{**_block_out(r), "community": info.get(r.domain)} for r in rows]}
 
 
 async def _block_one(db: AsyncSession, user: User, target: str, value: str, reason: str,
@@ -150,11 +151,29 @@ async def _block_one(db: AsyncSession, user: User, target: str, value: str, reas
     return row
 
 
-async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry_id: UUID) -> dict:
+async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry_id: UUID,
+                       reason: Optional[str] = None, bulk: bool = False) -> dict:
     await web_blocks.lock_seq_writes(db)
     row = await db.get(WebBlockEntry, entry_id)
     if row is None or (group is not None and row.group_id not in (group, web_blocks.FEED_GROUP)):
         raise HTTPException(status_code=404, detail="Block not found")
+    # a verdict is installation-wide and goes to Central Intel: superadmin only. A scoped user
+    # keeps the old behaviour (a per-group allowlist) with no dismissal and no feedback.
+    if row.source == web_blocks.COMMUNITY_SOURCE and group is None:
+        if bulk:
+            raise HTTPException(status_code=422, detail=central_intel.BULK_COMMUNITY_REFUSED)
+        central_intel.require_dismiss_reason(reason)
+        # staged in this session: the removal's commit writes it with the verdict
+        recorded = await central_intel.dismiss(db, user, "domain", row.domain, reason)
+        result = await _remove_entry(db, user, group, row)
+        if recorded:
+            await audit_log(db, user.id, "central_intel.dismiss", "central_intel", None,
+                            {"ioc_type": "domain", "value": row.domain, "reason": reason})
+        return result
+    return await _remove_entry(db, user, group, row)
+
+
+async def _remove_entry(db: AsyncSession, user: User, group: Optional[str], row: WebBlockEntry) -> dict:
     if row.group_id == web_blocks.FEED_GROUP and group is not None:
         # a feed entry is shared: allowlist it for this group so the next feed sync cannot re-block it
         exists = (await db.execute(select(WebAllowRule).where(
@@ -193,8 +212,10 @@ async def add_block(body: BlockIn, db: AsyncSession = Depends(get_db), user: Use
 
 @router.delete("/api/web-blocks/{entry_id}")
 async def remove_block(entry_id: UUID, db: AsyncSession = Depends(get_db), user: User = Manage,
-                       group: Optional[str] = Depends(get_scoped_group)):
-    return await _unblock_one(db, user, group, entry_id)
+                       group: Optional[str] = Depends(get_scoped_group),
+                       reason: Optional[str] = Query(None, max_length=32)):
+    """A community entry (Central Intel) needs reason=false_positive|not_relevant."""
+    return await _unblock_one(db, user, group, entry_id, reason)
 
 
 @router.post("/api/web-blocks/{entry_id}/approve")
@@ -228,7 +249,7 @@ async def bulk_blocks(body: BulkIn, db: AsyncSession = Depends(get_db), user: Us
     else:
         for entry_id in body.ids:
             try:
-                await _unblock_one(db, user, group, entry_id)
+                await _unblock_one(db, user, group, entry_id, bulk=True)
                 done += 1
             except HTTPException as exc:
                 errors.append({"value": str(entry_id), "detail": str(exc.detail)})

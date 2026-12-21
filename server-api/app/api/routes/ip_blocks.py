@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_agent, get_scoped_group, require_permission
 from app.models.models import Agent, IPBlockEntry, User
-from app.services import ip_blocks, retro_hunts
+from app.services import central_intel, ip_blocks, retro_hunts
 from app.services.audit import audit_log
 from worker.ip_iocs import ALL_GROUPS
 
@@ -109,7 +109,9 @@ async def list_blocks(
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     rows = (await db.execute(query.order_by(IPBlockEntry.updated_at.desc()).offset(offset).limit(limit))).scalars().all()
     mode = await ip_blocks.mode_for(db, group or "default")
-    return {"total": total, "mode": mode, "items": [_out(r) for r in rows]}
+    info = await central_intel.community_info(db, "ip", [r.cidr for r in rows])
+    items = [{**_out(r), "community": info.get(r.cidr)} for r in rows]
+    return {"total": total, "mode": mode, "items": items}
 
 
 async def _block_one(db: AsyncSession, user: User, target: str, value: str, reason: str,
@@ -122,13 +124,29 @@ async def _block_one(db: AsyncSession, user: User, target: str, value: str, reas
     return row
 
 
-async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry_id: UUID) -> dict:
+async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry_id: UUID,
+                       reason: Optional[str] = None, bulk: bool = False) -> dict:
     row = await db.get(IPBlockEntry, entry_id)
     if row is None or (group is not None and row.group_id != group):
         # an entry for every group ("*") is a superadmin's to remove
         raise HTTPException(status_code=404, detail="Block not found")
+    # a verdict on a community entry is installation-wide: superadmin only (a scoped user never reaches a "*" row)
+    community = row.source == "community" and group is None
+    recorded = False
+    if community and row.status == "removed":
+        return {"status": "removed"}  # already gone: no reason, verdict, feedback or second audit entry
+    if community:
+        if bulk:
+            raise HTTPException(status_code=422, detail=central_intel.BULK_COMMUNITY_REFUSED)
+        central_intel.require_dismiss_reason(reason)
+        await ip_blocks.lock_seq_writes(db)  # before the cip_community_iocs row lock, as the receiver does
+        # staged in this session: the removal's commit writes it with the verdict
+        recorded = await central_intel.dismiss(db, user, "ip", row.cidr, reason)
     if row.status != "removed":
         await ip_blocks.remove(db, row)
+    if recorded:
+        await audit_log(db, user.id, "central_intel.dismiss", "central_intel", None,
+                        {"ioc_type": "ip", "value": row.cidr, "reason": reason})
     await audit_log(db, user.id, "ip_block.remove", "ip_block", str(row.id), {"cidr": row.cidr})
     return {"status": "removed"}
 
@@ -142,8 +160,10 @@ async def add_block(body: BlockIn, db: AsyncSession = Depends(get_db), user: Use
 
 @router.delete("/api/ip-blocks/{entry_id}")
 async def remove_block(entry_id: UUID, db: AsyncSession = Depends(get_db), user: User = Manage,
-                       group: Optional[str] = Depends(get_scoped_group)):
-    return await _unblock_one(db, user, group, entry_id)
+                       group: Optional[str] = Depends(get_scoped_group),
+                       reason: Optional[str] = Query(None, max_length=32)):
+    """A community entry (Central Intel) needs reason=false_positive|not_relevant."""
+    return await _unblock_one(db, user, group, entry_id, reason)
 
 
 @router.post("/api/ip-blocks/bulk")
@@ -162,7 +182,7 @@ async def bulk_blocks(body: BulkIn, db: AsyncSession = Depends(get_db), user: Us
     else:
         for entry_id in body.ids:
             try:
-                await _unblock_one(db, user, group, entry_id)
+                await _unblock_one(db, user, group, entry_id, bulk=True)
                 done += 1
             except HTTPException as exc:
                 errors.append({"value": str(entry_id), "detail": str(exc.detail)})

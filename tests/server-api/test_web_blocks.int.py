@@ -338,3 +338,44 @@ async def test_delta_waits_for_an_uncommitted_seq_writer(env):
         await writer.commit()
         out = await asyncio.wait_for(task, 5)
     assert "late.example" in {c["domain"] for c in out["changes"]}
+
+
+async def test_community_domain_reaches_group_without_feeds(env):
+    await set_policy(env, "blue", enabled=True, feed_enabled=False)
+    await add(env, "community.example", group="*", source="community", reason="Central Intel: c2 · 3 org")
+    await add(env, "feed.example", group="*", source="urlhaus")
+    out = await sync(env)
+    assert apply(set(), out) == {"community.example"}
+    assert [c["source"] for c in out["changes"]] == ["community"]
+    async with env.sessions() as db:
+        agent = await db.get(wb.Agent, env.agents["blue"])
+        assert await wb.agent_version(db, agent) == out["version"]
+        assert await wb.blocked_domains(db, "blue", ["community.example", "feed.example"]) == {"community.example"}
+        db.add(WebAllowRule(group_id="blue", domain="community.example"))
+        await wb.mark_rules_changed(db, "blue")
+        await db.commit()
+    out2 = await sync(env, out["seq"])
+    assert out2["reset"] is True and apply(set(), out2) == set()  # the group's allowlist still wins
+    await set_policy(env, "blue", enabled=False)
+    assert (await sync(env))["changes"] == []
+
+
+async def test_feed_star_rows_still_need_feed_enabled(env):
+    await set_policy(env, "blue", enabled=True, feed_enabled=False)
+    await add(env, "feed.example", group="*", source="urlhaus")
+    await add(env, "manual-star.example", group="*", source="manual")
+    out = await sync(env)
+    assert apply(set(), out) == set()
+    async with env.sessions() as db:
+        assert await wb.blocked_domains(db, "blue", ["feed.example", "manual-star.example"]) == set()
+    await set_policy(env, "blue", feed_enabled=True)
+    out2 = await sync(env, out["seq"])
+    assert apply(set(), out2) == {"feed.example", "manual-star.example"}
+
+
+async def test_local_entry_wins_over_community(env):
+    await set_policy(env, "blue", enabled=True, feed_enabled=True)
+    await add(env, "dup.example", group="*", source="urlhaus", reason="feed")
+    await add(env, "dup.example", group="*", source="community", reason="Central Intel: c2 · 3 org")  # newer
+    out = await sync(env)
+    assert [(c["domain"], c["source"]) for c in out["changes"]] == [("dup.example", "urlhaus")]
