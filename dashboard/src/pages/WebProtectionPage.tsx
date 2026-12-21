@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Loader2, Plus, Trash2 } from 'lucide-react'
 import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
+import { CommunityBadge } from '@/components/CommunityBadge'
+import { CommunityDismissDialog } from '@/components/CommunityDismissDialog'
 import { useAuthStore } from '@/stores/auth'
 import {
-  BLOCK_PAGE, type BlockFilter, type WebPolicy, apiError, useAddAllowRule, useAgentWebHealth, useAllowlist, useBlockWeb,
+  BLOCK_PAGE, type BlockFilter, type WebBlock, type WebPolicy, apiError, useAddAllowRule, useAgentWebHealth, useAllowlist, useBlockWeb,
   useApproveWeb, useDeleteAllowRule, usePreviewPage, useSaveWebPolicy, useSyncFeed, useUnblockWeb, useUpdateAllowRule, useWebBlocks, useWebFeeds, useWebPolicy,
 } from '@/hooks/useWebProtection'
 
 type Tab = 'blocklist' | 'allowlist' | 'page' | 'feeds' | 'agents'
-const SOURCE_LABEL: Record<string, string> = { manual: 'Manual', alert: 'Alert', urlhaus: 'URLhaus', phishtank: 'PhishTank' }
+const SOURCE_LABEL: Record<string, string> = { manual: 'Manual', alert: 'Alert', urlhaus: 'URLhaus', phishtank: 'PhishTank', community: 'Community' }
 const input = 'bg-muted border border-border rounded px-2 py-1.5 text-sm'
 const button = 'text-xs px-2 py-1 rounded border border-border hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed'
 
@@ -89,6 +91,7 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
   const { data, isLoading, isError } = useWebBlocks(filter)
   const block = useBlockWeb()
   const unblock = useUnblockWeb()
+  const [dismissing, setDismissing] = useState<WebBlock | null>(null)
   const approve = useApproveWeb()
   const update = (patch: Partial<BlockFilter>) => setFilter(f => ({ ...f, offset: 0, ...patch }))
   const submit = () => block.mutate({ value: value.trim(), reason: reason.trim(), ...(superadmin ? { group_id: group } : {}) }, { onSuccess: () => { setValue(''); setReason('') } })
@@ -150,19 +153,19 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
                     <td className="font-mono break-all">{b.domain}
                       {b.group_id === '*' && <span className="ml-1 cv-muted">(all groups)</span>}</td>
                     {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
-                    <td>{SOURCE_LABEL[b.source] ?? b.source}</td>
+                    <td>{b.source === 'community' ? <CommunityBadge info={b.community} /> : (SOURCE_LABEL[b.source] ?? b.source)}</td>
                     <td className="cv-muted">{b.reason || '—'}</td>
                     <td className="cv-muted">{b.expires_at ? new Date(b.expires_at).toLocaleString() : 'never'}</td>
                     <td className="is-num">
                       {b.status === 'active' && (
-                        <button className={button} disabled={unblock.isPending} onClick={() => unblock.mutate(b.id)}>
-                          {b.group_id === '*' ? 'Allow for my group' : 'Unblock'}
+                        <button className={button} disabled={unblock.isPending} onClick={() => b.source === 'community' && superadmin ? setDismissing(b) : unblock.mutate({ id: b.id })}>
+                          {b.group_id === '*' && !(b.source === 'community' && superadmin) ? 'Allow for my group' : 'Unblock'}
                         </button>
                       )}
                       {b.status === 'pending' && (
                         <span className="inline-flex gap-1">
                           <button className={button} disabled={approve.isPending} onClick={() => approve.mutate(b.id)}>Approve</button>
-                          <button className={button} disabled={unblock.isPending} onClick={() => unblock.mutate(b.id)}>Reject</button>
+                          <button className={button} disabled={unblock.isPending} onClick={() => unblock.mutate({ id: b.id })}>Reject</button>
                         </span>
                       )}
                     </td>
@@ -178,7 +181,12 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
           matches are blocked at once.
         </p>
       )}
-      {unblock.isError && <p className="text-xs text-destructive">{apiError(unblock.error, 'Could not unblock.')}</p>}
+      {dismissing && (
+        <CommunityDismissDialog busy={unblock.isPending} error={unblock.isError ? apiError(unblock.error, 'Could not unblock.') : null}
+          onClose={() => { setDismissing(null); unblock.reset() }}
+          onConfirm={reason => unblock.mutate({ id: dismissing.id, reason }, { onSuccess: () => setDismissing(null) })} />
+      )}
+      {unblock.isError && !dismissing && <p className="text-xs text-destructive">{apiError(unblock.error, 'Could not unblock.')}</p>}
       {approve.isError && <p className="text-xs text-destructive">{apiError(approve.error, 'Could not approve.')}</p>}
       {data && data.total > BLOCK_PAGE && (
         <div className="flex items-center gap-2 text-xs">
@@ -303,7 +311,7 @@ function BlockPageEditor({ group }: { group: string }) {
   )
 }
 
-const FEED_LABEL: Record<string, string> = { urlhaus: 'URLhaus', phishtank: 'PhishTank' }
+const FEED_LABEL: Record<string, string> = { urlhaus: 'URLhaus', phishtank: 'PhishTank', community: 'Community' }
 const FEED_STATUS: Record<string, string> = {
   ok: 'OK', error: 'Error', missing_key: 'Key missing', removal_guard: 'Paused (removal guard)', never_run: 'Never run',
 }

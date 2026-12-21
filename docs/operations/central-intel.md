@@ -1,6 +1,6 @@
 # Central Intel
 
-Central Intel Platform (CIP) is an optional service that ADSIEM can connect to. This page covers the connection only; ADSIEM works fully without it.
+Central Intel Platform (CIP) is an optional service that ADSIEM can connect to. This page covers the connection and IOC sharing; ADSIEM works fully without it.
 
 ## Purpose
 
@@ -27,6 +27,27 @@ Only a superadmin can open **Settings -> Central Intel** (`/settings/central-int
 | Dicabut (`revoked`) | The installation or its organization was revoked in CIP. | Ask the CIP administrator; use **Enroll ulang** with a new token if the organization is restored. |
 
 A network error or an unreachable CIP does not change the status. It only appears in "Error terakhir" and the next sync retries.
+
+## Berbagi IOC
+
+After you connect, ADSIEM shares indicators of compromise (IOCs) with the other organizations in CIP and receives a community list in return.
+
+**What is sent.** Public IP addresses and networks (no wider than /24 or /48), domains, URLs and SHA-256 hashes that your analysts, SOAR playbooks or confirmed alerts added to the IP blocklist, web protection list or malware hash list. An IP blocked from an alert is sent only when that alert is high or critical and its techniques make it a brute force, C2 or exploit. A URL is sent as scheme, host and path only; its query and fragment never leave. Each report carries a kind and a category, never a reason.
+
+**What is not sent.** Hostnames, group names, usernames, file paths, log content, case or alert details, the reason or reference you typed, and who added the entry. Private, loopback, link-local and internal addresses and names are dropped. Entries from feeds or from the community itself are never sent back. A value covered by any allowlist, whitelist or false-positive list of any group is not sent. What was sent is listed in **Dikirim** and nothing else leaves.
+
+**Give-to-get, 7 days.** The community list is only kept while your installation also contributes. If no IOC upload succeeded in the last 7 days, ADSIEM shows the banner "Daftar komunitas dihentikan: belum ada unggahan IOC yang berhasil dalam 7 hari. Rules dan update tetap berjalan." Rules and updates keep working; the community entries stop being applied until an upload succeeds again (check the connection and **Error terakhir**).
+
+**Tabs.** **Status** shows the connection. **Dikirim** lists what this installation sent (Tipe, Nilai, Jenis, Kategori, Batch, Waktu). **Diterima** lists what the community sent (Tipe, Nilai, Status, Skor, Org, Kategori/Family, Kedaluwarsa, Diabaikan), including entries you dismissed.
+
+**Community badge.** Received IPs, domains and hashes are merged into the IP blocklist, Web protection and Malware hashes with source **Community**. A row shows a badge such as `Community · 3 org · brute force · terakhir 2 jam lalu`: how many other organizations reported it, the category (brute force, C2, exploit, phishing, malware, scanning or lainnya) and when it was last seen. `Community · dilaporkan oleh Anda` means only your own report backs the entry. The source filter on each page can show only Community rows. Community URLs are shown for information only; agents do not block them.
+
+**Removing a community entry.** Only a superadmin can remove a community entry, because the decision applies to the whole installation and is permanent: the entry is not brought back. Removing it (or marking a community hash **Not malware**) opens **Hapus entri komunitas** and asks for a reason:
+
+- **False positive**: the indicator is wrong (for example a legitimate service). The verdict is sent to CIP as feedback so other organizations can review it.
+- **Tidak relevan untuk kami**: the indicator is real but not useful for you. It stays local; nothing is sent to CIP.
+
+**Hapus** stays disabled until a reason is chosen. Community entries cannot be removed in bulk; remove them one by one. A user limited to a group who removes a community domain on Web protection only allowlists it for their own group, with no reason and no feedback. A user limited to a group does not see the all-groups community IPs, and cannot mark a community hash as not malware.
 
 ## Network
 

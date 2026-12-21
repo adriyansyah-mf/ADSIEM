@@ -136,3 +136,12 @@ def test_connected_status_chip_shows_terhubung(page, central):
     state["connection"] = dict(CONNECTED)
     page.goto(BASE_URL + "/settings/central-intel")
     expect(page.get_by_text("Terhubung", exact=True)).to_be_visible(timeout=15000)
+
+
+def test_connected_page_has_status_sent_received_tabs(page, central):
+    state, expect = central
+    state["connection"] = dict(CONNECTED)
+    page.goto(BASE_URL + "/settings/central-intel")
+    for name in ("Status", "Dikirim", "Diterima"):
+        expect(page.get_by_role("button", name=name, exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_text("https://cip.example.com")).to_be_visible()

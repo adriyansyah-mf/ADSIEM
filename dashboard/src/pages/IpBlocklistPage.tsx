@@ -6,6 +6,9 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { emitToast } from '@/hooks/useToast'
 import { CanvasHeader, CanvasPage, Chip, Empty } from '@/components/canvas/Canvas'
+import { CommunityBadge } from '@/components/CommunityBadge'
+import { CommunityDismissDialog } from '@/components/CommunityDismissDialog'
+import type { CommunityInfo } from '@/lib/community'
 
 interface IpBlock {
   id: string
@@ -17,11 +20,12 @@ interface IpBlock {
   alert_id: string | null
   created_at: string | null
   expires_at: string | null
+  community?: CommunityInfo | null
 }
 
 interface IpBlockList { total: number; mode: 'off' | 'detect' | 'block'; items: IpBlock[] }
 
-const SOURCE_LABEL: Record<string, string> = { manual: 'Manual', soar: 'SOAR', alert: 'Alert', feed: 'Feed' }
+const SOURCE_LABEL: Record<string, string> = { manual: 'Manual', soar: 'SOAR', alert: 'Alert', feed: 'Feed', community: 'Community' }
 const MODE_LABEL: Record<IpBlockList['mode'], string> = {
   block: 'Block: agents drop traffic to and from these addresses',
   detect: 'Detect: agents only alert on connections',
@@ -46,6 +50,8 @@ export default function IpBlocklistPage() {
   const qc = useQueryClient()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('active')
+  const [source, setSource] = useState('')
+  const [dismissing, setDismissing] = useState<IpBlock | null>(null)
   const [offset, setOffset] = useState(0)
   const [value, setValue] = useState('')
   const [reason, setReason] = useState('')
@@ -53,8 +59,8 @@ export default function IpBlocklistPage() {
   const [group, setGroup] = useState('default')
 
   const { data, isLoading, isError } = useQuery<IpBlockList>({
-    queryKey: ['ip-blocks', q, status, offset],
-    queryFn: () => api.get('/api/ip-blocks', { params: { q, status, limit: PAGE, offset } }).then(r => r.data),
+    queryKey: ['ip-blocks', q, status, source, offset],
+    queryFn: () => api.get('/api/ip-blocks', { params: { q, status, source, limit: PAGE, offset } }).then(r => r.data),
   })
   const refresh = () => qc.invalidateQueries({ queryKey: ['ip-blocks'] })
   const add = useMutation({
@@ -66,8 +72,9 @@ export default function IpBlocklistPage() {
     },
   })
   const remove = useMutation({
-    mutationFn: (id: string) => api.delete(`/api/ip-blocks/${id}`),
-    onSuccess: () => { emitToast('Removed from the blocklist', 'success'); refresh() },
+    mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
+      api.delete(`/api/ip-blocks/${id}`, reason ? { params: { reason } } : undefined),
+    onSuccess: () => { emitToast('Removed from the blocklist', 'success'); setDismissing(null); refresh() },
     onError: e => emitToast(apiError(e), 'error'),
   })
 
@@ -130,6 +137,10 @@ export default function IpBlocklistPage() {
           <option value="removed">Removed</option>
           <option value="">All</option>
         </select>
+        <select value={source} onChange={e => { setSource(e.target.value); setOffset(0) }} className="cv-select" aria-label="Source">
+          <option value="">All sources</option>
+          {Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
         {data && <span className="cv-muted cv-small">{data.total} entries</span>}
       </div>
 
@@ -159,14 +170,14 @@ export default function IpBlocklistPage() {
                     <td className="cv-mono">{b.cidr.endsWith('/32') || b.cidr.endsWith('/128') ? b.cidr.split('/')[0] : b.cidr}</td>
                     {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
                     <td>
-                      {SOURCE_LABEL[b.source] ?? b.source}
+                      {b.source === 'community' ? <CommunityBadge info={b.community} /> : (SOURCE_LABEL[b.source] ?? b.source)}
                       {b.alert_id && <Link to={`/alerts/${b.alert_id}`} style={{ marginLeft: 6 }}>alert</Link>}
                     </td>
                     <td className="cv-muted cv-trunc" title={b.reason}>{b.reason || '-'}</td>
                     <td>{b.expires_at ? new Date(b.expires_at).toLocaleDateString() : 'Never'}</td>
                     <td className="is-num">
                       {removable && (
-                        <button onClick={() => remove.mutate(b.id)} disabled={remove.isPending} className="cv-icon-btn cv-icon-btn--danger"
+                        <button onClick={() => b.source === 'community' && superadmin ? setDismissing(b) : remove.mutate({ id: b.id })} disabled={remove.isPending} className="cv-icon-btn cv-icon-btn--danger"
                           title="Remove from the blocklist" aria-label={`Remove ${b.cidr}`}>
                           <Trash2 size={14} />
                         </button>
@@ -187,6 +198,10 @@ export default function IpBlocklistPage() {
         </div>
       )}
       </div>
+      {dismissing && (
+        <CommunityDismissDialog busy={remove.isPending} onClose={() => setDismissing(null)}
+          onConfirm={reason => remove.mutate({ id: dismissing.id, reason })} />
+      )}
     </CanvasPage>
   )
 }
