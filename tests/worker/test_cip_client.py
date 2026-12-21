@@ -1,0 +1,35 @@
+"""The CIP signing vector: canonical string and Ed25519 signature must match the frozen
+fixture byte for byte (the CIP backend checks the same file)."""
+import base64
+import hashlib
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../worker"))
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from worker.cip_client import CipError, canonical, sign
+
+VECTOR = json.load(open(os.path.join(os.path.dirname(__file__), "../fixtures/cip_signing_vector.json")))
+
+
+def test_vector_matches():
+    body = VECTOR["body"].encode()
+    c = canonical(VECTOR["method"], VECTOR["path"], VECTOR["timestamp"], VECTOR["counter"], body)
+    assert c == VECTOR["canonical"]
+    seed = base64.b64decode(VECTOR["seed_b64"])
+    assert sign(seed, c) == VECTOR["signature_b64"]
+    pub = Ed25519PrivateKey.from_private_bytes(seed).public_key()
+    pub.verify(base64.b64decode(VECTOR["signature_b64"]), c.encode())
+
+
+def test_canonical_empty_body_and_query():
+    c = canonical("get", "/a?b=1", 5, 2, b"")
+    assert c == "CIP1\nGET\n/a?b=1\n5\n2\n" + hashlib.sha256(b"").hexdigest()
+
+
+def test_cip_error_attrs():
+    e = CipError(401, "revoked", "msg")
+    assert (e.status, e.code) == (401, "revoked")

@@ -45,6 +45,7 @@ from worker.vuln_intel import vuln_intel_loop
 from worker.vuln_scan import vuln_scan_loop
 from worker.webblock_feeds import webblock_feeds_loop
 from worker.soar.engine import soar_loop
+from worker.cip_sync import cip_sync_loop
 from worker.ti_lookup import ti_lookup_loop
 from worker.es_client import ensure_index as ensure_es_index
 from worker.alert_iocs import ensure_index as ensure_alert_iocs_index, backfill_once as alert_iocs_backfill
@@ -217,6 +218,7 @@ async def main():
         _supervise("vuln_scan", vuln_scan_loop),
         _supervise("webblock_feeds", webblock_feeds_loop),
         _supervise("ti_lookup", ti_lookup_loop),
+        _supervise("cip_sync", cip_sync_loop),
         _supervise("health_probe", health_probe_loop),
         alert_iocs_backfill(),
         return_exceptions=True,

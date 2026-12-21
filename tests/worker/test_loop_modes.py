@@ -13,7 +13,7 @@ MAIN = Path(__file__).resolve().parents[2] / "worker" / "worker" / "main.py"
 ONCE = {
     "dlq_retry", "webhook_retry", "report", "ai_backfill", "hunt", "retro_hunt", "hunt_scheduler",
     "rag_index", "sop_index", "ueba_snapshot", "ueba_train", "maintenance", "es_disk_guard",
-    "knowledge", "malware_feed", "loldrivers_feed", "tor_feed", "vuln_intel", "vuln_scan", "webblock_feeds",
+    "knowledge", "malware_feed", "loldrivers_feed", "tor_feed", "vuln_intel", "vuln_scan", "webblock_feeds", "cip_sync",
     "evidence_retention",
 }
 REPLICA = {"control", "consume", "adaptive", "reload", "health_probe"}
@@ -30,7 +30,7 @@ def _supervised_names() -> set[str]:
 
 def test_every_supervised_loop_has_a_mode():
     names = _supervised_names()
-    assert len(names) == 36
+    assert len(names) == 37
     assert names == set(MODES)
 
 
