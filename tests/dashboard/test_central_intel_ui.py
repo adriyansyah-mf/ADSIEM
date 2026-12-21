@@ -14,12 +14,12 @@ USER = {"id": "admin-fixture", "username": "alex.morgan", "email": "alex@example
 DISCONNECTED = {"status": "disconnected", "cip_url": None, "installation_id": None, "org_id": None,
                 "consent_version": None, "enrolled_at": None, "last_sync_at": None, "last_ok_at": None,
                 "last_error": None}
-ACTIVE = {**DISCONNECTED, "status": "active", "cip_url": "https://cip.example.com",
+CONNECTED = {**DISCONNECTED, "status": "connected", "cip_url": "https://cip.example.com",
           "installation_id": "9c1d0000-0000-4000-8000-000000000001",
           "org_id": "3f2a0000-0000-4000-8000-000000000002", "consent_version": 2,
           "enrolled_at": "2026-12-21T07:00:00Z", "last_sync_at": "2026-12-21T07:30:00Z",
           "last_ok_at": "2026-12-21T07:30:00Z"}
-FROZEN = {**ACTIVE, "status": "frozen", "last_error": "identity_conflict: counter went backwards"}
+FROZEN = {**CONNECTED, "status": "frozen", "last_error": "identity_conflict: counter went backwards"}
 CONSENT = {"version": 2, "text": "Fixture consent text about shared threat intelligence.", "org_name": "Example Org"}
 
 
@@ -49,7 +49,7 @@ def central(page):
             body = CONSENT
         elif path == "/api/central-intel/connect":
             state["writes"].append(("POST", path, req.post_data_json))
-            state["connection"] = dict(ACTIVE)
+            state["connection"] = dict(CONNECTED)
             body = state["connection"]
         elif path == "/api/central-intel/sync":
             state["writes"].append(("POST", path, None))
@@ -103,7 +103,7 @@ def test_frozen_banner_offers_reenroll(page, central):
 
 def test_disconnect_confirms_and_returns_to_connect_form(page, central):
     state, expect = central
-    state["connection"] = dict(ACTIVE)
+    state["connection"] = dict(CONNECTED)
     page.goto(BASE_URL + "/settings/central-intel")
     expect(page.get_by_text("https://cip.example.com")).to_be_visible(timeout=15000)
     page.get_by_role("button", name="Putuskan").click()
@@ -115,7 +115,7 @@ def test_disconnect_confirms_and_returns_to_connect_form(page, central):
 
 def test_sync_now_queues_sync(page, central):
     state, expect = central
-    state["connection"] = dict(ACTIVE)
+    state["connection"] = dict(CONNECTED)
     page.goto(BASE_URL + "/settings/central-intel")
     page.get_by_role("button", name="Sync now").click()
     expect(page.get_by_text("Sync dijadwalkan")).to_be_visible()
@@ -124,8 +124,15 @@ def test_sync_now_queues_sync(page, central):
 
 def test_private_key_never_rendered(page, central):
     state, expect = central
-    assert not any("key" in k for k in ACTIVE)
-    state["connection"] = dict(ACTIVE)
+    assert not any("key" in k for k in CONNECTED)
+    state["connection"] = dict(CONNECTED)
     page.goto(BASE_URL + "/settings/central-intel")
     expect(page.get_by_text("https://cip.example.com")).to_be_visible(timeout=15000)
     assert "private" not in page.inner_text("body").lower()
+
+
+def test_connected_status_chip_shows_terhubung(page, central):
+    state, expect = central
+    state["connection"] = dict(CONNECTED)
+    page.goto(BASE_URL + "/settings/central-intel")
+    expect(page.get_by_text("Terhubung", exact=True)).to_be_visible(timeout=15000)

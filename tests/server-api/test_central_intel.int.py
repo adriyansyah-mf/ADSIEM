@@ -263,3 +263,23 @@ async def test_token_not_in_audit(cip):
     connect = next(a for a in cip.audits if a[1] == "central_intel.connect")
     assert set(connect[3]) == {"cip_url", "org_id", "consent_version"}
     assert _TOKEN not in repr(cip.audits)
+
+
+async def test_connect_succeeds_when_sync_flag_fails(cip, monkeypatch):
+    async def boom(*a, **k):
+        raise RuntimeError("redis down")
+    monkeypatch.setattr(cip.redis, "set", boom)
+    r = await cip.api.post("/api/central-intel/connect", json=_CONNECT)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "connected"
+    assert (await _row(cip)).status == "connected"
+
+
+@pytest.mark.parametrize("bad_key", [
+    "not base64 !!", base64.b64encode(b"c" * 31).decode(), base64.b64encode(b"c" * 33).decode(), 123, None])
+async def test_bad_content_public_key_is_502_and_writes_nothing(cip, bad_key):
+    cip.cip_handler = lambda request: httpx.Response(200, json={
+        "installation_id": _INSTALLATION, "org_id": _ORG, "content_public_key": bad_key, "consent_version": 3})
+    r = await cip.api.post("/api/central-intel/connect", json=_CONNECT)
+    assert r.status_code == 502 and r.json()["detail"].startswith("Central Intel tidak bisa dihubungi: ")
+    assert await _row(cip) is None

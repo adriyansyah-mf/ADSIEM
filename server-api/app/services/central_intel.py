@@ -97,7 +97,11 @@ async def enroll(db: AsyncSession, user, cip_url: str, token: str, consent_versi
         org_id = uuid.UUID(str(data["org_id"]))
         content_key = data["content_public_key"]
         version = int(data["consent_version"])
-    except (KeyError, ValueError, TypeError) as exc:
+        if not isinstance(data["installation_id"], str) or not isinstance(data["org_id"], str):
+            raise TypeError("ids must be strings")
+        if not isinstance(content_key, str) or len(base64.b64decode(content_key, validate=True)) != 32:
+            raise ValueError("content_public_key must be 32 bytes")
+    except (KeyError, ValueError, TypeError) as exc:  # binascii.Error is a ValueError
         raise HTTPException(status_code=502, detail="Central Intel tidak bisa dihubungi: respons tidak valid") from exc
 
     row = await db.get(CipConnection, 1)

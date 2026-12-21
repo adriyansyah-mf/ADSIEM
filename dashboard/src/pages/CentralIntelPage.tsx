@@ -6,7 +6,7 @@ import { QueryState } from '@/components/Workspace'
 import { WorkspaceDialog } from '@/components/WorkspaceDialog'
 
 interface Connection {
-  status: 'disconnected' | 'active' | 'frozen' | 'revoked'
+  status: 'disconnected' | 'connected' | 'frozen' | 'revoked'
   cip_url: string | null
   installation_id: string | null
   org_id: string | null
@@ -19,7 +19,7 @@ interface Connection {
 interface Consent { version: number; text: string; org_name: string }
 
 const STATUS: Record<Connection['status'], { label: string; tone: Tone }> = {
-  active: { label: 'Terhubung', tone: 'good' },
+  connected: { label: 'Terhubung', tone: 'good' },
   frozen: { label: 'Dibekukan', tone: 'bad' },
   revoked: { label: 'Dicabut', tone: 'bad' },
   disconnected: { label: 'Belum terhubung', tone: 'muted' },
@@ -124,7 +124,7 @@ export default function CentralIntelPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const sync = useMutation({
     mutationFn: () => api.post('/api/central-intel/sync'),
-    onSuccess: () => setNotice('Sync dijadwalkan. Status akan diperbarui dalam beberapa detik.'),
+    onSuccess: () => { setNotice('Sync dijadwalkan. Status akan diperbarui dalam beberapa detik.'); qc.invalidateQueries({ queryKey: ['central-intel'] }) },
     onError: e => setNotice(errorText(e)),
   })
   const disconnect = useMutation({

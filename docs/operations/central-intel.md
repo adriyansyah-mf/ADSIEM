@@ -22,7 +22,7 @@ Only a superadmin can open **Settings -> Central Intel** (`/settings/central-int
 | Status | Meaning | What to do |
 |---|---|---|
 | Belum terhubung (`disconnected`) | No identity stored. | Connect with a token. |
-| Terhubung (`active`) | Enrolled and syncing. | Nothing. |
+| Terhubung (`connected`) | Enrolled and syncing. | Nothing. |
 | Dibekukan (`frozen`) | CIP saw a signature counter that did not advance, which usually means two machines use the same identity (for example a restored backup). | Check for a duplicate installation, then use **Enroll ulang** with a new token. |
 | Dicabut (`revoked`) | The installation or its organization was revoked in CIP. | Ask the CIP administrator; use **Enroll ulang** with a new token if the organization is restored. |
 

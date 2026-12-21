@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, Optional
 
 import httpx
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,7 +78,10 @@ async def connect(body: ConnectIn, user: Superadmin, db: Annotated[AsyncSession,
     row = await svc.enroll(db, user, body.cip_url, body.token, body.consent_version, transport)
     await audit_safe(db, user.id, "central_intel.connect", "central_intel", None,
                      {"cip_url": row.cip_url, "org_id": str(row.org_id), "consent_version": row.consent_version})
-    await redis.set(svc.SYNC_NOW_KEY, "1", ex=600)
+    try:
+        await redis.set(svc.SYNC_NOW_KEY, "1", ex=600)
+    except Exception as exc:  # noqa: BLE001 - enrollment is committed; the periodic sync will pick it up
+        structlog.get_logger().warning("central_intel_sync_flag_failed", error=type(exc).__name__)
     return _view(row)
 
 
