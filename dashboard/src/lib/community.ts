@@ -40,3 +40,8 @@ export function badgeText(c: CommunityInfo): string {
   if (c.last_seen) parts.push(`terakhir ${ago(c.last_seen)}`)
   return parts.join(' · ')
 }
+
+/** The secondary badge of a local row that other organisations also reported. */
+export function alsoText(c: CommunityInfo): string {
+  return `dilaporkan juga oleh ${c.others} org`
+}

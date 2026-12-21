@@ -153,6 +153,40 @@ async def test_ip_upsert_creates_star_community_row_with_expiry(sessions):
     assert ioc.expires_at == datetime(2027, 1, 20, tzinfo=timezone.utc) and ioc.received_at is not None
 
 
+async def test_own_single_org_item_recorded_but_not_blocked_locally(sessions):
+    await apply(sessions, upsert("ip", IP, own=True, org_count=1), upsert("domain", DOMAIN, own=True, org_count=1),
+                upsert("sha256", SHA, own=True, org_count=1), upsert("url", URL, own=True, org_count=1))
+    assert await rows(sessions, "SELECT 1 FROM ip_block_entries") == []
+    assert await rows(sessions, "SELECT 1 FROM web_block_entries") == []
+    assert await rows(sessions, "SELECT 1 FROM malware_hashes") == []
+    got = await rows(sessions, "SELECT ioc_type, state, own FROM cip_community_iocs ORDER BY ioc_type")
+    assert [(r.ioc_type, r.state, r.own) for r in got] == [
+        ("domain", "active", True), ("ip", "active", True), ("sha256", "active", True), ("url", "active", True)]
+
+
+async def test_own_item_with_another_org_is_blocked_as_before(sessions):
+    await apply(sessions, upsert("ip", IP, own=True, org_count=2), upsert("domain", DOMAIN, own=True, org_count=2),
+                upsert("sha256", SHA, own=True, org_count=2))
+    (ip_row,) = await rows(sessions, "SELECT group_id, source, status FROM ip_block_entries")
+    assert (ip_row.group_id, ip_row.source, ip_row.status) == ("*", "community", "active")
+    assert await scalar(sessions, "SELECT status FROM web_block_entries WHERE source = 'community'") == "active"
+    assert await scalar(sessions, "SELECT status FROM malware_hashes WHERE source = 'community'") == "active"
+
+
+async def test_own_single_org_echo_pulls_an_earlier_community_row(sessions):
+    # an earlier pull blocked it (another organisation then backed it); now only we remain
+    await add(sessions, IPBlockEntry(cidr=IP, group_id="default", source="manual", status="active", reason="a"))
+    await apply(sessions, upsert("ip", IP, own=True, org_count=2), upsert("domain", DOMAIN, own=True, org_count=2),
+                upsert("sha256", SHA, own=True, org_count=2))
+    await apply(sessions, upsert("ip", IP, own=True, org_count=1), upsert("domain", DOMAIN, own=True, org_count=1),
+                upsert("sha256", SHA, own=True, org_count=1))
+    assert await scalar(sessions, "SELECT status FROM ip_block_entries WHERE source = 'community'") == "removed"
+    assert await scalar(sessions, "SELECT status FROM web_block_entries WHERE source = 'community'") == "removed"
+    assert await scalar(sessions, "SELECT status FROM malware_hashes WHERE source = 'community'") == "expired"
+    assert await scalar(sessions, "SELECT status FROM ip_block_entries WHERE source = 'manual'") == "active"
+    assert await scalar(sessions, "SELECT count(*) FROM cip_community_iocs WHERE state = 'active'") == 3
+
+
 async def test_local_manual_row_coexists_and_wins(sessions):
     await add(sessions, IPBlockEntry(cidr=IP, group_id="default", source="manual", status="active", reason="analyst"))
     await apply(sessions, upsert("ip", IP))

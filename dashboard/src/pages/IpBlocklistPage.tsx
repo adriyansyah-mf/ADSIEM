@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { emitToast } from '@/hooks/useToast'
 import { CanvasHeader, CanvasPage, Chip, Empty } from '@/components/canvas/Canvas'
-import { CommunityBadge } from '@/components/CommunityBadge'
+import { CommunityAlso, CommunityBadge } from '@/components/CommunityBadge'
 import { CommunityDismissDialog } from '@/components/CommunityDismissDialog'
 import type { CommunityInfo } from '@/lib/community'
 
@@ -170,7 +170,7 @@ export default function IpBlocklistPage() {
                     <td className="cv-mono">{b.cidr.endsWith('/32') || b.cidr.endsWith('/128') ? b.cidr.split('/')[0] : b.cidr}</td>
                     {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
                     <td>
-                      {b.source === 'community' ? <CommunityBadge info={b.community} /> : (SOURCE_LABEL[b.source] ?? b.source)}
+                      {b.source === 'community' ? <CommunityBadge info={b.community} /> : <>{SOURCE_LABEL[b.source] ?? b.source} <CommunityAlso info={b.community} /></>}
                       {b.alert_id && <Link to={`/alerts/${b.alert_id}`} style={{ marginLeft: 6 }}>alert</Link>}
                     </td>
                     <td className="cv-muted cv-trunc" title={b.reason}>{b.reason || '-'}</td>

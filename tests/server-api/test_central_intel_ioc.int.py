@@ -245,6 +245,16 @@ async def test_false_positive_queues_feedback(env):
     assert row.state == "withdrawn" and row.dismissed_reason == "false_positive"
 
 
+async def test_removing_an_already_removed_community_ip_needs_no_reason_and_is_not_audited(env):
+    ip_id = await add_ip(env, IP)
+    await add_ioc(env, "ip", IP, org_count=3)
+    assert (await env.api.delete(f"/api/ip-blocks/{ip_id}", params={"reason": "false_positive"})).status_code == 200
+    audits, queued = len(env.audit_calls), len(await feedback(env))
+    r = await env.api.delete(f"/api/ip-blocks/{ip_id}")
+    assert r.status_code == 200 and r.json() == {"status": "removed"}
+    assert len(env.audit_calls) == audits and len(await feedback(env)) == queued == 1
+
+
 async def test_dismissed_by_is_the_acting_user(env):
     from app.models.models import Role, User
     async with env.sessions() as db:

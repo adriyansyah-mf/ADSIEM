@@ -35,6 +35,7 @@ report and the cursor moves past them. At most SCAN_CAP rows are read per source
 per call, so a long run of feed rows is crossed over several calls."""
 from __future__ import annotations
 
+import base64
 import ipaddress
 import re
 import uuid
@@ -77,6 +78,8 @@ MAX_PREFIX_V6 = 48
 MAX_URL = 2048          # the URL sent (scheme, host and path)
 MAX_URL_INPUT = 65536   # a sample_url longer than this is not parsed at all
 MAX_DECODE_PASSES = 8
+MIN_B64_SEGMENT = 16
+_B64_CHARS = re.compile(r"^[A-Za-z0-9+/_-]+$")
 # an address written to dodge an '@' check: "alice(at)corp.com", "alice [at] corp.com"
 _OBFUSCATED_EMAIL = re.compile(r"[\w.+-]\s*[(\[{]\s*at\s*[)\]}]\s*[\w-]+\.[a-z]{2,}", re.IGNORECASE)
 # the leading technique id of a stored entry ("T1110: Brute Force", "T1110.001", "t1071")
@@ -154,15 +157,16 @@ def local_rule_names(rules) -> frozenset[str]:
     return frozenset(names)
 
 
-def safe_family(label, local_rule_names: set[str]) -> str | None:
-    """`label` as the family when it looks like one and is not a local YARA rule
-    name (B19). local_rule_names is the lower-cased set local_rule_names() builds
-    once per collect, so the check is case-insensitive. Never mapped."""
+def safe_family(label, public_families: set[str] | frozenset[str]) -> str | None:
+    """`label` as the family only when it is a public name (spec §7.1, "daftar
+    tetap"): a label of a malwarebazaar or loldrivers row, or a builtin YARA rule
+    name, compared case-insensitively against `public_families` (built once per
+    collect by _load_trust). An analyst's free text ("invoice_alice.exe",
+    "AcmeCorp-incident42") and a local rule name never match, so they give None;
+    the hash itself is still sent."""
     if not isinstance(label, str) or not FAMILY.match(label):
         return None
-    if label.lower() in local_rule_names:
-        return None
-    return label
+    return label if label.lower() in public_families else None
 
 
 def _global(addr) -> bool:
@@ -207,6 +211,27 @@ def _fully_decoded(path: str) -> str | None:
     return None
 
 
+def _encoded_address(path: str) -> bool:
+    """True when a path segment of MIN_B64_SEGMENT characters or more is base64 or
+    urlsafe base64 of printable text holding an '@' (phishing kits put the victim's
+    address there: /x/YWxpY2VAY29ycC5jb20=). Other opaque tokens are not touched."""
+    for segment in path.split("/"):
+        if len(segment) < MIN_B64_SEGMENT:
+            continue
+        core = segment.rstrip("=")
+        if not _B64_CHARS.match(core):
+            continue
+        padded = core + "=" * (-len(core) % 4)
+        for decode in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                text_ = decode(padded).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if "@" in text_ and text_.isprintable():
+                return True
+    return False
+
+
 def shareable_url(value) -> str | None:
     """scheme://host[:port]/path of a URL that can leave, else None. The query and
     fragment are always cut: phishing links carry the recipient (alice%40corp.com,
@@ -225,7 +250,7 @@ def shareable_url(value) -> str | None:
     if parts.scheme.lower() not in ("http", "https") or not host or "@" in parts.netloc:
         return None
     decoded = _fully_decoded(parts.path)
-    if decoded is None or "@" in decoded or _OBFUSCATED_EMAIL.search(decoded):
+    if decoded is None or "@" in decoded or _OBFUSCATED_EMAIL.search(decoded) or _encoded_address(decoded):
         return None
     try:
         ipaddress.ip_address(host)
@@ -284,11 +309,11 @@ def dedupe(reports: list[Report]) -> list[Report]:
 class _Trust:
     """Every trust list of every group, loaded once per collect()."""
 
-    def __init__(self, whitelist, allow_rules, fp_hashes, rule_names):
+    def __init__(self, whitelist, allow_rules, fp_hashes, public_families):
         self.whitelist = list(whitelist)
         self.allow_rules = list(allow_rules) + list(web_domains.BUILTIN_ALLOWLIST)
         self.fp_hashes = set(fp_hashes)
-        self.rule_names = rule_names
+        self.public_families = frozenset(public_families)
 
     def ip(self, cidr: str) -> bool:
         return ioc_whitelist.match(cidr, self.whitelist) is not None
@@ -311,9 +336,12 @@ async def _load_trust(db) -> _Trust:
     fps = (await db.execute(text(
         "SELECT sha256 FROM ml_false_positives UNION SELECT sha256 FROM malware_hashes WHERE status = 'allowed'"
     ))).scalars().all()
-    rules = (await db.execute(text("SELECT name, content FROM yara_rules WHERE origin <> 'builtin'"))).all()
+    builtin = (await db.execute(text("SELECT name, content FROM yara_rules WHERE origin = 'builtin'"))).all()
+    feed = (await db.execute(text(
+        "SELECT DISTINCT lower(label) FROM malware_hashes "
+        "WHERE source IN ('malwarebazaar', 'loldrivers') AND label <> ''"))).scalars().all()
     return _Trust(await ioc_whitelist.load_all(db), [(d.lower(), bool(s)) for d, s in allow],
-                  [str(s).lower() for s in fps], local_rule_names(rules))
+                  [str(s).lower() for s in fps], local_rule_names(builtin) | frozenset(feed))
 
 
 # ─── row → reports ───────────────────────────────────────────────
@@ -362,7 +390,7 @@ def _hash_reports(row, trust: _Trust) -> list[Report]:
     if kind is None or row.status != "active" or sha is None or trust.sha256(sha):
         return []
     severity = "critical" if row.source == "yara" else ("high" if kind in ("analyst", "alert") else "medium")
-    return [Report("hash", sha, kind, "malware", safe_family(row.label, trust.rule_names), severity,
+    return [Report("hash", sha, kind, "malware", safe_family(row.label, trust.public_families), severity,
                    _utc(row.first_seen), _utc(row.last_seen), 1, row.md5 or None, row.sha1 or None)]
 
 
@@ -446,7 +474,7 @@ async def _collect_sightings(db, position, budget: int, trust: _Trust) -> tuple[
                 if current is None:
                     if len(groups) + 1 > budget:
                         return list(groups.values()), position
-                    family = None if kind == "automatic" else safe_family(row.rule, trust.rule_names)
+                    family = None if kind == "automatic" else safe_family(row.rule, trust.public_families)
                     groups[key] = Report("hash", sha, kind, "malware", family,
                                          "high" if kind == "alert" else "medium", _utc(row.first_seen),
                                          _utc(row.last_seen), max(1, int(row.count or 1)),
@@ -456,7 +484,7 @@ async def _collect_sightings(db, position, budget: int, trust: _Trust) -> tuple[
                     current.first_seen = min(current.first_seen, _utc(row.first_seen))
                     current.last_seen = max(current.last_seen, _utc(row.last_seen))
                     if current.family is None and kind != "automatic":
-                        current.family = safe_family(row.rule, trust.rule_names)
+                        current.family = safe_family(row.rule, trust.public_families)
             position = (_utc(row.last_seen), str(row.id))
         scanned += len(rows)
         if len(rows) < PAGE:

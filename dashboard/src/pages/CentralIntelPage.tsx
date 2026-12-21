@@ -209,8 +209,8 @@ export default function CentralIntelPage() {
         actions={status && <Chip tone={status.tone}>{status.label}</Chip>} />
       {isLoading && <QueryState kind="loading" title="Memuat status Central Intel…" />}
       {isError && <QueryState kind="error" title="Status Central Intel tidak dapat dimuat" description="Hanya superadmin yang dapat membuka halaman ini." />}
-      {data && !connected && <EnrollForm initialUrl="" onDone={() => setNotice(null)} />}
-      {data && connected && (
+      {/* the tabs stay after a disconnect or revoke: §10 lets an admin audit everything that ever left or arrived */}
+      {data && (
         <div className="cv-seg self-start" style={{ marginBottom: 12 }}>
           {([['status', 'Status'], ['sent', 'Dikirim'], ['received', 'Diterima']] as const).map(([key, label]) => (
             <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>
@@ -222,8 +222,9 @@ export default function CentralIntelPage() {
           Daftar komunitas dihentikan: belum ada unggahan IOC yang berhasil dalam 7 hari. Rules dan update tetap berjalan.
         </div>
       )}
-      {data && connected && tab === 'sent' && <SentTab />}
-      {data && connected && tab === 'received' && <ReceivedTab />}
+      {data && !connected && tab === 'status' && <EnrollForm initialUrl="" onDone={() => setNotice(null)} />}
+      {data && tab === 'sent' && <SentTab />}
+      {data && tab === 'received' && <ReceivedTab />}
       {data && connected && tab === 'status' && (
         <section className="cv-card cv-stack" style={{ padding: 16, gap: 12, maxWidth: 760 }} aria-label="Koneksi Central Intel">
           {broken && (

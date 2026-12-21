@@ -173,6 +173,7 @@ async def test_no_identifying_fields(sessions):
     await add(sessions,
               ip(PUBLIC, reason="Case X remediation by alice", group_id="finance"),
               web("c2.example.com", reason="Case X remediation by alice", group_id="finance"),
+              MalwareHash(sha256="d" * 64, source="malwarebazaar", label="Emotet"),
               MalwareHash(sha256=SHA_A, source="analyst", reference="host1:/home/alice/x", added_by="alice",
                           label="Emotet"),
               MalwareSample(sha256=SHA_B, md5="1" * 32, sha1="2" * 40, file_name="alice-report.exe",
@@ -270,6 +271,8 @@ async def test_sample_url_victim_tokens_never_sent(sessions):
 async def test_sighting_aggregated_per_source_with_md5_sha1(sessions):
     agent_id = await agent(sessions)
     other = Agent(name="ws-02", hostname="host2", group_id="default", token_hash="y")
+    await add(sessions, YaraRule(name="community/families.yar", origin="builtin",
+                                 content="rule Emotet { condition: true } rule Qakbot { condition: true }"))
     await add(sessions, other, MalwareSample(sha256=SHA_A, md5="1" * 32, sha1="2" * 40, label="Emotet"),
               MalwareSample(sha256=SHA_C, md5="", sha1=""))
     early, late = HOUR_AGO - timedelta(hours=5), HOUR_AGO
@@ -339,6 +342,32 @@ async def test_yara_local_rule_name_not_sent_as_family(sessions):
     assert by[SHA_C].family == "Emotet"
     assert all((r.kind, r.category, r.severity) == ("alert", "malware", "critical") for r in reports)
     assert "acme" not in json.dumps([r.to_json() for r in reports]).lower()
+
+
+async def test_analyst_label_sent_as_family_only_when_public(sessions):
+    agent_id = await agent(sessions)
+    d, e = "d" * 64, "e" * 64
+    await add(sessions,
+              YaraRule(name="community/emotet.yar", origin="builtin", content="rule BuiltinFam { condition: true }"),
+              MalwareHash(sha256="f" * 64, source="malwarebazaar", label="Emotet"),
+              MalwareHash(sha256="1" * 64, source="loldrivers", label="VulnDriverX"),
+              MalwareHash(sha256=SHA_A, source="analyst", label="invoice_alice.exe"),
+              MalwareHash(sha256=SHA_B, source="analyst", label="AcmeCorp-incident42"),
+              MalwareHash(sha256=SHA_C, source="analyst", label="emotet"),
+              MalwareHash(sha256=d, source="analyst", label="VulnDriverX"),
+              MalwareHash(sha256=e, source="analyst", label="builtinfam"),
+              MalwareSample(sha256=SHA_A), MalwareSample(sha256=SHA_B))
+    await add(sessions,
+              MalwareSampleSighting(sha256=SHA_A, agent_id=agent_id, path="/a", source="known_malware",
+                                    rule="invoice_alice.exe", first_seen=HOUR_AGO, last_seen=HOUR_AGO),
+              MalwareSampleSighting(sha256=SHA_B, agent_id=agent_id, path="/b", source="yara_match",
+                                    rule="AcmeCorp-incident42", first_seen=HOUR_AGO, last_seen=HOUR_AGO))
+    reports, _ = await collect(sessions)
+    by = {r.value: r for r in reports}
+    assert set(by) == {SHA_A, SHA_B, SHA_C, d, e}  # the hash itself is always sent
+    assert by[SHA_A].family is None and by[SHA_B].family is None
+    assert (by[SHA_C].family, by[d].family, by[e].family) == ("emotet", "VulnDriverX", "builtinfam")
+    assert "alice" not in json.dumps([r.to_json() for r in reports]).lower()
 
 
 async def test_cursor_advances_and_limit_respected(sessions):

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Loader2, Plus, Trash2 } from 'lucide-react'
 import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
-import { CommunityBadge } from '@/components/CommunityBadge'
+import { CommunityAlso, CommunityBadge } from '@/components/CommunityBadge'
 import { CommunityDismissDialog } from '@/components/CommunityDismissDialog'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -153,7 +153,7 @@ function Blocklist({ group, superadmin }: { group: string; superadmin: boolean }
                     <td className="font-mono break-all">{b.domain}
                       {b.group_id === '*' && <span className="ml-1 cv-muted">(all groups)</span>}</td>
                     {superadmin && <td>{b.group_id === '*' ? 'all groups' : b.group_id}</td>}
-                    <td>{b.source === 'community' ? <CommunityBadge info={b.community} /> : (SOURCE_LABEL[b.source] ?? b.source)}</td>
+                    <td>{b.source === 'community' ? <CommunityBadge info={b.community} /> : <>{SOURCE_LABEL[b.source] ?? b.source} <CommunityAlso info={b.community} /></>}</td>
                     <td className="cv-muted">{b.reason || '—'}</td>
                     <td className="cv-muted">{b.expires_at ? new Date(b.expires_at).toLocaleString() : 'never'}</td>
                     <td className="is-num">

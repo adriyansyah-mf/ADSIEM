@@ -61,19 +61,19 @@ def test_category_from_mitre_ignores_junk():
     assert cc.category_from_mitre([None, 5, ""]) == "other"
 
 
-def test_safe_family_drops_local_rule_and_junk():
-    local = cc.local_rule_names([("Acme_Internal_Dropper", "")])
-    assert cc.safe_family("Emotet", local) == "Emotet"
-    assert cc.safe_family("Win32.Agent-Tesla_v2", local) == "Win32.Agent-Tesla_v2"
-    assert cc.safe_family("Acme_Internal_Dropper", local) is None
-    assert cc.safe_family("acme_internal_dropper", local) is None
-    assert cc.safe_family("a b/c", local) is None
-    assert cc.safe_family("", local) is None
-    assert cc.safe_family(None, local) is None
-    assert cc.safe_family("-leading", local) is None
-    assert cc.safe_family("x" * 64, local) == "x" * 64
-    assert cc.safe_family("x" * 65, local) is None
-    assert cc.safe_family("host1:/home/alice", local) is None
+def test_safe_family_only_public_names():
+    public = frozenset({"emotet", "win32.agent-tesla_v2", "x" * 64})
+    assert cc.safe_family("Emotet", public) == "Emotet"
+    assert cc.safe_family("Win32.Agent-Tesla_v2", public) == "Win32.Agent-Tesla_v2"
+    assert cc.safe_family("x" * 64, public) == "x" * 64
+    assert cc.safe_family("invoice_alice.exe", public) is None
+    assert cc.safe_family("AcmeCorp-incident42", public) is None
+    assert cc.safe_family("Acme_Internal_Dropper", public) is None
+    assert cc.safe_family("a b/c", public) is None
+    assert cc.safe_family("", public) is None
+    assert cc.safe_family(None, public) is None
+    assert cc.safe_family("x" * 65, public) is None
+    assert cc.safe_family("host1:/home/alice", public) is None
 
 
 @pytest.mark.parametrize("cidr,ok", [
@@ -171,6 +171,11 @@ def test_url_report_guard():
     ("https://login.example.com/u/alice%20%5Bat%5D%20corp.com", None),
     ("https://alice%40corp.com@login.example.com/x", None),            # userinfo
     ("https://login.example.com/" + "%25" * 12 + "40", None),           # never settles: dropped
+    ("https://login.example.com/x/YWxpY2VAY29ycC5jb20=", None),        # base64 address in a path segment
+    ("https://login.example.com/x/YWxpY2VAY29ycC5jb20", None),         # unpadded
+    ("https://login.example.com/r/%s=/go" % "YT8-Yj4_QGNvcnAuZXhhbXBsZQ==", None),      # urlsafe base64
+    ("https://login.example.com/x/dGhpcyBpcyBhIGxvbmcgdG9rZW4=", "https://login.example.com/x/dGhpcyBpcyBhIGxvbmcgdG9rZW4="),
+    ("https://login.example.com/x/aGVsbG8=", "https://login.example.com/x/aGVsbG8="),  # short: not decoded
 ])
 def test_url_query_and_fragment_stripped_and_encoded_addresses_dropped(url, expected):
     out = cc.shareable_url(url)

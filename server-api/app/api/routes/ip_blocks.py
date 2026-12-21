@@ -133,6 +133,8 @@ async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry
     # a verdict on a community entry is installation-wide: superadmin only (a scoped user never reaches a "*" row)
     community = row.source == "community" and group is None
     recorded = False
+    if community and row.status == "removed":
+        return {"status": "removed"}  # already gone: no reason, verdict, feedback or second audit entry
     if community:
         if bulk:
             raise HTTPException(status_code=422, detail=central_intel.BULK_COMMUNITY_REFUSED)
@@ -142,8 +144,6 @@ async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry
         recorded = await central_intel.dismiss(db, user, "ip", row.cidr, reason)
     if row.status != "removed":
         await ip_blocks.remove(db, row)
-    elif community:
-        await db.commit()
     if recorded:
         await audit_log(db, user.id, "central_intel.dismiss", "central_intel", None,
                         {"ioc_type": "ip", "value": row.cidr, "reason": reason})

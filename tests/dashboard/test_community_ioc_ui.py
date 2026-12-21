@@ -22,7 +22,6 @@ CONNECTED = {"status": "connected", "cip_url": "https://cip.example.com",
 IP = "198.51.100.7"
 DOMAIN = "bad.example.com"
 SHA = "a" * 64
-REASON_PREFIX = "Pilih alasan"
 
 
 def hours_ago(n):
@@ -166,6 +165,38 @@ def test_community_badge_on_web_and_hash_lists(page, env):
     expect(page.get_by_text("Community · 3 org · lainnya · terakhir 2 jam lalu")).to_be_visible(timeout=15000)
 
 
+def test_local_row_shows_community_badge(page, env):
+    state, expect = env
+    also = community(org_count=4, others=3)
+    state["ip"] = [ip_row("ip-1", IP + "/32", "manual", also), ip_row("ip-2", "198.51.100.8/32", "manual", None),
+                   ip_row("ip-3", "198.51.100.9/32", "manual", community(org_count=1, others=0, own=True))]
+    page.goto(BASE_URL + "/ip-blocklist")
+    expect(page.get_by_text("dilaporkan juga oleh 3 org")).to_have_count(1, timeout=15000)
+    expect(page.get_by_role("row", name=IP + "/32")).to_contain_text("dilaporkan juga oleh 3 org")
+    expect(page.get_by_role("row", name="198.51.100.8")).not_to_contain_text("dilaporkan juga")
+    expect(page.get_by_role("row", name="198.51.100.9")).not_to_contain_text("dilaporkan")
+    state["web"] = [web_row("w-1", DOMAIN, "manual", also, group="g1")]
+    page.goto(BASE_URL + "/web-protection")
+    expect(page.get_by_text("dilaporkan juga oleh 3 org")).to_be_visible(timeout=15000)
+    state["hashes"] = [hash_row(SHA, "analyst", also)]
+    page.goto(BASE_URL + "/malware-hashes")
+    expect(page.get_by_text("dilaporkan juga oleh 3 org")).to_be_visible(timeout=15000)
+
+
+def test_tabs_stay_after_disconnect_for_audit(page, env):
+    state, expect = env
+    state["connection"] = {**CONNECTED, "status": "disconnected"}
+    state["sent"] = [{"batch_id": "11111111-1111-4111-8111-111111111111", "ioc_type": "ip", "value": IP + "/32",
+                      "kind": "ioc", "category": "scanner", "sent_at": hours_ago(1)}]
+    page.goto(BASE_URL + "/settings/central-intel")
+    expect(page.get_by_label("Token enrollment")).to_be_visible(timeout=15000)
+    page.get_by_role("button", name="Dikirim", exact=True).click()
+    expect(page.get_by_role("cell", name=IP + "/32")).to_be_visible()
+    expect(page.get_by_label("Token enrollment")).to_have_count(0)
+    page.get_by_role("button", name="Diterima", exact=True).click()
+    expect(page.get_by_role("columnheader", name="Diabaikan", exact=True)).to_be_visible()
+
+
 def test_dismiss_requires_reason(page, env):
     state, expect = env
     state["ip"] = [ip_row("ip-1", IP + "/32", "community", community())]
@@ -222,9 +253,8 @@ def test_scoped_user_web_community_delete_has_no_reason_dialog(page, env):
     state["login"](SCOPED)
     state["web"] = [web_row("w-1", DOMAIN, "community", community())]
     page.goto(BASE_URL + "/web-protection")
-    page.get_by_role("button", name="Allow for my group").click()
-    expect(page.get_by_role("button", name="Allow for my group")).to_be_visible()
-    page.wait_for_timeout(500)
+    with page.expect_request(lambda r: r.method == "DELETE" and "/api/web-blocks/w-1" in r.url):
+        page.get_by_role("button", name="Allow for my group").click()
     assert page.get_by_role("dialog").count() == 0
     assert [w[1] for w in deletes(state)] == ["/api/web-blocks/w-1"]
 

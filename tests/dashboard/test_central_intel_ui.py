@@ -68,6 +68,8 @@ def test_connect_form_when_disconnected(page, central):
     expect(page.get_by_label("Token enrollment")).to_be_visible()
     expect(page.get_by_role("button", name="Lanjut")).to_be_visible()
     expect(page.get_by_role("button", name="Putuskan")).to_have_count(0)
+    for name in ("Status", "Dikirim", "Diterima"):  # §10: the audit tabs stay while disconnected
+        expect(page.get_by_role("button", name=name, exact=True)).to_be_visible()
 
 
 def test_connect_disabled_until_consent_checked(page, central):

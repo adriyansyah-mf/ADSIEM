@@ -14,6 +14,9 @@ Where an item lands (plan B15/B16):
   sha256  malware_hashes, source "community" (a local row is never overwritten, an
           allowed one stays allowed: malware_hashes.upsert)
   url     only cip_community_iocs (ADSIEM has no URL blocklist)
+An item this installation reported itself (own) that no other organisation backs
+(org_count <= 1) is recorded in cip_community_iocs only, never blocked locally, and a
+community row an earlier pull made for it is withdrawn (spec §7.2).
 Every item is also recorded in cip_community_iocs, the "Diterima" view. Local rows
 (any other source) are never changed: a community row sits beside a manual one with
 a lower rank. An analyst's dismissal (dismissed_reason) is permanent per (type,
@@ -209,6 +212,12 @@ async def _apply(db, item: dict, trust: _Trust) -> None:
         "last_seen": _time(item.get("last_seen")), "expires_at": expires, "tlp": _str(item.get("tlp"), 16),
     })).scalar_one()
     if dismissed is not None:  # B18: an analyst's dismissal is permanent
+        return
+    if item.get("own") is True and (org_count or 0) <= 1:
+        # only this installation reported it: the echo is shown in "Diterima" but is not a finding
+        # here and must not widen a local (possibly group-scoped) decision to every group. A
+        # community row an earlier pull made is pulled the way a withdrawal does.
+        await _withdraw_local(db, kind, target)
         return
     reason = f"Central Intel: {category} · {org_count or 0} org"
     if kind == "ip":
