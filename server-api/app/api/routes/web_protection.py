@@ -157,15 +157,18 @@ async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry
     row = await db.get(WebBlockEntry, entry_id)
     if row is None or (group is not None and row.group_id not in (group, web_blocks.FEED_GROUP)):
         raise HTTPException(status_code=404, detail="Block not found")
-    if row.source == web_blocks.COMMUNITY_SOURCE:
+    # a verdict is installation-wide and goes to Central Intel: superadmin only. A scoped user
+    # keeps the old behaviour (a per-group allowlist) with no dismissal and no feedback.
+    if row.source == web_blocks.COMMUNITY_SOURCE and group is None:
         if bulk:
             raise HTTPException(status_code=422, detail=central_intel.BULK_COMMUNITY_REFUSED)
         central_intel.require_dismiss_reason(reason)
         # staged in this session: the removal's commit writes it with the verdict
-        await central_intel.dismiss(db, user, "domain", row.domain, reason)
+        recorded = await central_intel.dismiss(db, user, "domain", row.domain, reason)
         result = await _remove_entry(db, user, group, row)
-        await audit_log(db, user.id, "central_intel.dismiss", "central_intel", None,
-                        {"ioc_type": "domain", "value": row.domain, "reason": reason})
+        if recorded:
+            await audit_log(db, user.id, "central_intel.dismiss", "central_intel", None,
+                            {"ioc_type": "domain", "value": row.domain, "reason": reason})
         return result
     return await _remove_entry(db, user, group, row)
 

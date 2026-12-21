@@ -7,7 +7,6 @@ enrollment leaves nothing behind."""
 from __future__ import annotations
 
 import base64
-import ipaddress
 import os
 import uuid
 from datetime import datetime, timezone
@@ -159,16 +158,8 @@ async def disconnect(db: AsyncSession) -> None:
 
 DISMISS_REASONS = ("false_positive", "not_relevant")
 DISMISS_REQUIRED = "Pilih alasan: false_positive atau not_relevant"
+NOT_SUPERADMIN = "Hanya superadmin yang dapat menolak entri komunitas"
 BULK_COMMUNITY_REFUSED = "entri komunitas: hapus satu per satu dengan alasan"
-
-
-def ip_value(cidr: str) -> str:
-    """The value a community IP IOC is keyed by: a single host without its /32 or /128."""
-    try:
-        net = ipaddress.ip_network(cidr, strict=False)
-    except ValueError:
-        return cidr
-    return str(net.network_address) if net.num_addresses == 1 else str(net)
 
 
 def require_dismiss_reason(reason: str | None) -> str:
@@ -199,18 +190,26 @@ async def community_info(db: AsyncSession, ioc_type: str, values: list[str]) -> 
     return out
 
 
-async def dismiss(db: AsyncSession, user, ioc_type: str, value: str, reason: str) -> None:
+async def dismiss(db: AsyncSession, user, ioc_type: str, value: str, reason: str) -> bool:
     """Record an analyst's permanent verdict on a community IOC (B18) and, for a
     false positive, queue the feedback. Does not commit: the caller's removal does,
     so the verdict and the removal land together. Creates a withdrawn row when the
-    feed never recorded the value, so the receiver still sees the dismissal."""
+    feed never recorded the value, so the receiver still sees the dismissal.
+
+    The first verdict stands: a value already dismissed is left alone (no change,
+    no second feedback) and False is returned. The caller takes the seq advisory
+    lock first, the order the receiver uses."""
+    # a caller may have no users row (the audit log still names them); the FK would fail
     actor = user.id if await db.get(User, user.id) is not None else None
     stmt = pg_insert(CipCommunityIoc).values(
         ioc_type=ioc_type, value=value, state="withdrawn", own=False,
         dismissed_reason=reason, dismissed_by=actor, dismissed_at=func.now())
-    await db.execute(stmt.on_conflict_do_update(
+    stmt = stmt.on_conflict_do_update(
         index_elements=["ioc_type", "value"],
         set_={"dismissed_reason": reason, "dismissed_by": actor, "dismissed_at": func.now(),
-              "updated_at": func.now()}))
-    if reason == "false_positive":
+              "updated_at": func.now()},
+        where=CipCommunityIoc.dismissed_reason.is_(None)).returning(CipCommunityIoc.value)
+    recorded = (await db.execute(stmt)).first() is not None
+    if recorded and reason == "false_positive":
         db.add(CipPendingFeedback(ioc_type=ioc_type, value=value, reason="false_positive"))
+    return recorded

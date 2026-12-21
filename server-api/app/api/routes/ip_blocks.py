@@ -109,8 +109,8 @@ async def list_blocks(
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     rows = (await db.execute(query.order_by(IPBlockEntry.updated_at.desc()).offset(offset).limit(limit))).scalars().all()
     mode = await ip_blocks.mode_for(db, group or "default")
-    info = await central_intel.community_info(db, "ip", [central_intel.ip_value(r.cidr) for r in rows])
-    items = [{**_out(r), "community": info.get(central_intel.ip_value(r.cidr))} for r in rows]
+    info = await central_intel.community_info(db, "ip", [r.cidr for r in rows])
+    items = [{**_out(r), "community": info.get(r.cidr)} for r in rows]
     return {"total": total, "mode": mode, "items": items}
 
 
@@ -130,20 +130,23 @@ async def _unblock_one(db: AsyncSession, user: User, group: Optional[str], entry
     if row is None or (group is not None and row.group_id != group):
         # an entry for every group ("*") is a superadmin's to remove
         raise HTTPException(status_code=404, detail="Block not found")
-    community = row.source == "community"
+    # a verdict on a community entry is installation-wide: superadmin only (a scoped user never reaches a "*" row)
+    community = row.source == "community" and group is None
+    recorded = False
     if community:
         if bulk:
             raise HTTPException(status_code=422, detail=central_intel.BULK_COMMUNITY_REFUSED)
         central_intel.require_dismiss_reason(reason)
+        await ip_blocks.lock_seq_writes(db)  # before the cip_community_iocs row lock, as the receiver does
         # staged in this session: the removal's commit writes it with the verdict
-        await central_intel.dismiss(db, user, "ip", central_intel.ip_value(row.cidr), reason)
+        recorded = await central_intel.dismiss(db, user, "ip", row.cidr, reason)
     if row.status != "removed":
         await ip_blocks.remove(db, row)
     elif community:
         await db.commit()
-    if community:
+    if recorded:
         await audit_log(db, user.id, "central_intel.dismiss", "central_intel", None,
-                        {"ioc_type": "ip", "value": central_intel.ip_value(row.cidr), "reason": reason})
+                        {"ioc_type": "ip", "value": row.cidr, "reason": reason})
     await audit_log(db, user.id, "ip_block.remove", "ip_block", str(row.id), {"cidr": row.cidr})
     return {"status": "removed"}
 
