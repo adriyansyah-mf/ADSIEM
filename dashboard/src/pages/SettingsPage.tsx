@@ -485,7 +485,7 @@ export default function SettingsPage() {
 
   const nav: { head: string; items: ({ key: SectionKey } | { to: string; label: string; minRole?: string })[] }[] = [
     { head: 'Organization', items: [{ key: 'general' }, { to: '/users', label: 'Users & roles', minRole: 'superadmin' }, { key: 'security' }] },
-    { head: 'Platform', items: [{ key: 'ai' }, { key: 'intel' }, { key: 'detection' }, { key: 'data' }, { to: '/policies', label: 'Agent policies' }, { to: '/webhooks', label: 'Integrations', minRole: 'admin' }] },
+    { head: 'Platform', items: [{ key: 'ai' }, { key: 'intel' }, { key: 'detection' }, { key: 'data' }, { to: '/policies', label: 'Agent policies' }, { to: '/webhooks', label: 'Integrations', minRole: 'admin' }, { to: '/settings/central-intel', label: 'Central Intel', minRole: 'superadmin' }] },
     { head: 'Governance', items: [{ to: '/audit-logs', label: 'Audit log', minRole: 'admin' }, { to: '/platform-health', label: 'Platform health', minRole: 'admin' }, ...(grouped.other.length ? [{ key: 'other' as const }] : [])] },
   ]
 

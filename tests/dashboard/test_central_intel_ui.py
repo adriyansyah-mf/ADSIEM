@@ -1,0 +1,131 @@
+"""Central Intel settings page with isolated API fixtures; never writes to a real backend.
+
+Start Vite, then run DASHBOARD_TEST_URL=http://127.0.0.1:5173 pytest
+tests/dashboard/test_central_intel_ui.py. Requires Playwright Chromium.
+"""
+import json
+import os
+
+import pytest
+
+BASE_URL = os.environ.get("DASHBOARD_TEST_URL", "http://localhost:5173")
+USER = {"id": "admin-fixture", "username": "alex.morgan", "email": "alex@example.test",
+        "role": "superadmin", "group_id": None, "is_active": True}
+DISCONNECTED = {"status": "disconnected", "cip_url": None, "installation_id": None, "org_id": None,
+                "consent_version": None, "enrolled_at": None, "last_sync_at": None, "last_ok_at": None,
+                "last_error": None}
+ACTIVE = {**DISCONNECTED, "status": "active", "cip_url": "https://cip.example.com",
+          "installation_id": "9c1d0000-0000-4000-8000-000000000001",
+          "org_id": "3f2a0000-0000-4000-8000-000000000002", "consent_version": 2,
+          "enrolled_at": "2026-12-21T07:00:00Z", "last_sync_at": "2026-12-21T07:30:00Z",
+          "last_ok_at": "2026-12-21T07:30:00Z"}
+FROZEN = {**ACTIVE, "status": "frozen", "last_error": "identity_conflict: counter went backwards"}
+CONSENT = {"version": 2, "text": "Fixture consent text about shared threat intelligence.", "org_name": "Example Org"}
+
+
+@pytest.fixture
+def central(page):
+    from playwright.sync_api import expect
+
+    page.add_init_script("localStorage.setItem('siem-auth', " + json.dumps(json.dumps({
+        "state": {"accessToken": "fixture-only", "user": USER}, "version": 0,
+    })) + ")")
+    state = {"connection": dict(DISCONNECTED), "writes": []}
+
+    def respond(route):
+        req = route.request
+        path = req.url.split("?")[0].replace(BASE_URL, "")
+        body, status = [], 200
+        if path == "/api/auth/me":
+            body = USER
+        elif path == "/api/central-intel" and req.method == "GET":
+            body = state["connection"]
+        elif path == "/api/central-intel" and req.method == "DELETE":
+            state["writes"].append(("DELETE", path, None))
+            state["connection"] = dict(DISCONNECTED)
+            body = state["connection"]
+        elif path == "/api/central-intel/consent":
+            state["writes"].append(("POST", path, req.post_data_json))
+            body = CONSENT
+        elif path == "/api/central-intel/connect":
+            state["writes"].append(("POST", path, req.post_data_json))
+            state["connection"] = dict(ACTIVE)
+            body = state["connection"]
+        elif path == "/api/central-intel/sync":
+            state["writes"].append(("POST", path, None))
+            status, body = 202, {"queued": True}
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+    page.route(BASE_URL + "/api/**", respond)
+    yield state, expect
+
+
+def test_connect_form_when_disconnected(page, central):
+    _, expect = central
+    page.goto(BASE_URL + "/settings/central-intel")
+    expect(page.get_by_role("heading", name="Central Intel", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_label("URL Central Intel")).to_be_visible()
+    expect(page.get_by_label("Token enrollment")).to_be_visible()
+    expect(page.get_by_role("button", name="Lanjut")).to_be_visible()
+    expect(page.get_by_role("button", name="Putuskan")).to_have_count(0)
+
+
+def test_connect_disabled_until_consent_checked(page, central):
+    state, expect = central
+    page.goto(BASE_URL + "/settings/central-intel")
+    page.get_by_label("URL Central Intel").fill("https://cip.example.com")
+    page.get_by_label("Token enrollment").fill("fixture-token")
+    page.get_by_role("button", name="Lanjut").click()
+    expect(page.get_by_text(CONSENT["text"])).to_be_visible()
+    expect(page.get_by_text("Example Org")).to_be_visible()
+    connect = page.get_by_role("button", name="Hubungkan")
+    expect(connect).to_be_disabled()
+    page.get_by_label("Saya setuju").check()
+    expect(connect).to_be_enabled()
+    connect.click()
+    expect(page.get_by_text("Terhubung", exact=True)).to_be_visible()
+    expect(page.get_by_label("Token enrollment")).to_have_count(0)
+    assert ("POST", "/api/central-intel/connect",
+            {"cip_url": "https://cip.example.com", "token": "fixture-token",
+             "consent_version": 2, "accept": True}) in state["writes"]
+
+
+def test_frozen_banner_offers_reenroll(page, central):
+    state, expect = central
+    state["connection"] = dict(FROZEN)
+    page.goto(BASE_URL + "/settings/central-intel")
+    banner = page.get_by_role("alert")
+    expect(banner).to_contain_text(FROZEN["last_error"])
+    page.get_by_role("button", name="Enroll ulang").first.click()
+    expect(page.get_by_label("Token enrollment")).to_be_visible()
+    expect(page.get_by_role("button", name="Lanjut")).to_be_visible()
+
+
+def test_disconnect_confirms_and_returns_to_connect_form(page, central):
+    state, expect = central
+    state["connection"] = dict(ACTIVE)
+    page.goto(BASE_URL + "/settings/central-intel")
+    expect(page.get_by_text("https://cip.example.com")).to_be_visible(timeout=15000)
+    page.get_by_role("button", name="Putuskan").click()
+    assert ("DELETE", "/api/central-intel", None) not in state["writes"]
+    page.get_by_role("dialog").get_by_role("button", name="Putuskan").click()
+    expect(page.get_by_label("Token enrollment")).to_be_visible()
+    assert ("DELETE", "/api/central-intel", None) in state["writes"]
+
+
+def test_sync_now_queues_sync(page, central):
+    state, expect = central
+    state["connection"] = dict(ACTIVE)
+    page.goto(BASE_URL + "/settings/central-intel")
+    page.get_by_role("button", name="Sync now").click()
+    expect(page.get_by_text("Sync dijadwalkan")).to_be_visible()
+    assert ("POST", "/api/central-intel/sync", None) in state["writes"]
+
+
+def test_private_key_never_rendered(page, central):
+    state, expect = central
+    assert not any("key" in k for k in ACTIVE)
+    state["connection"] = dict(ACTIVE)
+    page.goto(BASE_URL + "/settings/central-intel")
+    expect(page.get_by_text("https://cip.example.com")).to_be_visible(timeout=15000)
+    assert "private" not in page.inner_text("body").lower()
