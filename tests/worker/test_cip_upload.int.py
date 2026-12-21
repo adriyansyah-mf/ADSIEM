@@ -1,7 +1,7 @@
 # tests/worker/test_cip_upload.int.py
 """Central Intel IOC and feedback upload against real tables and a mock CIP transport.
 Needs TEST_DATABASE_URL naming a disposable PostgreSQL; the tables the test touches
-are dropped and recreated for each test."""
+live in a throwaway schema per test."""
 import base64
 import json
 import os
@@ -40,10 +40,14 @@ async def sessions():
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("needs disposable PostgreSQL TEST_DATABASE_URL")
-    engine = create_async_engine(url)
+    schema = "cipupload_test_" + uuid.uuid4().hex
+    admin = create_async_engine(url)
+    async with admin.begin() as connection:
+        await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    engine = create_async_engine(url, connect_args={"server_settings": {"search_path": f"{schema},public"}},
+                                 execution_options={"schema_translate_map": {None: schema}})
     tables = _tables()
     async with engine.begin() as connection:
-        await connection.run_sync(lambda c: Base.metadata.drop_all(c, tables=tables))
         await connection.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as db:
@@ -54,6 +58,9 @@ async def sessions():
         yield maker
     finally:
         await engine.dispose()
+        async with admin.begin() as connection:
+            await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        await admin.dispose()
 
 
 class Cip:
