@@ -42,9 +42,7 @@ def _retriable(exc: Exception) -> bool:
     may still reach CIP, and a second counter could then look like a duplicate identity."""
     if isinstance(exc, CipError):
         return exc.status >= 500
-    if isinstance(exc, httpx.TimeoutException):
-        return isinstance(exc, (httpx.ConnectTimeout, httpx.PoolTimeout))
-    return isinstance(exc, httpx.TransportError)
+    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
 
 
 def _message(exc: Exception) -> str:
@@ -84,11 +82,11 @@ async def sync_once(db, *, client: httpx.AsyncClient | None = None,
             await _update(db, last_sync_at=now, last_ok_at=now, last_error=None)
             return
 
-        if not isinstance(failure, CipError) or failure.status >= 500:
-            await _update(db, last_sync_at=_now(), last_error=_message(failure))
-        else:
+        unmapped = isinstance(failure, CipError) and failure.status < 500
+        if unmapped:
             log.warning("cip_sync_unmapped_error", status=failure.status, code=failure.code)
-            await _update(db, last_sync_at=_now(), last_error=_message(failure))
+        await _update(db, last_sync_at=_now(), last_error=_message(failure))
+        if unmapped:
             return
         if attempt == 1 and _retriable(failure):
             await asyncio.sleep(retry_delay)

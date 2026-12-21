@@ -173,6 +173,20 @@ def test_timeout_is_not_retried(env):
     assert r.status == "connected" and r.last_error and r.last_sync_at is not None
 
 
+def test_read_error_and_protocol_error_are_not_retried(env):
+    import httpx
+    for exc in (httpx.ReadError("reset"), httpx.RemoteProtocolError("eof"), httpx.WriteError("pipe")):
+        calls = []
+
+        def handler(req, exc=exc):
+            calls.append(req)
+            raise exc
+        _sync(handler)
+        r = _row()
+        assert len(calls) == 1, type(exc).__name__
+        assert r.status == "connected" and r.last_error and r.last_sync_at is not None
+
+
 def test_retry_uses_new_counter(env):
     import httpx
     counters = []
