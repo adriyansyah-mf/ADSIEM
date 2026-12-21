@@ -9,7 +9,7 @@ what the "Dikirim" page shows), the upload cursors and last_upload_ok_at. Only
 reports CIP accepted are logged; the ones it rejected by index are not, but the
 cursor still moves past them (they would be rejected again).
 
-Failures. A transport error or a 5xx is retried once, at once, with the same
+Failures. A connection error or a 5xx (cip_client.retriable; not a read timeout) is retried once, with the same
 batch_id (CIP dedupes by batch_id, so a request that did arrive is not counted
 twice). If the retry fails too the CipError goes up, the cursor stays and nothing
 is logged: the next cycle collects the same rows again. A 4xx is never retried.
@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 import httpx
 from sqlalchemy import text
 
-from worker.cip_client import CipError, signed_post
+from worker.cip_client import CipError, retriable, signed_post
 from worker.cip_collect import collect
 
 MAX_BATCHES_PER_CYCLE = 5
@@ -36,16 +36,17 @@ RETRY_DELAY_SECONDS = 2
 
 
 async def _post(db, path: str, payload: dict, client, retry_delay: float) -> httpx.Response:
-    """POST with one retry (same payload, so the same batch_id) on a transport error or 5xx."""
+    """POST with one retry (same payload, so the same batch_id, new counter) only when
+    cip_client.retriable says so: a connection error or 5xx. A read timeout or any other
+    error is raised at once; the next cycle sends a new batch (CIP dedupes per org)."""
     for attempt in (1, 2):
         try:
             return await signed_post(db, path, payload, client=client)
-        except CipError as exc:
-            if exc.status < 500 or attempt == 2:
+        except Exception as exc:
+            if not retriable(exc) or attempt == 2:
+                if isinstance(exc, httpx.HTTPError):
+                    raise CipError(0, "transport_error", exc.__class__.__name__) from exc
                 raise
-        except httpx.HTTPError as exc:
-            if attempt == 2:
-                raise CipError(0, "transport_error", exc.__class__.__name__) from exc
         await asyncio.sleep(retry_delay)
     raise AssertionError("unreachable")
 

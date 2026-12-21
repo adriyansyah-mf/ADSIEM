@@ -53,6 +53,14 @@ def sign(seed: bytes, canonical_str: str) -> str:
     return base64.b64encode(Ed25519PrivateKey.from_private_bytes(seed).sign(canonical_str.encode())).decode()
 
 
+def retriable(exc: Exception) -> bool:
+    """Connection errors and 5xx only. A read timeout is never retried: the first request
+    may still reach CIP, and a second counter could then look like a duplicate identity."""
+    if isinstance(exc, CipError):
+        return exc.status >= 500
+    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+
+
 def _error_from(resp: httpx.Response) -> CipError:
     code, message = "unknown", ""
     try:

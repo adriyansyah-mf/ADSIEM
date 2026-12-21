@@ -419,3 +419,28 @@ def test_lock_released_after_cycle_and_after_error(env):
     seen.clear()
     _sync_all(_routed({}, seen))
     assert _run(free()) is True and len(seen) == 3  # no feedback queued
+
+
+@pytest.mark.parametrize("mode", ["false", "raise"])
+def test_failed_unlock_does_not_leave_a_pooled_lock(env, monkeypatch, mode):
+    """An unlock that fails or returns false must not put the connection back in the pool
+    still holding the session lock: a later cycle has to get the lock and run."""
+    import sqlalchemy.ext.asyncio as sa_asyncio
+    from sqlalchemy import text
+
+    from worker.database import engine
+
+    real = sa_asyncio.AsyncConnection.execute
+
+    async def patched(self, statement, *a, **kw):
+        if "pg_advisory_unlock" in str(statement):
+            if mode == "raise":
+                raise RuntimeError("unlock failed")
+            return type("R", (), {"scalar_one": lambda _s: False})()
+        return await real(self, statement, *a, **kw)
+    monkeypatch.setattr(sa_asyncio.AsyncConnection, "execute", patched)
+    _sync_all(_routed({}))
+    monkeypatch.undo()
+    seen = []
+    _sync_all(_routed({}, seen))
+    assert len(seen) == 3

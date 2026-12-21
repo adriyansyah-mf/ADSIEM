@@ -185,6 +185,25 @@ async def test_retry_reuses_batch_id_on_5xx_and_transport_error(sessions):
     assert await scalar(sessions, "SELECT count(*) FROM cip_sent_iocs") == 1
 
 
+@pytest.mark.parametrize("fn", ["upload_iocs", "upload_feedback"])
+@pytest.mark.parametrize("exc", [httpx.ReadTimeout("slow"), httpx.ReadError("reset"),
+                                 httpx.RemoteProtocolError("eof"), httpx.WriteError("pipe")])
+async def test_non_retriable_transport_error_is_not_retried(sessions, fn, exc):
+    await add(sessions, ip(PUBLIC), CipPendingFeedback(ioc_type="ip", value="203.0.113.9"))
+    cip = Cip(exc)
+    with pytest.raises(CipError) as raised:
+        await upload(sessions, cip, getattr(cip_upload, fn))
+    assert raised.value.code == "transport_error"
+    assert len(cip.requests) == 1
+
+
+async def test_feedback_retriable_error_retries_once(sessions):
+    await add(sessions, CipPendingFeedback(ioc_type="ip", value="203.0.113.9"))
+    cip = Cip(httpx.ConnectError("down"))
+    assert await upload(sessions, cip, cip_upload.upload_feedback) == 1
+    assert len(cip.requests) == 2
+
+
 @pytest.mark.parametrize("status,code", [(400, "bad"), (403, "forbidden"), (413, "batch_too_large"),
                                          (422, "invalid_body"), (429, "rate_limited")])
 async def test_4xx_not_retried(sessions, status, code):

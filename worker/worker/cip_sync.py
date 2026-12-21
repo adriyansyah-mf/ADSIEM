@@ -12,7 +12,7 @@ import httpx
 import structlog
 from sqlalchemy import select, text, update
 
-from worker.cip_client import CipError, signed_post
+from worker.cip_client import CipError, retriable, signed_post
 from worker.cip_community import pull_community
 from worker.cip_upload import upload_feedback, upload_iocs
 from worker.models import CipConnection
@@ -40,12 +40,7 @@ async def _update(db, **values) -> None:
     await db.commit()
 
 
-def _retriable(exc: Exception) -> bool:
-    """Connection errors and 5xx only. A read timeout is never retried: the first request
-    may still reach CIP, and a second counter could then look like a duplicate identity."""
-    if isinstance(exc, CipError):
-        return exc.status >= 500
-    return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+_retriable = retriable
 
 
 def _message(exc: Exception) -> str:
@@ -146,11 +141,14 @@ async def _cycle(db, client, retry_delay: float) -> None:
 
 async def sync_once(db, *, client: httpx.AsyncClient | None = None,
                     retry_delay: float = RETRY_DELAY_SECONDS) -> None:
-    """One cycle: status, upload_iocs, upload_feedback, pull_community. Exactly one runner
-    at a time (a second one skips quietly): two overlapping pull_community runs could both
-    meet a reset and overwrite the stored reset start. The lock is session level, so it
-    lives on its own connection; it is released on close even if the unlock fails."""
+    """One cycle: status, upload_iocs, upload_feedback, pull_community. Any status failure
+    stops the cycle (the IOC steps do not run). Exactly one runner at a time (a second one
+    skips quietly): two overlapping pull_community runs could both meet a reset and
+    overwrite the stored reset start. The lock is session level, so it lives on its own
+    connection, which _unlock invalidates if the lock cannot be released."""
     async with db.bind.connect() as lock_conn:
+        # AUTOCOMMIT: the lock connection must not sit idle in a transaction for the whole cycle
+        await lock_conn.execution_options(isolation_level="AUTOCOMMIT")
         got = (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"),
                                        {"k": CIP_SYNC_LOCK})).scalar_one()
         if not got:
@@ -159,10 +157,25 @@ async def sync_once(db, *, client: httpx.AsyncClient | None = None,
         try:
             await _cycle(db, client, retry_delay)
         finally:
-            try:
-                await lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CIP_SYNC_LOCK})
-            except Exception as exc:  # the lock dies with the connection anyway
-                log.warning("cip_sync_unlock_failed", error=str(exc))
+            await _unlock(lock_conn)
+
+
+async def _unlock(lock_conn) -> None:
+    """Release the session lock. If that fails, returns false or is cancelled, the connection
+    still holds it, and a pool reset (a rollback) does not free session advisory locks, so
+    the connection is invalidated: closed for real instead of going back to the pool."""
+    released = False
+    try:
+        released = (await lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"),
+                                            {"k": CIP_SYNC_LOCK})).scalar_one() is True
+    except Exception as exc:
+        log.warning("cip_sync_unlock_failed", error=str(exc))
+    except BaseException:  # cancelled mid-unlock: do not pool a connection that may hold it
+        await asyncio.shield(lock_conn.invalidate())
+        raise
+    if not released:
+        log.warning("cip_sync_unlock_not_released")
+        await lock_conn.invalidate()
 
 
 async def _due(db, flag: bool) -> bool:
