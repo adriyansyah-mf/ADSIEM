@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.models.models import (
@@ -21,12 +21,14 @@ from app.services.web_page import DEFAULT_PAGE_HTML
 from worker.web_domains import BUILTIN_ALLOWLIST, WEB_BLOCK_SEQ_LOCK, DomainError, allow_match, normalize
 
 FEED_GROUP = "*"
+COMMUNITY_SOURCE = "community"  # Central Intel (worker/cip_community.py)
 RULES_SEQ_KEY = "web_block_rules_seq"
 POLICY_DEFAULTS = {"enabled": False, "feed_enabled": False, "alert_enabled": False, "alert_block_days": 30,
                    "max_entries": 50000, "page_html": None, "contact": ""}
 SYNC_PAGE = 5000
 CACHE_SECONDS = 30.0
-_SOURCE_RANK = {"manual": 0, "alert": 1}
+# lower wins; feeds and soar rank 2, community data from Central Intel last
+_SOURCE_RANK = {"manual": 0, "alert": 1, COMMUNITY_SOURCE: 3}
 
 _version_cache: dict[str, tuple[float, str]] = {}
 
@@ -181,13 +183,18 @@ async def expire(db) -> int:
     return result.rowcount or 0
 
 
-def _groups(group_id: str, policy: dict) -> list[str]:
-    return [group_id, FEED_GROUP] if policy["feed_enabled"] else [group_id]
+def _scope(group_id: str, policy: dict):
+    """The entries a group's agents get: its own, the "*" community rows (spec B15:
+    the group policy decides, not feed_enabled) and, with feed_enabled, every "*" row."""
+    star = WebBlockEntry.group_id == FEED_GROUP
+    if not policy["feed_enabled"]:
+        star = and_(star, WebBlockEntry.source == COMMUNITY_SOURCE)
+    return or_(WebBlockEntry.group_id == group_id, star)
 
 
 async def _top_seq(db, group_id: str, policy: dict) -> int:
     entries = (await db.execute(select(func.coalesce(func.max(WebBlockEntry.seq), 0)).where(
-        WebBlockEntry.group_id.in_(_groups(group_id, policy))))).scalar_one()
+        _scope(group_id, policy)))).scalar_one()
     return max(int(entries), await _rules_seq(db, group_id), policy["seq"])
 
 
@@ -205,7 +212,7 @@ async def agent_version(db, agent: Agent) -> str:
         # Read-only here (the heartbeat's session must not commit): a due expiry
         # changes the version so the agent syncs, and the sync endpoint expires it.
         due = (await db.execute(select(func.count()).select_from(WebBlockEntry).where(
-            WebBlockEntry.group_id.in_(_groups(group, policy)), WebBlockEntry.status == "active",
+            _scope(group, policy), WebBlockEntry.status == "active",
             WebBlockEntry.expires_at.is_not(None), WebBlockEntry.expires_at <= func.now()))).scalar_one()
         version = f"{group}:{await _top_seq(db, group, policy)}" + ("+" if due else "")
     _version_cache[group] = (time.monotonic(), version)
@@ -216,10 +223,11 @@ def _policy_out(policy: dict) -> dict:
     return {key: policy[key] for key in ("enabled", "page_html", "contact", "max_entries")}
 
 
-async def _active(db, groups: list[str], domains: list[str] | None) -> dict[str, WebBlockEntry]:
-    """Per domain, the active unexpired entry to report: manual over alert over feeds, newest first."""
+async def _active(db, scope, domains: list[str] | None) -> dict[str, WebBlockEntry]:
+    """Per domain, the active unexpired entry in `scope` (_scope) to report: manual over
+    alert over feeds over community, newest first."""
     query = select(WebBlockEntry).where(
-        WebBlockEntry.group_id.in_(groups), WebBlockEntry.status == "active",
+        scope, WebBlockEntry.status == "active",
         or_(WebBlockEntry.expires_at.is_(None), WebBlockEntry.expires_at > func.now()))
     if domains is not None:
         query = query.where(WebBlockEntry.domain.in_(domains))
@@ -244,7 +252,7 @@ async def delta(db, group_id: str, since: int, continuing: bool = False, limit: 
     if not policy["enabled"]:
         return {"policy": _policy_out(policy), "seq": 0, "reset": True, "more": False, "rules": 0,
                 "changes": []}
-    groups = _groups(group_id, policy)
+    scope = _scope(group_id, policy)
     top = await _top_seq(db, group_id, policy)
     marker = max(await _rules_seq(db, group_id), policy["seq"])
     if continuing:
@@ -255,10 +263,10 @@ async def delta(db, group_id: str, since: int, continuing: bool = False, limit: 
     if reset:
         since = 0
     rows = (await db.execute(select(WebBlockEntry.domain, WebBlockEntry.seq).where(
-        WebBlockEntry.group_id.in_(groups), WebBlockEntry.seq > since).order_by(WebBlockEntry.seq).limit(limit))).all()
+        scope, WebBlockEntry.seq > since).order_by(WebBlockEntry.seq).limit(limit))).all()
     more = len(rows) == limit
     domains = list(dict.fromkeys(domain for domain, _ in rows))
-    active = await _active(db, groups, domains)
+    active = await _active(db, scope, domains)
     rules = await allow_rules(db, group_id)
     changes = []
     for domain in domains:
@@ -285,5 +293,5 @@ async def blocked_domains(db, group_id: str | None, domains) -> set[str]:
     if not policy["enabled"]:
         return set()
     rules = await allow_rules(db, group_id)
-    active = await _active(db, _groups(group_id, policy), domains)
+    active = await _active(db, _scope(group_id, policy), domains)
     return {domain for domain in active if allow_match(domain, rules) is None}
