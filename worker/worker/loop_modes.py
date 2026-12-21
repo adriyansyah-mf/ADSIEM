@@ -46,5 +46,6 @@ MODES: dict[str, Mode] = {
     "loldrivers_feed": "once",       # one download a day for the cluster
     "vuln_intel": "once",            # had only a Redis NX lock
     "vuln_scan": "once",             # had only a Redis NX lock
+    "cip_sync": "once",              # one sender: the signed counter must not race
     "webblock_feeds": "once",        # had only a Redis NX lock
 }
