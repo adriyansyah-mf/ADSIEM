@@ -29,6 +29,8 @@ def _run(coro):
 def env():
     from sqlalchemy import text
 
+    from app.core.database import Base as AppBase
+    from app.models import models as _app_models  # noqa: F401  (registers the tables)
     from worker.database import AsyncSessionLocal, engine
     from worker.models import Base, CipConnection
 
@@ -38,6 +40,8 @@ def env():
             await conn.execute(text("CREATE SCHEMA public"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
+            # the cip_* IOC tables (sent log, cursors, feedback, community) live in server-api's models
+            await conn.run_sync(AppBase.metadata.create_all)
         async with AsyncSessionLocal() as s:
             s.add(CipConnection(id=1, cip_url="https://cip.example.com", installation_id=INSTALL,
                                 private_key=base64.b64encode(SEED).decode(), counter=0,
@@ -48,7 +52,18 @@ def env():
     _run(engine.dispose())
 
 
-def _sync(handler, **kw):
+def _ok(req):
+    """Default answers of the IOC steps, so the status-only tests see just the status call."""
+    import httpx
+    path = req.url.path
+    if path == "/api/v1/sync/iocs":
+        return httpx.Response(200, json={"accepted": 0, "rejected": []})
+    if path == "/api/v1/sync/feedback":
+        return httpx.Response(200, json={})
+    return httpx.Response(200, json={"cursor": 0, "reset": False, "more": False, "items": []})
+
+
+def _sync_all(handler, **kw):
     import httpx
 
     from worker.cip_sync import sync_once
@@ -59,6 +74,12 @@ def _sync(handler, **kw):
             async with AsyncSessionLocal() as db:
                 await sync_once(db, client=client, retry_delay=0, **kw)
     _run(go())
+
+
+def _sync(handler, **kw):
+    def routed(req):
+        return handler(req) if req.url.path == "/api/v1/sync/status" else _ok(req)
+    _sync_all(routed, **kw)
 
 
 def _row():
@@ -243,3 +264,158 @@ def test_not_connected_identity_is_noop(env):
 def test_loop_registered_as_once():
     from worker import loop_modes
     assert loop_modes.MODES["cip_sync"] == "once"
+
+
+def _status_ok():
+    import httpx
+    return httpx.Response(200, json={"status": "active"})
+
+
+def _routed(overrides, seen=None):
+    def handler(req):
+        if seen is not None:
+            seen.append(req)
+        fn = overrides.get(req.url.path)
+        if fn is not None:
+            return fn(req)
+        if req.url.path == "/api/v1/sync/status":
+            return _status_ok()
+        return _ok(req)
+    return handler
+
+
+def test_cycle_order_status_upload_feedback_community(env):
+    from sqlalchemy import text
+
+    from worker.database import AsyncSessionLocal
+
+    async def queue():
+        async with AsyncSessionLocal() as s:
+            await s.execute(text("INSERT INTO cip_pending_feedback (ioc_type, value, created_at) VALUES ('ip', '203.0.113.9', now())"))
+            await s.commit()
+    _run(queue())
+    seen = []
+    _sync_all(_routed({}, seen))
+    assert [r.url.path for r in seen] == ["/api/v1/sync/status", "/api/v1/sync/iocs",
+                                          "/api/v1/sync/feedback", "/api/v1/sync/community"]
+
+
+def test_upload_sent_every_cycle_even_empty(env):
+    import json
+    for _ in range(2):
+        seen = []
+        _sync_all(_routed({}, seen))
+        posts = [r for r in seen if r.url.path == "/api/v1/sync/iocs"]
+        assert len(posts) == 1 and json.loads(posts[0].content)["items"] == []
+
+
+def test_sharing_stale_sets_flag_not_error(env):
+    seen = []
+    _sync_all(_routed({"/api/v1/sync/community": lambda r: _err(403, "sharing_stale")}, seen))
+    r = _row()
+    assert r.sharing_stale is True and r.last_error is None and r.status == "connected"
+    assert r.last_ok_at is not None
+
+
+def test_stale_cleared_after_successful_pull(env):
+    _set(sharing_stale=True)
+    _sync_all(_routed({}))
+    assert _row().sharing_stale is False
+
+
+def test_revoked_during_upload_stops_cycle(env):
+    seen = []
+    _sync_all(_routed({"/api/v1/sync/iocs": lambda r: _err(401, "revoked", "org revoked")}, seen))
+    r = _row()
+    assert r.status == "revoked" and "org revoked" in r.last_error
+    assert [x.url.path for x in seen] == ["/api/v1/sync/status", "/api/v1/sync/iocs"]
+
+
+def test_frozen_during_pull_freezes(env):
+    _sync_all(_routed({"/api/v1/sync/community": lambda r: _err(409, "identity_conflict")}))
+    assert _row().status == "frozen"
+
+
+def test_upload_5xx_still_pulls_community(env):
+    seen = []
+    _sync_all(_routed({"/api/v1/sync/iocs": lambda r: _err(503, "unavailable")}, seen))
+    paths = [r.url.path for r in seen]
+    assert paths[-1] == "/api/v1/sync/community"
+    r = _row()
+    assert r.status == "connected" and r.last_error and r.last_ok_at is not None
+
+
+def test_status_failure_skips_ioc_steps(env):
+    seen = []
+    _sync_all(_routed({"/api/v1/sync/status": lambda r: _err(401, "clock_skew")}, seen))
+    assert [r.url.path for r in seen] == ["/api/v1/sync/status"]
+
+
+def test_upload_retry_reuses_batch_id_new_counter(env):
+    import json
+    import httpx
+    posts = []
+
+    def iocs(req):
+        posts.append(req)
+        if len(posts) == 1:
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"accepted": 0, "rejected": []})
+    _sync_all(_routed({"/api/v1/sync/iocs": iocs}))
+    assert len(posts) == 2
+    assert json.loads(posts[0].content)["batch_id"] == json.loads(posts[1].content)["batch_id"]
+    assert int(posts[1].headers["x-cip-counter"]) > int(posts[0].headers["x-cip-counter"])
+    assert _row().last_error is None
+
+
+def test_upload_failure_after_retry_is_not_retried_again_in_cycle(env):
+    seen = []
+    _sync_all(_routed({"/api/v1/sync/iocs": lambda r: _err(503, "unavailable")}, seen))
+    assert len([r for r in seen if r.url.path == "/api/v1/sync/iocs"]) == 2  # upload's own retry only
+
+
+def test_second_runner_skips_while_lock_is_held(env):
+    from sqlalchemy import text
+
+    from worker.cip_sync import CIP_SYNC_LOCK
+    from worker.database import engine
+    seen = []
+
+    async def locked_run():
+        import httpx
+
+        from worker.cip_sync import sync_once
+        from worker.database import AsyncSessionLocal
+        async with engine.connect() as holder:
+            await holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": CIP_SYNC_LOCK})
+            async with httpx.AsyncClient(transport=httpx.MockTransport(_routed({}, seen))) as client:
+                async with AsyncSessionLocal() as db:
+                    await sync_once(db, client=client, retry_delay=0)
+            await holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CIP_SYNC_LOCK})
+    _run(locked_run())
+    assert seen == [] and _row().last_sync_at is None
+
+
+def test_lock_released_after_cycle_and_after_error(env):
+    from sqlalchemy import text
+
+    from worker.cip_sync import CIP_SYNC_LOCK
+    from worker.database import engine
+
+    def boom(req):
+        raise RuntimeError("bug")
+    seen = []
+    try:
+        _sync_all(_routed({"/api/v1/sync/iocs": boom}, seen))
+    except RuntimeError:
+        pass
+
+    async def free():
+        async with engine.connect() as c:
+            got = (await c.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": CIP_SYNC_LOCK})).scalar_one()
+            await c.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CIP_SYNC_LOCK})
+            return got
+    assert _run(free()) is True
+    seen.clear()
+    _sync_all(_routed({}, seen))
+    assert _run(free()) is True and len(seen) == 3  # no feedback queued

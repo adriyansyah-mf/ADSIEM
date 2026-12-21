@@ -1,5 +1,5 @@
 # worker/worker/cip_sync.py
-"""Periodic signed status sync to Central Intel (CIP).
+"""Periodic signed sync with Central Intel (CIP): status, IOC upload, feedback, community pull.
 
 Runs as a 'once' loop (one sender in the cluster), so the signed counter never races.
 Only status 'connected' syncs. CIP errors never raise out of the loop.
@@ -10,9 +10,11 @@ from datetime import datetime, timezone
 
 import httpx
 import structlog
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from worker.cip_client import CipError, signed_post
+from worker.cip_community import pull_community
+from worker.cip_upload import upload_feedback, upload_iocs
 from worker.models import CipConnection
 from worker.redis_client import get_redis
 
@@ -20,6 +22,7 @@ log = structlog.get_logger()
 
 CLIENT_VERSION = "1.0.0"  # same literal as server-api's central_intel.CLIENT_VERSION
 SYNC_PATH = "/api/v1/sync/status"
+CIP_SYNC_LOCK = 0x43495053594E43  # pg_try_advisory_lock key: one runner of the whole cycle
 SYNC_NOW_KEY = "siem:cip_sync:now"
 POLL_SECONDS = 10
 INTERVAL_SECONDS = 300
@@ -49,49 +52,117 @@ def _message(exc: Exception) -> str:
     return str(exc) or exc.__class__.__name__
 
 
-async def sync_once(db, *, client: httpx.AsyncClient | None = None,
-                    retry_delay: float = RETRY_DELAY_SECONDS) -> None:
-    row = (await db.execute(select(CipConnection.status, CipConnection.last_error)
-                            .where(CipConnection.id == 1))).one_or_none()
-    if row is None or row.status != "connected":
-        return
-    payload = {"client_version": CLIENT_VERSION, "last_error": row.last_error}
+async def _stop_cycle(db, exc: CipError) -> bool:
+    """The mapping shared by every step. True when the cycle must stop: the state is
+    already written (revoked, frozen, clock skew) or there is no identity to sign with."""
+    if exc.status == 0 and exc.code == "not_connected":
+        log.info("cip_sync_not_connected")
+        return True
+    if exc.status == 401 and exc.code in ("revoked", "unknown_installation"):
+        await _update(db, status="revoked", last_error=exc.message or exc.code)
+        return True
+    if exc.status == 409 and exc.code == "identity_conflict":
+        await _update(db, status="frozen", last_error=CONFLICT_MESSAGE)
+        return True
+    if exc.status == 401 and exc.code == "clock_skew":
+        # last_sync_at moves too, so the loop does not resend every 10 seconds
+        await _update(db, last_sync_at=_now(), last_error=CLOCK_SKEW_MESSAGE)
+        return True
+    return False
 
+
+async def _record_failure(db, failure: Exception) -> bool:
+    """Write last_error for an unmapped or transient failure. Returns True when it is
+    worth retrying (connection error or 5xx)."""
+    unmapped = isinstance(failure, CipError) and failure.status < 500
+    if unmapped:
+        log.warning("cip_sync_unmapped_error", status=failure.status, code=failure.code)
+    await _update(db, last_sync_at=_now(), last_error=_message(failure))
+    return not unmapped and _retriable(failure)
+
+
+async def _status_step(db, client, retry_delay: float) -> bool:
+    """Heartbeat with one cycle-level retry (new counter). True when the IOC steps may run."""
+    row = (await db.execute(select(CipConnection.last_error).where(CipConnection.id == 1))).one()
+    payload = {"client_version": CLIENT_VERSION, "last_error": row.last_error}
     for attempt in (1, 2):
         try:
             await signed_post(db, SYNC_PATH, payload, client=client)
         except CipError as exc:
-            if exc.status == 0 and exc.code == "not_connected":
-                log.info("cip_sync_not_connected")
-                return
-            if exc.status == 401 and exc.code in ("revoked", "unknown_installation"):
-                await _update(db, status="revoked", last_error=exc.message or exc.code)
-                return
-            if exc.status == 409 and exc.code == "identity_conflict":
-                await _update(db, status="frozen", last_error=CONFLICT_MESSAGE)
-                return
-            if exc.status == 401 and exc.code == "clock_skew":
-                # last_sync_at moves too, so the loop does not resend every 10 seconds
-                await _update(db, last_sync_at=_now(), last_error=CLOCK_SKEW_MESSAGE)
-                return
+            if await _stop_cycle(db, exc):
+                return False
             failure: Exception = exc
         except httpx.HTTPError as exc:
             failure = exc
         else:
             now = _now()
             await _update(db, last_sync_at=now, last_ok_at=now, last_error=None)
-            return
-
-        unmapped = isinstance(failure, CipError) and failure.status < 500
-        if unmapped:
-            log.warning("cip_sync_unmapped_error", status=failure.status, code=failure.code)
-        await _update(db, last_sync_at=_now(), last_error=_message(failure))
-        if unmapped:
-            return
-        if attempt == 1 and _retriable(failure):
+            return True
+        if await _record_failure(db, failure) and attempt == 1:
             await asyncio.sleep(retry_delay)
             continue
+        return False
+    return False
+
+
+async def _ioc_step(db, name: str, step) -> bool:
+    """One IOC step. The step does its own in-cycle retry (same batch_id, new counter), so
+    there is no second retry here. A failure is recorded and the cycle goes on (CIP keeps
+    serving while the last good upload is under 7 days old); only revoked, frozen, clock
+    skew or a missing identity stop it. 403 sharing_stale is a flag, not an error."""
+    try:
+        await step()
+    except CipError as exc:
+        if await _stop_cycle(db, exc):
+            return False
+        if exc.status == 403 and exc.code == "sharing_stale":
+            await _update(db, sharing_stale=True)
+            return True
+        failure: Exception = exc
+    except httpx.HTTPError as exc:
+        failure = exc
+    else:
+        return True
+    log.warning("cip_sync_step_failed", step=name)
+    await _record_failure(db, failure)
+    return True
+
+
+async def _cycle(db, client, retry_delay: float) -> None:
+    status = (await db.execute(select(CipConnection.status).where(CipConnection.id == 1))).scalar_one_or_none()
+    if status != "connected":
         return
+    if not await _status_step(db, client, retry_delay):
+        return
+    steps = (
+        ("upload_iocs", lambda: upload_iocs(db, client=client, retry_delay=retry_delay)),
+        ("upload_feedback", lambda: upload_feedback(db, client=client, retry_delay=retry_delay)),
+        ("pull_community", lambda: pull_community(db, client=client)),
+    )
+    for name, step in steps:
+        if not await _ioc_step(db, name, step):
+            return
+
+
+async def sync_once(db, *, client: httpx.AsyncClient | None = None,
+                    retry_delay: float = RETRY_DELAY_SECONDS) -> None:
+    """One cycle: status, upload_iocs, upload_feedback, pull_community. Exactly one runner
+    at a time (a second one skips quietly): two overlapping pull_community runs could both
+    meet a reset and overwrite the stored reset start. The lock is session level, so it
+    lives on its own connection; it is released on close even if the unlock fails."""
+    async with db.bind.connect() as lock_conn:
+        got = (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"),
+                                       {"k": CIP_SYNC_LOCK})).scalar_one()
+        if not got:
+            log.info("cip_sync_skipped_locked")
+            return
+        try:
+            await _cycle(db, client, retry_delay)
+        finally:
+            try:
+                await lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": CIP_SYNC_LOCK})
+            except Exception as exc:  # the lock dies with the connection anyway
+                log.warning("cip_sync_unlock_failed", error=str(exc))
 
 
 async def _due(db, flag: bool) -> bool:
