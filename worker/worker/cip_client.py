@@ -1,0 +1,89 @@
+# worker/worker/cip_client.py
+"""Signed HTTP client for Central Intel (CIP).
+
+Every request carries an Ed25519 signature and a counter that only goes up. The
+protocol is in the CIP repo (docs/protocol/signing.md); tests/fixtures/cip_signing_vector.json
+is the shared test vector.
+"""
+import base64
+import hashlib
+import json
+import time
+
+import httpx
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sqlalchemy import update
+
+from worker.models import CipConnection
+
+TIMEOUT = 15.0
+
+
+class CipError(Exception):
+    """A non-2xx answer from CIP. code comes from {"error":{"code","message"}}."""
+
+    def __init__(self, status: int, code: str, message: str = ""):
+        super().__init__(f"CIP {status} {code}: {message}" if message else f"CIP {status} {code}")
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def canonical(method: str, path_and_query: str, ts: int, counter: int, body: bytes) -> str:
+    return "\n".join([
+        "CIP1",
+        method.upper(),
+        path_and_query,
+        str(ts),
+        str(counter),
+        hashlib.sha256(body).hexdigest(),
+    ])
+
+
+def sign(seed: bytes, canonical_str: str) -> str:
+    return base64.b64encode(Ed25519PrivateKey.from_private_bytes(seed).sign(canonical_str.encode())).decode()
+
+
+def _error_from(resp: httpx.Response) -> CipError:
+    code, message = "unknown", ""
+    try:
+        err = resp.json()["error"]
+        code, message = str(err["code"]), str(err.get("message", ""))
+    except (ValueError, KeyError, TypeError):
+        pass
+    return CipError(resp.status_code, code, message)
+
+
+async def signed_post(db, path: str, payload: dict, *,
+                      client: httpx.AsyncClient | None = None) -> httpx.Response:
+    """POST payload to CIP. The counter is bumped and committed first, so a retry after a
+    timeout (the request may have arrived) never reuses a value. httpx errors propagate."""
+    row = (await db.execute(
+        update(CipConnection).where(CipConnection.id == 1)
+        .values(counter=CipConnection.counter + 1)
+        .returning(CipConnection.counter, CipConnection.cip_url,
+                   CipConnection.installation_id, CipConnection.private_key)
+    )).one_or_none()
+    await db.commit()
+    if row is None or not (row.cip_url and row.installation_id and row.private_key):
+        raise CipError(0, "not_connected", "no CIP identity stored")
+
+    body = json.dumps(payload, separators=(",", ":")).encode()  # hashed and sent as is
+    ts = int(time.time())
+    sig = sign(base64.b64decode(row.private_key), canonical("POST", path, ts, row.counter, body))
+    headers = {
+        "Content-Type": "application/json",
+        "X-CIP-Installation": str(row.installation_id),
+        "X-CIP-Timestamp": str(ts),
+        "X-CIP-Counter": str(row.counter),
+        "X-CIP-Signature": sig,
+    }
+    url = row.cip_url.rstrip("/") + path
+    if client is None:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as c:
+            resp = await c.post(url, content=body, headers=headers)
+    else:
+        resp = await client.post(url, content=body, headers=headers, timeout=TIMEOUT)
+    if not resp.is_success:
+        raise _error_from(resp)
+    return resp

@@ -1,0 +1,11 @@
+{
+  "body": "{\"client_version\":\"1.42.0\",\"last_error\":null}",
+  "canonical": "CIP1\nPOST\n/api/v1/sync/status\n1766300000\n7\n88ccff43468ccf7cf158c998ea6c2460e7481bc013c1024c04acf30c46b0c345",
+  "counter": 7,
+  "method": "POST",
+  "path": "/api/v1/sync/status",
+  "public_key_b64": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+  "seed_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  "signature_b64": "PhX2dVHjEZue4MdCCv9/eiCdvvyY+yQagWgNB8pF6UGs/ynnU19AxFjYLpQwIbI9klqNCxcTOwW5agi1x3T6Bw==",
+  "timestamp": 1766300000
+}
