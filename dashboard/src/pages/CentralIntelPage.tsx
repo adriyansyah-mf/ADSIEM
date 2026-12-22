@@ -39,6 +39,10 @@ function errorText(e: unknown): string {
 const PAGE = 50
 type Tab = 'status' | 'sent' | 'received'
 interface SentItem { batch_id: string; ioc_type: string; value: string; kind: string; category: string | null; sent_at: string }
+interface SentSample {
+  sha256: string; state: 'uploaded' | 'known' | 'skipped'; reason: string | null; size: number
+  file_type: string; engine: string; label: string | null; sent_at: string
+}
 interface ReceivedItem {
   ioc_type: string; value: string; state: 'active' | 'withdrawn'; score: number | null; org_count: number | null
   category: string | null; family: string | null; expires_at: string | null; dismissed_reason: string | null
@@ -84,13 +88,33 @@ function IocTable<T>({ path, columns, row, empty }: {
   )
 }
 
+function sampleStatus(i: SentSample): string {
+  if (i.state === 'uploaded') return 'Terunggah'
+  if (i.state === 'known') return 'Sudah ada di pusat'
+  return i.reason ? `Dilewati (${i.reason})` : 'Dilewati'
+}
+
+function sizeText(n: number): string {
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MiB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`
+  return `${n} B`
+}
+
 function SentTab() {
   return (
-    <IocTable<SentItem> path="/api/central-intel/sent" empty="Belum ada IOC yang dikirim."
-      columns={['Tipe', 'Nilai', 'Jenis', 'Kategori', 'Batch', 'Waktu']}
-      row={i => ({ key: `${i.batch_id}${i.ioc_type}${i.value}`, cells: [
-        i.ioc_type, <span className="cv-mono">{i.value}</span>, i.kind, i.category ?? '—',
-        <span className="cv-mono" title={i.batch_id}>{i.batch_id.slice(0, 8)}…</span>, ago(i.sent_at)] })} />
+    <div className="cv-stack" style={{ gap: 16 }}>
+      <IocTable<SentItem> path="/api/central-intel/sent" empty="Belum ada IOC yang dikirim."
+        columns={['Tipe', 'Nilai', 'Jenis', 'Kategori', 'Batch', 'Waktu']}
+        row={i => ({ key: `${i.batch_id}${i.ioc_type}${i.value}`, cells: [
+          i.ioc_type, <span className="cv-mono">{i.value}</span>, i.kind, i.category ?? '—',
+          <span className="cv-mono" title={i.batch_id}>{i.batch_id.slice(0, 8)}…</span>, ago(i.sent_at)] })} />
+      <h3 className="cv-eyebrow">Sampel</h3>
+      <IocTable<SentSample> path="/api/central-intel/sent-samples" empty="Belum ada sampel yang dikirim."
+        columns={['SHA-256', 'Tipe', 'Ukuran', 'Engine', 'Family', 'Status', 'Waktu']}
+        row={i => ({ key: i.sha256, cells: [
+          <span className="cv-mono" title={i.sha256}>{i.sha256.slice(0, 8)}…</span>, i.file_type || '—',
+          sizeText(i.size), i.engine || '—', i.label || '—', sampleStatus(i), ago(i.sent_at)] })} />
+    </div>
   )
 }
 

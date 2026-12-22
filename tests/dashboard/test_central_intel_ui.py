@@ -30,7 +30,7 @@ def central(page):
     page.add_init_script("localStorage.setItem('siem-auth', " + json.dumps(json.dumps({
         "state": {"accessToken": "fixture-only", "user": USER}, "version": 0,
     })) + ")")
-    state = {"connection": dict(DISCONNECTED), "writes": []}
+    state = {"connection": dict(DISCONNECTED), "writes": [], "samples": []}
 
     def respond(route):
         req = route.request
@@ -51,6 +51,10 @@ def central(page):
             state["writes"].append(("POST", path, req.post_data_json))
             state["connection"] = dict(CONNECTED)
             body = state["connection"]
+        elif path == "/api/central-intel/sent":
+            body = {"total": 0, "items": []}
+        elif path == "/api/central-intel/sent-samples":
+            body = {"total": len(state["samples"]), "items": state["samples"]}
         elif path == "/api/central-intel/sync":
             state["writes"].append(("POST", path, None))
             status, body = 202, {"queued": True}
@@ -147,3 +151,30 @@ def test_connected_page_has_status_sent_received_tabs(page, central):
     for name in ("Status", "Dikirim", "Diterima"):
         expect(page.get_by_role("button", name=name, exact=True)).to_be_visible(timeout=15000)
     expect(page.get_by_text("https://cip.example.com")).to_be_visible()
+
+
+def _sample(sha, state, reason=None):
+    return {"sha256": sha, "state": state, "reason": reason, "size": 2048, "file_type": "pe",
+            "engine": "yara", "label": "Emotet", "sent_at": "2026-12-21T07:30:00Z"}
+
+
+def test_sent_tab_shows_samples_table(page, central):
+    state, expect = central
+    state["connection"] = dict(CONNECTED)
+    state["samples"] = [_sample("a1" * 32, "uploaded"), _sample("b2" * 32, "known"),
+                        _sample("c3" * 32, "skipped", "sample_too_large")]
+    page.goto(BASE_URL + "/settings/central-intel")
+    page.get_by_role("button", name="Dikirim", exact=True).click()
+    expect(page.get_by_text("Sampel", exact=True)).to_be_visible(timeout=15000)
+    expect(page.get_by_text("Terunggah", exact=True)).to_be_visible()
+    expect(page.get_by_text("Sudah ada di pusat", exact=True)).to_be_visible()
+    expect(page.get_by_text("Dilewati (sample_too_large)", exact=True)).to_be_visible()
+    expect(page.get_by_text("a1a1a1a1…")).to_be_visible()
+
+
+def test_sent_tab_samples_empty_text(page, central):
+    state, expect = central
+    state["connection"] = dict(CONNECTED)
+    page.goto(BASE_URL + "/settings/central-intel")
+    page.get_by_role("button", name="Dikirim", exact=True).click()
+    expect(page.get_by_text("Belum ada sampel yang dikirim.")).to_be_visible(timeout=15000)

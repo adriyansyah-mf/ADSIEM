@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
-from app.models.models import CipCommunityIoc, CipConnection, CipSentIoc, User
+from app.models.models import CipCommunityIoc, CipConnection, CipSentIoc, CipSentSample, User
 from app.services import central_intel as svc
 from app.services.audit import audit_safe
 
@@ -116,6 +116,19 @@ async def sent(_: Superadmin, db: Annotated[AsyncSession, Depends(get_db)],
     return {"total": total, "items": [
         {"batch_id": str(r.batch_id), "ioc_type": r.ioc_type, "value": r.value, "kind": r.kind,
          "category": r.category, "sent_at": _iso(r.sent_at)} for r in rows]}
+
+
+@router.get("/sent-samples")
+async def sent_samples(_: Superadmin, db: Annotated[AsyncSession, Depends(get_db)],
+                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """Samples offered to Central Intel, newest first. Only the hash and what CIP is told
+    (size, type, engine, label); never the file name, path, host, group or rule."""
+    total = (await db.execute(select(func.count()).select_from(CipSentSample))).scalar_one()
+    rows = (await db.execute(select(CipSentSample).order_by(CipSentSample.sent_at.desc(), CipSentSample.sha256)
+                             .limit(limit).offset(offset))).scalars().all()
+    return {"total": total, "items": [
+        {"sha256": r.sha256, "state": r.state, "reason": r.reason, "size": r.size, "file_type": r.file_type,
+         "engine": r.engine, "label": r.label, "sent_at": _iso(r.sent_at)} for r in rows]}
 
 
 @router.get("/received")
