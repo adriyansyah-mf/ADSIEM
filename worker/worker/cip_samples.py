@@ -210,10 +210,11 @@ async def _check(db, batch: list[Candidate], client, retry_delay: float) -> tupl
                                             client=client), retry_delay)
     try:
         body = resp.json()
-        need = {s for s in body.get("need", []) if isinstance(s, str)}
+        need = {s for s in body["need"] if isinstance(s, str)}
         rejected = {int(r["index"]): str(r["code"])[:40] for r in body.get("rejected", [])}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return set(), {}
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        # An answer we cannot read must not mark the batch known: retry next cycle.
+        raise CipError(200, "bad_response") from exc
     return need, rejected
 
 

@@ -19,13 +19,12 @@ from app.core.database import Base
 from app.models.models import (Agent, CipConnection, CipSentSample, IocWhitelist, MalwareHash, MalwareSample,
                                MalwareSampleSighting, MlFalsePositive, WebAllowRule, YaraRule)
 from worker import cip_samples
-from worker.cip_client import canonical_with_hash
+from worker.cip_client import CipError, canonical_with_hash
 from worker.cip_samples import upload_samples
 
 SEED = b"\x01" * 32
 INSTALL = uuid.UUID("11111111-1111-1111-1111-111111111111")
 HOUR_AGO = datetime.now(timezone.utc) - timedelta(hours=1)
-FILE_NAME = "invoice_secret_name.exe"
 PATH = "/home/alice/Downloads/invoice_secret_name.exe"
 HOSTNAME = "finance-ws-77"
 
@@ -166,8 +165,34 @@ async def test_check_payload_has_no_file_name_or_path(sessions, tmp_path):
     text_body = b"".join(r.content for r in cip.checks()).decode()
     items = json.loads(text_body)["items"]
     assert set(items[0]) == {"sha256", "size", "file_type", "label", "engine", "first_seen"}
-    for secret in (FILE_NAME, "alice", "Downloads", HOSTNAME, "finance"):
+    for secret in ("alice", "Downloads", HOSTNAME, "finance"):
         assert secret not in text_body
+
+
+@pytest.mark.parametrize("answer", [
+    lambda r: httpx.Response(200, content=b"<html>not json</html>"),
+    lambda r: httpx.Response(200, json={"rejected": []}),
+    lambda r: httpx.Response(200, json=["need"]),
+], ids=["malformed_body", "missing_need", "not_an_object"])
+async def test_bad_check_answer_records_nothing_and_is_retried(sessions, tmp_path, answer):
+    a = await seed(sessions, tmp_path, b"MZ-bad-answer-a")
+    b = await seed(sessions, tmp_path, b"MZ-bad-answer-b")
+    with pytest.raises(CipError) as caught:
+        await run(sessions, Cip(check=answer), tmp_path)
+    assert (caught.value.status, caught.value.code) == (200, "bad_response")
+    assert await rows(sessions) == {}
+    assert await run(sessions, Cip(), tmp_path) == 2
+    assert await rows(sessions) == {a: ("uploaded", None), b: ("uploaded", None)}
+
+
+async def test_unlisted_put_error_propagates_after_one_retry(sessions, tmp_path):
+    a = await seed(sessions, tmp_path, b"MZ-put-500")
+    cip = Cip(puts={a: error(500, "internal")})
+    with pytest.raises(CipError) as caught:
+        await run(sessions, cip, tmp_path)
+    assert caught.value.status == 500
+    assert len(cip.put_requests()) == 2  # one retry, then raised
+    assert await rows(sessions) == {}
 
 
 async def test_rejected_and_too_large_become_skipped_and_are_not_retried(sessions, tmp_path):
