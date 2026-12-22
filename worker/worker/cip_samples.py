@@ -22,8 +22,8 @@ upload_samples offers candidates to CIP (check), then sends only the files CIP a
 (PUT, streamed in 1 MiB chunks, never whole in memory). One cip_sent_samples row per
 sha256 is written after CIP answered: uploaded, known (CIP already had it) or skipped
 (CIP refused it, `reason` is its code). Nothing is written when CIP says its sample
-storage is unavailable (503 samples_unavailable) or when the file vanished: both are
-tried again next cycle."""
+storage is unavailable (503 samples_unavailable), is busy (429 busy on PUT) or when the file
+vanished: all are tried again next cycle."""
 from __future__ import annotations
 
 import asyncio
@@ -138,7 +138,7 @@ async def collect_candidates(db, limit: int, root: str) -> list[Candidate]:
             if not known and not yara:
                 continue
             label = next((f for f in (safe_family(r, trust.public_families) for r in known + yara) if f), None)
-            found.append(Candidate(s.sha256, int(s.size), s.file_type or "", label,
+            found.append(Candidate(s.sha256, int(s.size), s.file_type or "data", label,
                                    "known_malware" if known else "yara_builtin", s.first_seen))
             if len(found) >= limit:
                 break
@@ -257,6 +257,10 @@ async def upload_samples(db, *, client: httpx.AsyncClient | None = None,
             resp = await _retry(lambda: _put_once(db, root, c, client), retry_delay)
         except CipError as exc:
             if _unavailable(exc):
+                return uploaded
+            if exc.status == 429 and exc.code == "busy":
+                # CIP is already taking its maximum of uploads: stop for this cycle, nothing is written.
+                log.info("cip_samples_busy")
                 return uploaded
             if exc.status == 413 and exc.code == "sample_too_large":
                 await _record(db, c, "skipped", "sample_too_large")

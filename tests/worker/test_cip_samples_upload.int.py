@@ -297,3 +297,17 @@ async def test_samples_dir_missing_logs_once_and_skips(sessions, tmp_path):
     assert await run(sessions, cip, gone) == 0
     assert cip.requests == []
     assert cip_samples._missing_logged is True
+
+
+async def test_put_busy_is_silent_and_tried_again_next_cycle(sessions, tmp_path):
+    """CIP answers 429 busy on PUT: no row, no error, the cycle stops, the next cycle uploads."""
+    a = await seed(sessions, tmp_path, b"MZ-busy-a")
+    b = await seed(sessions, tmp_path, b"MZ-busy-b")
+    cip = Cip(puts={a: error(429, "busy"), b: error(429, "busy")})
+    assert await run(sessions, cip, tmp_path) == 0
+    assert await rows(sessions) == {}
+    assert len(cip.put_requests()) == 1  # not retried within the cycle: 429 is not a fault
+    async with sessions() as db:
+        assert (await db.execute(text("SELECT last_error FROM cip_connection"))).scalar_one() is None
+    assert await run(sessions, Cip(), tmp_path) == 2
+    assert await rows(sessions) == {a: ("uploaded", None), b: ("uploaded", None)}

@@ -210,6 +210,15 @@ async def test_limit_is_applied_after_filters(sessions, agent_id, tmp_path):
     assert shas(await candidates(sessions, tmp_path, limit=2)) == shas_[1:3]
 
 
+async def test_empty_file_type_is_sent_as_data(sessions, agent_id, tmp_path):
+    """CIP rejects an empty file_type as bad_enum, which would skip the sample for good."""
+    write(tmp_path, SHA_A)
+    await add(sessions, sample(SHA_A, file_type=""), sighting(SHA_A, agent_id, "known_malware", "Emotet"))
+    (c,) = await candidates(sessions, tmp_path)
+    assert c.file_type == "data"
+    assert c.to_json()["file_type"] == "data"
+
+
 def test_path_traversal_sha_is_rejected(tmp_path):
     write(tmp_path, SHA_A)
     assert sample_file(str(tmp_path), SHA_A) == tmp_path / "aa" / "aa" / f"{SHA_A}.bin"
