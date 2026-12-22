@@ -1705,6 +1705,25 @@ class CipSentIoc(Base):
     )
 
 
+class CipSentSample(Base):
+    """What happened to each sample offered to Central Intel (one row per SHA-256):
+    uploaded (the bytes went), known (CIP already had it) or skipped (never sent,
+    `reason` says why). A sha256 with a row here is not offered again."""
+    __tablename__ = "cip_sent_samples"
+    sha256    = Column(String(64), primary_key=True)
+    state     = Column(String(10), nullable=False)
+    reason    = Column(String(40))
+    size      = Column(BigInteger, nullable=False, default=0, server_default="0")
+    file_type = Column(String(32), nullable=False, default="", server_default="")
+    engine    = Column(String(20), nullable=False, default="", server_default="")
+    label     = Column(String(64))
+    sent_at   = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    __table_args__ = (
+        CheckConstraint("state IN ('uploaded', 'known', 'skipped')", name="ck_cip_sent_samples_state"),
+        Index("ix_cip_sent_samples_sent_at", text("sent_at DESC")),
+    )
+
+
 class CipUploadCursor(Base):
     """How far each local IOC source has been uploaded (source: ip_block_entries,
     web_block_entries, malware_hashes, malware_sample_sightings)."""
