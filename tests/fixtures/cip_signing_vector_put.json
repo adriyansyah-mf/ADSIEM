@@ -1,0 +1,11 @@
+{
+  "body": "hello",
+  "canonical": "CIP1\nPUT\n/api/v1/sync/samples/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\n1766300000\n9\n2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+  "counter": 9,
+  "method": "PUT",
+  "path": "/api/v1/sync/samples/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+  "public_key_b64": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+  "seed_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  "signature_b64": "5F5sCjYqMCI4SagOSTd/0TFZ0ovITmw4vDNsSd1M3/kktpckzo139jm6wcFOp/EiSSTsvyuX0WUZ8VIC6NV5DQ==",
+  "timestamp": 1766300000
+}

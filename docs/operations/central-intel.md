@@ -51,6 +51,18 @@ After you connect, ADSIEM shares indicators of compromise (IOCs) with the other 
 
 **Community hashes do not expire.** IPs and domains from the community carry an expiry and are removed when CIP withdraws them or the expiry passes. A community hash has no expiry and is only removed by a withdrawal from CIP. After you disconnect or the installation is revoked no withdrawal can arrive, so the community hashes already received keep blocking. To clear them, a superadmin marks each one **Not malware** on Malware hashes (one by one, no bulk) and picks **Tidak relevan untuk kami**, which stays local; **False positive** would queue feedback for a CIP the installation is no longer connected to. A community IP or domain can be removed the same way if you do not want to wait for its expiry.
 
+## Sampel
+
+Besides IOCs, ADSIEM can share the malware files themselves with CIP (for example `https://cip.example.com`) so other organizations can analyze them.
+
+**What is uploaded.** Only the file bytes of a sample your agents detected as malware (the same files listed in [Malware samples](malware-samples.md)), plus its SHA-256, size, file type, the detection engine and the family label. A sample larger than 100 MiB is never sent. Samples are shared as TLP:AMBER: they are only available to CIP and its analysts and are **not shared with other client organizations**.
+
+**What is not uploaded.** File names, paths, hostnames, group names, rule names, usernames and any log content or alert detail.
+
+**Requirement.** The worker reads the files from the `malware_samples` volume, so that volume must be mounted in the worker container (read-only is enough). Without it no sample is offered and the **Sampel** table stays empty.
+
+**Checking what happened.** Open **Settings -> Central Intel -> Dikirim**; the **Sampel** table below the IOCs lists each sample with its shortened SHA-256, type, size, engine, family, status and time. The status is **Terunggah** (the bytes were sent), **Sudah ada di pusat** (CIP already had that SHA-256, nothing was sent) or **Dilewati (alasan)** (it was not sent; the reason is the code CIP or the worker gave, for example `sample_too_large`). Each SHA-256 is handled once.
+
 ## Network
 
 ADSIEM needs outbound HTTPS (port 443) to one hostname: the CIP URL. No inbound port is opened. Only `https` URLs are accepted.

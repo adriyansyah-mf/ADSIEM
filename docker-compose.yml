@@ -308,11 +308,14 @@ services:
       ARCHIVE_S3_CA_BUNDLE: ${ARCHIVE_S3_CA_BUNDLE:-}
       ARCHIVE_S3_OBJECT_LOCK_DAYS: ${ARCHIVE_S3_OBJECT_LOCK_DAYS:-0}
       ARCHIVE_SPOOL_DIR: ${ARCHIVE_SPOOL_DIR:-}
+      # Central Intel sample upload reads the files agents detected as malware (server-api writes them)
+      MALWARE_SAMPLES_DIR: /samples
     volumes:
       - ./decoders:/app/decoders:ro
       - ./rules:/app/rules:ro
       - ./mmdb:/app/mmdb:ro
       - ${BACKUP_DIR:-./backups}/archive:/archive
+      - malware_samples:/samples:ro
     depends_on:
       postgres:
         condition: service_healthy

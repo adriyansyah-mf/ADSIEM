@@ -14,6 +14,7 @@ from sqlalchemy import select, text, update
 
 from worker.cip_client import CipError, retriable, signed_post
 from worker.cip_community import pull_community
+from worker.cip_samples import upload_samples
 from worker.cip_upload import upload_feedback, upload_iocs
 from worker.models import CipConnection
 from worker.redis_client import get_redis
@@ -133,6 +134,7 @@ async def _cycle(db, client, retry_delay: float) -> None:
         ("upload_iocs", lambda: upload_iocs(db, client=client, retry_delay=retry_delay)),
         ("upload_feedback", lambda: upload_feedback(db, client=client, retry_delay=retry_delay)),
         ("pull_community", lambda: pull_community(db, client=client)),
+        ("upload_samples", lambda: upload_samples(db, client=client, retry_delay=min(retry_delay, 2.0))),
     )
     for name, step in steps:
         if not await _ioc_step(db, name, step):
@@ -141,7 +143,7 @@ async def _cycle(db, client, retry_delay: float) -> None:
 
 async def sync_once(db, *, client: httpx.AsyncClient | None = None,
                     retry_delay: float = RETRY_DELAY_SECONDS) -> None:
-    """One cycle: status, upload_iocs, upload_feedback, pull_community. Any status failure
+    """One cycle: status, upload_iocs, upload_feedback, pull_community, upload_samples. Any status failure
     stops the cycle (the IOC steps do not run). Exactly one runner at a time (a second one
     skips quietly): two overlapping pull_community runs could both meet a reset and
     overwrite the stored reset start. The lock is session level, so it lives on its own
