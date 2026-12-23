@@ -210,6 +210,10 @@ class Decoder(Base):
     is_enabled = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=now_utc)
     updated_at = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    # Central Intel provenance; NULL for rows that did not come from CIP
+    source        = Column(Text)
+    external_id   = Column(Text)
+    upstream_hash = Column(Text)
 
 class Alert(Base):
     __tablename__ = "alerts"
@@ -962,6 +966,10 @@ class YaraRule(Base):
     test_result = Column(JSONB)   # {"status", "fingerprint", "results": [...], "at"}
     activated_by = Column(UUID(as_uuid=True))
     activated_at = Column(DateTime(timezone=True))
+    # Central Intel provenance; NULL for rows that did not come from CIP
+    source        = Column(Text)
+    external_id   = Column(Text)
+    upstream_hash = Column(Text)
 
 class YaraDraft(Base):
     """A YARA rule the AI drafted from one suspicious file's features (never the

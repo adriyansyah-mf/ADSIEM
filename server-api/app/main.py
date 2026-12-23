@@ -612,6 +612,23 @@ async def _migrate_rule_source_columns() -> None:
             ON rules(source, external_id) WHERE external_id IS NOT NULL
         """))
 
+async def _migrate_content_source_columns() -> None:
+    """Central Intel provenance on decoders and yara_rules. Existing rows keep source NULL;
+    decoders.name stays globally unique."""
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        for table in ("decoders", "yara_rules"):
+            await conn.execute(text(f"""
+                ALTER TABLE {table}
+                ADD COLUMN IF NOT EXISTS source TEXT,
+                ADD COLUMN IF NOT EXISTS external_id TEXT,
+                ADD COLUMN IF NOT EXISTS upstream_hash TEXT
+            """))
+            await conn.execute(text(f"""
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_{table}_cip_external_id
+                ON {table}(source, external_id) WHERE source = 'cip'
+            """))
+
 async def _migrate_policy_staging() -> None:
     """Staged protection policy rollout (routes/policies.py)."""
     from sqlalchemy import text
@@ -747,6 +764,7 @@ async def lifespan(app: FastAPI):
         await _migrate_agent_enrollment_columns()
         await _migrate_agent_token_rotation()
         await _migrate_rule_source_columns()
+        await _migrate_content_source_columns()
         await _migrate_drop_alerts_event_fk()
         await _migrate_policy_staging()
         await _migrate_user_availability()
