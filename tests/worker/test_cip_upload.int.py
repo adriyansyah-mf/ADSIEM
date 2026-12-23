@@ -43,7 +43,8 @@ async def sessions():
     engine = create_async_engine(url)
     tables = _tables()
     async with engine.begin() as connection:
-        await connection.run_sync(lambda c: Base.metadata.drop_all(c, tables=tables))
+        for table in tables:  # CASCADE: tables left by earlier tests may reference these
+            await connection.execute(text(f'DROP TABLE IF EXISTS "{table.name}" CASCADE'))
         await connection.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     async with maker() as db:
