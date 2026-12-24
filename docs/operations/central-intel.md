@@ -74,3 +74,13 @@ Setting `CIP_ALLOW_INSECURE=1` in the server-api environment also allows `http:/
 ## Without CIP
 
 Nothing in ADSIEM depends on CIP. If you never connect, disconnect, or CIP is down, detection, alerting, cases and every other feature keep working. Errors from CIP are shown on the page and never stop the worker or the API.
+
+## Konten (rules, decoder, YARA)
+
+CIP can send signed Sigma rules, decoders and YARA rules. The worker checks the package signature against the public keys a superadmin pinned and applies it every sync cycle; with no pinned key every package is refused.
+
+1. Pin the CIP content public key (get it from the CIP operator, not from the connection response): `PUT /api/central-intel/content` with `{"content_keys": ["<base64 public key>"]}`. The list replaces the old one, so for a rotation send both keys, then only the new one.
+2. Choose the channel (`stable` or `testing`) and the mode in the same call. `auto` applies each package; `staged` holds it until a superadmin presses **Apply** in **Settings -> Central Intel**.
+3. Local edits win. A rule, decoder or YARA rule you changed keeps its text and settings and shows a "newer version available" chip; an unedited one is updated in place and keeps its enabled state and level override. Objects CIP deprecates are disabled, never deleted. A failed object (it does not compile, or its name is already used locally) is listed in the content report and retried next cycle.
+
+Known limits: the worker image has no YARA compiler yet, so CIP YARA objects fail until it is added; a new version of an object currently arrives as a separate object instead of updating the earlier one. See the CIP content runbook for the operator side.
