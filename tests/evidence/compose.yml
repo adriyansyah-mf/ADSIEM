@@ -98,6 +98,8 @@ services:
     image: ${EVD_WORKER_IMAGE:-adsiem-evidence-worker:local}
     build:
       context: ../../worker
+      additional_contexts:
+        agent: ../../agent
     environment:
       <<: *backend-env
       DECODERS_DIR: /app/decoders
