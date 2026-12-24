@@ -46,17 +46,23 @@ async def engine(monkeypatch):
             await conn.execute(text(f'DROP TABLE IF EXISTS "{name}" CASCADE'))
             await conn.execute(text(OLD_DDL[name]))
             await conn.execute(text(INSERT[name]), {"name": "legacy"})
-    import app.main as api_main
-    monkeypatch.setattr(api_main, "engine", eng)
+    global _ENGINE
+    _ENGINE = eng
     try:
         yield eng
     finally:
+        _ENGINE = None
         await eng.dispose()
 
 
+_ENGINE = None
+
+
 async def migrate():
-    from app.main import _migrate_content_source_columns
-    await _migrate_content_source_columns()
+    # app.core.cip_migrations, not app.main: importing the whole API in the worker test process
+    # registers its Prometheus metrics a second time.
+    from app.core.cip_migrations import migrate_content_source_columns
+    await migrate_content_source_columns(_ENGINE)
 
 
 async def columns(engine, table):

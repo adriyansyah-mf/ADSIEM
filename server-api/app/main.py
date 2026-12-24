@@ -613,21 +613,8 @@ async def _migrate_rule_source_columns() -> None:
         """))
 
 async def _migrate_content_source_columns() -> None:
-    """Central Intel provenance on decoders and yara_rules. Existing rows keep source NULL;
-    decoders.name stays globally unique."""
-    from sqlalchemy import text
-    async with engine.begin() as conn:
-        for table in ("decoders", "yara_rules"):
-            await conn.execute(text(f"""
-                ALTER TABLE {table}
-                ADD COLUMN IF NOT EXISTS source TEXT,
-                ADD COLUMN IF NOT EXISTS external_id TEXT,
-                ADD COLUMN IF NOT EXISTS upstream_hash TEXT
-            """))
-            await conn.execute(text(f"""
-                CREATE UNIQUE INDEX IF NOT EXISTS ux_{table}_cip_external_id
-                ON {table}(source, external_id) WHERE source = 'cip'
-            """))
+    from app.core.cip_migrations import migrate_content_source_columns
+    await migrate_content_source_columns(engine)
 
 async def _migrate_cip_content_flag() -> None:
     """rules/decoders/yara_rules.cip_newer_available: set by the Central Intel content sync when
