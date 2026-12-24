@@ -461,3 +461,42 @@ async def test_locked_returns_false_while_another_connection_holds_the_lock(sess
             calls.append(1)
         monkeypatch.setattr(cip_sync, "apply_staged", runs)
         assert await cip_sync.apply_content_now(db) is True and calls == [1]
+
+
+async def test_new_version_and_rollback_update_the_single_row_by_stable_external_id(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    ext = "sigma:r1"  # CIP's id is <kind>:<name>, the same for every version
+    t = 1_800_001_000
+    v1 = h.item("sigma", "r1", RULE, ext=ext)
+    v2 = h.item("sigma", "r1", RULE2, ext=ext)
+    v2["version"] = "1.1.0"
+    await run(sessions, Cip(*h.build([v1], k, generated_at=t)))
+    await run(sessions, Cip(*h.build([v2], k, generated_at=t + 10)))
+    rows_ = await one(sessions, "SELECT content, external_id FROM rules")
+    assert [(r["content"], r["external_id"]) for r in rows_] == [(RULE2, ext)]
+    # an older package carrying the old content is refused by the replay guard
+    stale = await run(sessions, Cip(*h.build([v1], k, generated_at=t + 5)))
+    assert stale.error and "stale" in stale.error
+    assert (await one(sessions, "SELECT content FROM rules"))[0]["content"] == RULE2
+    # a rollback is a new package that re-publishes the old content: it updates the same row
+    back = await run(sessions, Cip(*h.build([v1], k, generated_at=t + 20)))
+    assert names(back.applied) == ["r1"]
+    assert [r["content"] for r in await one(sessions, "SELECT content FROM rules")] == [RULE]
+
+
+async def test_edited_row_is_flagged_not_duplicated_on_a_new_version(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    ext = "sigma:r1"
+    await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext=ext)], k)))
+    edited = RULE + "# tuned" + chr(10)
+    async with sessions() as db:
+        await db.execute(text("UPDATE rules SET content = :c, level_override = 'low', is_enabled = false"),
+                         {"c": edited})
+        await db.commit()
+    report = await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE2, ext=ext)], k)))
+    assert names(report.flagged) == ["r1"]
+    row = await one(sessions, "SELECT * FROM rules")
+    assert len(row) == 1 and row[0]["content"] == edited and row[0]["cip_newer_available"] is True
+    assert row[0]["level_override"] == "low" and row[0]["is_enabled"] is False

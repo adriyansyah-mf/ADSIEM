@@ -115,11 +115,24 @@ async def test_new_version_never_overwrites_a_local_edit(sessions):
     assert r.error is not None
 
 
-@pytest.mark.xfail(strict=True, reason="FINDING: CIP external_id is the per-version content object id, so "
-                   "ADSIEM sees 1.1.0 as a new object: it inserts a second rule instead of updating or "
-                   "flagging the first one")
-async def test_new_version_updates_or_flags_the_same_rule(sessions):
+async def test_new_version_flags_the_same_rule_when_edited(sessions):
     bodies, edited = await _through_local_edit(sessions)
     r = await sync(sessions, "stable-2.tar.gz", "stable")
     assert [e["name"] for e in r.flagged] == ["e2e-rule"], r
-    assert len(await rows(sessions, "SELECT * FROM rules")) == 1
+    found = await rows(sessions, "SELECT * FROM rules")
+    assert len(found) == 1 and found[0]["content"] == edited and found[0]["cip_newer_available"] is True
+
+
+async def test_new_version_updates_the_same_rule_when_unedited(sessions):
+    pub = read("pubkey.b64").decode().strip()
+    bodies = json.loads(read("bodies.json"))
+    async with sessions() as db:
+        await cc.ensure_state(db)
+        await db.execute(text("UPDATE cip_content_state SET content_keys = CAST(:k AS jsonb), mode = 'auto'"),
+                         {"k": json.dumps([pub])})
+        await db.commit()
+    await sync(sessions, "stable-1.tar.gz", "stable")
+    await sync(sessions, "stable-2.tar.gz", "stable")
+    found = await rows(sessions, "SELECT * FROM rules")
+    assert len(found) == 1 and found[0]["content"] == bodies["sigma_v2"]
+    assert found[0]["cip_newer_available"] is False
