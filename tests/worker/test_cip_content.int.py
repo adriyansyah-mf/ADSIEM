@@ -500,3 +500,18 @@ async def test_edited_row_is_flagged_not_duplicated_on_a_new_version(sessions):
     row = await one(sessions, "SELECT * FROM rules")
     assert len(row) == 1 and row[0]["content"] == edited and row[0]["cip_newer_available"] is True
     assert row[0]["level_override"] == "low" and row[0]["is_enabled"] is False
+
+
+async def test_an_object_that_breaks_the_database_write_fails_alone(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    nul = h.item("sigma", "nul", RULE.replace("Cip rule", "Cip" + chr(0) + "rule"), ext="e-nul")
+    long_name = "n" * 300
+    long = h.item("decoder", long_name, h.DECODER.format(name="x", log_type="app_x"), ext="e-long")
+    good = h.item("sigma", "good", RULE, ext="e-good")
+    report = await run(sessions, Cip(*h.build([nul, long, good], k)))
+    assert names(report.applied) == ["good"]
+    assert sorted(f["kind"] for f in report.failed) == ["decoder", "sigma"] and all(f["reason"] for f in report.failed)
+    assert [r["external_id"] for r in await one(sessions, "SELECT external_id FROM rules")] == ["e-good"]
+    assert await one(sessions, "SELECT 1 FROM decoders") == []
+    assert "failed" in (await state(sessions))["last_error"]

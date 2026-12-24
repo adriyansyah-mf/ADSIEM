@@ -47,7 +47,7 @@ def sm():
     _run(engine.dispose())
 
 
-USER = SimpleNamespace(id=None)
+USER = SimpleNamespace(id=None, username="root", group_id="default")
 
 
 def test_settings_pin_keys_and_change_mode(sm):
@@ -93,3 +93,24 @@ def test_apply_needs_a_staged_package_then_queues(sm):
             assert redis.keys == {r.svc.CONTENT_APPLY_KEY: "1"}
             assert (await r.content_state(USER, db))["staged_version"] == "stable@1"
     _run(go())
+
+
+def test_a_key_change_writes_an_audit_row_with_fingerprints(sm):
+    import hashlib
+
+    from sqlalchemy import text
+
+    from app.api.routes import central_intel as r
+
+    async def go():
+        async with sm() as db:
+            await r.content_settings(r.ContentSettingsIn(content_keys=[KEY]), USER, db)
+        async with sm() as db:
+            rows = (await db.execute(text(
+                "SELECT detail, outcome FROM audit_logs WHERE action = 'central_intel.content_settings' "
+                "ORDER BY created_at DESC LIMIT 1"))).mappings().all()
+        return rows
+    rows = _run(go())
+    assert rows and rows[0]["outcome"] == "success"
+    assert rows[0]["detail"]["content_key_fingerprints"] == [hashlib.sha256(base64.b64decode(KEY)).hexdigest()]
+    assert "content_keys" not in rows[0]["detail"]

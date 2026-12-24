@@ -278,7 +278,8 @@ async def ensure_state(db) -> CipContentState:
 
 
 async def _save(db, report: ContentSyncReport, **extra) -> None:
-    values = {"last_run_at": _now(), "last_error": report.error, "last_summary": report.summary(), **extra}
+    error = report.error or (f"{len(report.failed)} content object(s) failed; see the last report" if report.failed else None)
+    values = {"last_run_at": _now(), "last_error": error, "last_summary": report.summary(), **extra}
     if report.error is None and not report.staged:
         values["last_package_version"] = report.package_version
     await db.execute(update(CipContentState).where(CipContentState.id == 1).values(**values))
@@ -290,7 +291,7 @@ async def _save(db, report: ContentSyncReport, **extra) -> None:
 async def _find(db, table: str, external_id: str):
     return (await db.execute(
         text(f"SELECT id, content, upstream_hash, is_enabled FROM {table} "
-             "WHERE source = 'cip' AND external_id = :e"), {"e": external_id})).mappings().first()
+             "WHERE source = 'cip' AND external_id = :e FOR UPDATE"), {"e": external_id})).mappings().first()
 
 
 def _edited(row) -> bool:
@@ -416,6 +417,10 @@ async def _apply(db, package: Package, manifest: dict, report: ContentSyncReport
                 outcome, reason = await _apply_item(db, item, package)
         except ObjectFailed as exc:
             report.failed.append({**entry, "reason": str(exc)})
+            continue
+        except Exception as exc:  # noqa: BLE001  one bad object (e.g. a NUL byte, an over-long name) fails alone
+            log.warning("cip_content_object_error", kind=entry["kind"], error=exc.__class__.__name__)
+            report.failed.append({**entry, "reason": f"could not be written: {exc.__class__.__name__}"})
             continue
         buckets[outcome].append({**entry, **({"reason": reason} if reason else {})})
 

@@ -102,3 +102,21 @@ def test_yara_check_without_a_validator_reports_a_reason(monkeypatch):
     monkeypatch.delenv("YARACHECK_PATH", raising=False)
     monkeypatch.setattr(cc.shutil, "which", lambda name: None)
     assert "yaracheck" in cc.yara_error(h.YARA.format(name="y1"))
+
+
+FIXTURES = __import__("pathlib").Path(__file__).resolve().parents[1] / "fixtures" / "cip_content"
+
+
+def test_package_built_by_the_rust_code_parses_and_verifies():
+    """testing.tar.gz was written by CIP's own package code (cargo test -p content, the interop
+    helper, test key of 42 bytes; not a real key). Always on: no env vars, no database."""
+    pub = (FIXTURES / "pubkey.b64").read_text().strip()
+    package = cc.parse_package((FIXTURES / "testing.tar.gz").read_bytes())
+    cc.verify(package, [pub])
+    manifest = cc.manifest_of(package, "testing")
+    assert sorted((i["kind"], i["external_id"]) for i in manifest["items"]) == [
+        ("decoder", "decoder:e2e-decoder"), ("sigma", "sigma:e2e-rule"), ("yara", "yara:e2e-yara")]
+    for item in manifest["items"]:
+        assert cc.sha256_hex(package.objects[item["sha256_hex"]]) == item["sha256_hex"]
+    with pytest.raises(cc.PackageRejected):
+        cc.verify(package, [h.pub_b64(h.new_key())])

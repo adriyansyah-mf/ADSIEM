@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 from typing import Annotated, Literal, Optional
 
 import httpx
@@ -13,10 +14,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import request_context
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
-from app.models.models import (CipCommunityIoc, CipConnection, CipContentState, CipSentIoc, CipSentSample,
+from app.models.models import (AuditLog, CipCommunityIoc, CipConnection, CipContentState, CipSentIoc, CipSentSample,
                                User)
 from app.services import central_intel as svc
 from app.services.audit import audit_safe
@@ -209,9 +211,18 @@ async def content_settings(body: ContentSettingsIn, user: Superadmin, db: Annota
     changes = body.model_dump(exclude_none=True)
     for name, value in changes.items():
         setattr(row, name, value)
+    # The pinned keys are the trust root for content: the audit row is written in the same
+    # transaction as the change, so a change cannot be saved without its record.
+    detail = {k: v for k, v in changes.items() if k != "content_keys"}
+    if "content_keys" in changes:
+        detail["content_key_fingerprints"] = [
+            hashlib.sha256(base64.b64decode(key)).hexdigest() for key in changes["content_keys"]]
+    ctx = request_context.current()
+    db.add(AuditLog(actor_id=user.id, actor_name=getattr(user, "username", None), group_id=user.group_id or "default",
+                    action="central_intel.content_settings", resource_type="central_intel", detail=detail,
+                    outcome="success", ip_address=ctx.get("ip"), user_agent=ctx.get("user_agent"),
+                    request=ctx.get("request")))
     await db.commit()
-    await audit_safe(db, user.id, "central_intel.content_settings", "central_intel", None,
-                     {k: (len(v) if k == "content_keys" else v) for k, v in changes.items()})
     return _content_view(row)
 
 
