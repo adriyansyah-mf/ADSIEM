@@ -14,6 +14,7 @@ from sqlalchemy import select, text, update
 
 from worker.cip_client import CipError, retriable, signed_post
 from worker.cip_community import pull_community
+from worker.cip_content import apply_staged, sync_content_step
 from worker.cip_samples import upload_samples
 from worker.cip_upload import upload_feedback, upload_iocs
 from worker.models import CipConnection
@@ -25,6 +26,7 @@ CLIENT_VERSION = "1.0.0"  # same literal as server-api's central_intel.CLIENT_VE
 SYNC_PATH = "/api/v1/sync/status"
 CIP_SYNC_LOCK = 0x43495053594E43  # pg_try_advisory_lock key: one runner of the whole cycle
 SYNC_NOW_KEY = "siem:cip_sync:now"
+CONTENT_APPLY_KEY = "siem:cip_content:apply"  # set by the API when an admin applies the held package
 POLL_SECONDS = 10
 INTERVAL_SECONDS = 300
 RETRY_DELAY_SECONDS = 30
@@ -135,6 +137,7 @@ async def _cycle(db, client, retry_delay: float) -> None:
         ("upload_feedback", lambda: upload_feedback(db, client=client, retry_delay=retry_delay)),
         ("pull_community", lambda: pull_community(db, client=client)),
         ("upload_samples", lambda: upload_samples(db, client=client, retry_delay=min(retry_delay, 2.0))),
+        ("sync_content", lambda: sync_content_step(db, client=client)),
     )
     for name, step in steps:
         if not await _ioc_step(db, name, step):
@@ -143,11 +146,16 @@ async def _cycle(db, client, retry_delay: float) -> None:
 
 async def sync_once(db, *, client: httpx.AsyncClient | None = None,
                     retry_delay: float = RETRY_DELAY_SECONDS) -> None:
-    """One cycle: status, upload_iocs, upload_feedback, pull_community, upload_samples. Any status failure
+    """One cycle: status, upload_iocs, upload_feedback, pull_community, upload_samples, sync_content. Any status failure
     stops the cycle (the IOC steps do not run). Exactly one runner at a time (a second one
     skips quietly): two overlapping pull_community runs could both meet a reset and
     overwrite the stored reset start. The lock is session level, so it lives on its own
     connection, which _unlock invalidates if the lock cannot be released."""
+    await _locked(db, lambda: _cycle(db, client, retry_delay))
+
+
+async def _locked(db, work) -> None:
+    """Run work() while holding the cycle's advisory lock; quietly skip when another runner has it."""
     async with db.bind.connect() as lock_conn:
         # AUTOCOMMIT: the lock connection must not sit idle in a transaction for the whole cycle
         await lock_conn.execution_options(isolation_level="AUTOCOMMIT")
@@ -157,9 +165,14 @@ async def sync_once(db, *, client: httpx.AsyncClient | None = None,
             log.info("cip_sync_skipped_locked")
             return
         try:
-            await _cycle(db, client, retry_delay)
+            await work()
         finally:
             await _unlock(lock_conn)
+
+
+async def apply_content_now(db) -> None:
+    """An admin applied the held content package: same lock as the cycle."""
+    await _locked(db, lambda: apply_staged(db))
 
 
 async def _unlock(lock_conn) -> None:
@@ -194,7 +207,10 @@ async def cip_sync_loop() -> None:
         try:
             redis = await get_redis()
             flag = await redis.getdel(SYNC_NOW_KEY) is not None
+            apply_flag = await redis.getdel(CONTENT_APPLY_KEY) is not None
             async with AsyncSessionLocal() as db:
+                if apply_flag:
+                    await apply_content_now(db)
                 if await _due(db, flag):
                     await sync_once(db)
         except asyncio.CancelledError:

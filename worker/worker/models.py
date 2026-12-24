@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Float, Index, Integer, SmallInteger, String, Text,
+    BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Float, Index, Integer, LargeBinary, SmallInteger, String, Text,
     UniqueConstraint, ARRAY, text,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
@@ -76,6 +76,13 @@ class Rule(Base):
     group_id    = Column(String(100))
     # analyst tuning: alerts take this level instead of the rule's own (NULL = rule level)
     level_override = Column(String(20))
+    # Central Intel provenance (server-api owns the schema; source defaults to "custom")
+    version       = Column(Integer, nullable=False, default=1)
+    source        = Column(String(20), nullable=False, default="custom", server_default="custom")
+    external_id   = Column(String(255))
+    sigma_status  = Column(String(20))
+    upstream_hash = Column(String(64))
+    cip_newer_available = Column(Boolean, nullable=False, default=False, server_default="false")
 
 class Decoder(Base):
     __tablename__ = "decoders"
@@ -85,6 +92,10 @@ class Decoder(Base):
     content    = Column(Text, nullable=False)
     is_enabled = Column(Boolean, nullable=False, default=True)
     priority   = Column(Integer, nullable=False, default=100)
+    source        = Column(Text)
+    external_id   = Column(Text)
+    upstream_hash = Column(Text)
+    cip_newer_available = Column(Boolean, nullable=False, default=False, server_default="false")
 
 class Alert(Base):
     __tablename__ = "alerts"
@@ -611,6 +622,25 @@ class LateralEdge(Base):
     first_seen = Column(DateTime(timezone=True), nullable=False, default=now_utc)
     last_seen  = Column(DateTime(timezone=True), nullable=False, default=now_utc)
     __table_args__ = (Index("ix_lateral_edges_group_last", "group_id", "last_seen"),)
+
+
+class CipContentState(Base):
+    """Mirror of server-api's cip_content_state (one row, id = 1): pinned content keys, mode,
+    last report and the staged package. Keep the column names identical."""
+    __tablename__ = "cip_content_state"
+    id                   = Column(SmallInteger, primary_key=True, autoincrement=False)
+    content_keys         = Column(JSONB, nullable=False, default=list, server_default="[]")
+    mode                 = Column(String(10), nullable=False, default="auto", server_default="auto")
+    channel              = Column(String(20), nullable=False, default="stable", server_default="stable")
+    last_run_at          = Column(DateTime(timezone=True))
+    last_package_version = Column(Text)
+    last_error           = Column(Text)
+    last_summary         = Column(JSONB)
+    applied_hash         = Column(Text)
+    staged_package       = Column(LargeBinary)
+    staged_version       = Column(Text)
+    staged_hash          = Column(Text)
+    staged_at            = Column(DateTime(timezone=True))
 
 
 class CipConnection(Base):
