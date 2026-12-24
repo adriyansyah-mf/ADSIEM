@@ -24,3 +24,9 @@ def test_no_state_row_has_no_installed_versions():
 def test_staged_version_hidden_without_a_held_package():
     assert _content_view(_row())["staged_version"] is None
     assert _content_view(_row(staged_package=b"x"))["staged_version"] == "testing@3"
+
+
+def test_cip_newer_available_is_exposed_on_rule_decoder_and_yara_schemas():
+    from app.schemas.schemas import DecoderOut, RuleListItem, YaraRuleOut
+    for model in (RuleListItem, DecoderOut, YaraRuleOut):
+        assert model.model_fields["cip_newer_available"].default is False

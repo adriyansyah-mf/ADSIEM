@@ -223,7 +223,7 @@ const MODES: Record<ContentState['mode'], string> = { auto: 'Otomatis', staged: 
 
 function ContentSection({ connection }: { readonly connection: Connection }) {
   const qc = useQueryClient()
-  const [confirming, setConfirming] = useState(false)
+  const [confirming, setConfirming] = useState<string | null>(null) // staged version captured when the dialog opened
   const [notice, setNotice] = useState<string | null>(null)
   const { data, isLoading, isError } = useQuery({
     queryKey: ['central-intel', 'content'],
@@ -239,15 +239,16 @@ function ContentSection({ connection }: { readonly connection: Connection }) {
   const apply = useMutation({
     mutationFn: () => api.post('/api/central-intel/content/apply'),
     onSuccess: () => {
-      setConfirming(false)
+      setConfirming(null)
       setNotice('Penerapan paket dijadwalkan. Hasilnya muncul dalam beberapa detik.')
       qc.invalidateQueries({ queryKey: ['central-intel', 'content'] })
     },
-    onError: e => { setConfirming(false); setNotice(errorText(e)) },
+    onError: e => { setConfirming(null); setNotice(errorText(e)) },
   })
   if (isLoading) return <QueryState kind="loading" title="Memuat status konten…" />
   if (isError || !data) return <QueryState kind="error" title="Status konten tidak dapat dimuat" />
   const failed = data.last_summary?.failed_items ?? []
+  const changed = confirming !== null && confirming !== data.staged_version
   const installed = Object.entries(data.installed_versions ?? {})
 
   return (
@@ -299,17 +300,18 @@ function ContentSection({ connection }: { readonly connection: Connection }) {
         <div role="status" style={{ border: '1px solid rgba(234,179,8,0.5)', background: 'rgba(234,179,8,0.1)', padding: 12, borderRadius: 6 }}>
           Paket <span className="cv-mono">{data.staged_version}</span> menunggu persetujuan ({ago(data.staged_at)}).
           <div style={{ marginTop: 8 }}>
-            <button className="ui-button ui-button--primary" onClick={() => { setNotice(null); setConfirming(true) }}>Terapkan paket</button>
+            <button className="ui-button ui-button--primary" onClick={() => { setNotice(null); setConfirming(data.staged_version) }}>Terapkan paket</button>
           </div>
         </div>
       )}
       {notice && <p role="status" style={{ margin: 0 }}>{notice}</p>}
-      {confirming && (
-        <WorkspaceDialog title="Terapkan paket konten?" busy={apply.isPending} onClose={() => setConfirming(false)}>
-          <p>Paket {data.staged_version} akan menambah atau memperbarui rules, decoder, dan aturan YARA di ADSIEM. Objek yang Anda ubah sendiri tidak ditimpa.</p>
+      {confirming !== null && (
+        <WorkspaceDialog title="Terapkan paket konten?" busy={apply.isPending} onClose={() => setConfirming(null)}>
+          <p>Paket {confirming} akan menambah atau memperbarui rules, decoder, dan aturan YARA di ADSIEM. Objek yang Anda ubah sendiri tidak ditimpa.</p>
+          {changed && <p role="alert">Paket yang ditahan berubah ({data.staged_version ?? 'tidak ada'}). Tutup dialog ini dan periksa lagi sebelum menerapkan.</p>}
           <div className="control-cluster justify-end">
-            <button className="ui-button" disabled={apply.isPending} onClick={() => setConfirming(false)}>Batal</button>
-            <button className="ui-button ui-button--primary" disabled={apply.isPending} onClick={() => apply.mutate()}>Terapkan</button>
+            <button className="ui-button" disabled={apply.isPending} onClick={() => setConfirming(null)}>Batal</button>
+            <button className="ui-button ui-button--primary" disabled={apply.isPending || changed} onClick={() => apply.mutate()}>Terapkan</button>
           </div>
         </WorkspaceDialog>
       )}
