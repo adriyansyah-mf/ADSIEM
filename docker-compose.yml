@@ -79,6 +79,8 @@ services:
     build:
       context: ./worker
       dockerfile: Dockerfile
+      additional_contexts:
+        agent: ./agent  # yaracheck is built from the agents' own YARA engine
     restart: unless-stopped
     entrypoint:
       - sh
@@ -274,6 +276,8 @@ services:
     build:
       context: ./worker
       dockerfile: Dockerfile
+      additional_contexts:
+        agent: ./agent  # yaracheck is built from the agents' own YARA engine
       args:
         HF_ENDPOINT: ${HF_ENDPOINT:-}  # optional mirror for the RAG embedding model download
     restart: unless-stopped
@@ -344,6 +348,8 @@ services:
     build:
       context: ./worker
       dockerfile: Dockerfile
+      additional_contexts:
+        agent: ./agent  # yaracheck is built from the agents' own YARA engine
       args:
         HF_ENDPOINT: ${HF_ENDPOINT:-}
     command: ["python", "-m", "worker.syslog_receiver"]
@@ -381,6 +387,8 @@ services:
     build:
       context: ./worker
       dockerfile: Dockerfile
+      additional_contexts:
+        agent: ./agent  # yaracheck is built from the agents' own YARA engine
       args:
         HF_ENDPOINT: ${HF_ENDPOINT:-}
     command: ["python", "-m", "worker.netflow.collector"]

@@ -66,7 +66,12 @@ for f in files:
         elif svc.get("build") and name not in builds:
             b = svc["build"]
             ctx, df = (b, "Dockerfile") if isinstance(b, str) else (b.get("context", "."), b.get("dockerfile", "Dockerfile"))
-            builds[name] = (f"adsiem-{name}:{ver}", ctx, df)
+            extra = {} if isinstance(b, str) else (b.get("additional_contexts") or {})
+            if isinstance(extra, list):
+                extra = dict(e.split("=", 1) for e in extra)
+            # named contexts (e.g. agent=./agent for the worker's yaracheck), relative to the repo root
+            extra = ",".join(f"{k}={v}" for k, v in extra.items())
+            builds[name] = (f"adsiem-{name}:{ver}", ctx, df, extra)
 mounts = []
 def add_mount(src):
     if isinstance(src, str) and (src.startswith("./") or src.startswith("../")):
@@ -88,8 +93,8 @@ for m in mounts:
     print(f"mount\t{m}")
 for i in images:
     print(f"image\t{i}")
-for t, c, d in builds.values():
-    print(f"build\t{t}\t{c}\t{d}")
+for t, c, d, e in builds.values():
+    print(f"build\t{t}\t{c}\t{d}\t{e}")
 PYEOF
 )
 
@@ -120,14 +125,20 @@ mkdir -p "$DEST/images"
 
 TAGS=""
 TAB=$(printf '\t')
-while IFS="$TAB" read -r kind a b c; do
+while IFS="$TAB" read -r kind a b c d; do
   [ -n "$kind" ] || continue
   [ "$kind" = mount ] && continue
   if [ "$kind" = image ]; then
     docker pull "$a" </dev/null
     TAGS="$TAGS $a"
   else
-    docker build -t "$a" -f "$ROOT/$b/$c" "$ROOT/$b" </dev/null
+    set --
+    OLDIFS=$IFS; IFS=,
+    for nc in $d; do
+      [ -n "$nc" ] && set -- "$@" --build-context "${nc%%=*}=$ROOT/${nc#*=}"
+    done
+    IFS=$OLDIFS
+    docker build "$@" -t "$a" -f "$ROOT/$b/$c" "$ROOT/$b" </dev/null
     TAGS="$TAGS $a"
   fi
 done <<EOF2
