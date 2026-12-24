@@ -135,6 +135,30 @@ async def test_empty_pinned_list_rejects_everything(sessions):
     assert "pinned" in (await state(sessions))["last_error"]
 
 
+async def test_enrollment_content_key_is_pinned_without_extra_keys(sessions):
+    k = h.new_key()
+    await pin(sessions)  # no extra keys: only the key CIP handed over at enrollment
+    async with sessions() as db:
+        await db.execute(text("UPDATE cip_connection SET content_public_key = :k WHERE id = 1"),
+                         {"k": h.pub_b64(k)})
+        await db.commit()
+    data, sig = h.build([h.item("sigma", "r1", RULE)], k)
+    report = await run(sessions, Cip(data, sig))
+    assert not report.error and names(report.applied) == ["r1"]
+
+
+async def test_enrollment_key_does_not_admit_another_key(sessions):
+    k, other = h.new_key(), h.new_key()
+    await pin(sessions)
+    async with sessions() as db:
+        await db.execute(text("UPDATE cip_connection SET content_public_key = :k WHERE id = 1"),
+                         {"k": h.pub_b64(k)})
+        await db.commit()
+    data, sig = h.build([h.item("sigma", "r1", RULE)], other)
+    report = await run(sessions, Cip(data, sig))
+    assert report.error and await one(sessions, "SELECT 1 FROM rules") == []
+
+
 async def test_rotation_second_key_signs(sessions):
     old, new = h.new_key(), h.new_key()
     await pin(sessions, old, new)

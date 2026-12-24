@@ -44,7 +44,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from worker.cip_client import signed_request
-from worker.models import CipContentState, Decoder, Rule
+from worker.models import CipConnection, CipContentState, Decoder, Rule
 
 log = structlog.get_logger()
 
@@ -425,8 +425,18 @@ async def _apply(db, package: Package, manifest: dict, report: ContentSyncReport
         buckets[outcome].append({**entry, **({"reason": reason} if reason else {})})
 
 
-async def _verified(package: Package, state, channel: str):
-    verify(package, list(state.content_keys or []))
+async def pinned_keys(db, state) -> list[str]:
+    """The content key CIP handed over at enrollment (cip_connection.content_public_key, pinned
+    then) plus any extra keys an admin added to cip_content_state.content_keys for rotation."""
+    keys = list(state.content_keys or [])
+    conn = (await db.execute(select(CipConnection.content_public_key).where(CipConnection.id == 1))).scalar()
+    if conn and conn not in keys:
+        keys.insert(0, conn)
+    return keys
+
+
+async def _verified(db, package: Package, state, channel: str):
+    verify(package, await pinned_keys(db, state))
     manifest = manifest_of(package, channel)
     check_fresh(state, channel, manifest)
     return manifest
@@ -463,12 +473,12 @@ async def sync_content(db, channel: str = "stable", *, client: httpx.AsyncClient
     recorded in cip_content_state and returned in report.error."""
     state = await ensure_state(db)
     report = ContentSyncReport(channel=channel)
-    if not state.content_keys:
+    if not await pinned_keys(db, state):
         return await _fail(db, report, "no pinned content keys: every package is refused")
     resp = await signed_request(db, "GET", PACKAGE_PATH.format(channel=channel), client=client)
     try:
         package = parse_package(resp.content)
-        manifest = await _verified(package, state, channel)
+        manifest = await _verified(db, package, state, channel)
     except PackageUnchanged:
         return await _unchanged(db, report)
     except PackageRejected as exc:
@@ -501,7 +511,7 @@ async def apply_staged(db) -> ContentSyncReport:
         return await _fail(db, report, "nothing is staged")
     try:
         package = parse_package(bytes(state.staged_package))
-        manifest = await _verified(package, state, state.channel)
+        manifest = await _verified(db, package, state, state.channel)
     except PackageUnchanged:
         return await _unchanged(db, report, **_NO_STAGED)
     except PackageRejected as exc:
