@@ -1687,6 +1687,8 @@ class CipContentState(Base):
     last_error           = Column(Text)
     last_summary         = Column(JSONB)
     applied_hash         = Column(Text)
+    # {channel: generated_at of the newest applied package}: older or equal packages are replays
+    applied_generated_at = Column(JSONB, nullable=False, default=dict, server_default="{}")
     staged_package       = Column(LargeBinary)
     staged_version       = Column(Text)
     staged_hash          = Column(Text)

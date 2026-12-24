@@ -212,7 +212,7 @@ async def test_same_version_again_changes_nothing(sessions):
     await pin(sessions, k)
     pk = h.build([h.item("sigma", "r1", RULE, ext="e1")], k)
     await run(sessions, Cip(*pk))
-    report = await run(sessions, Cip(*pk))
+    report = await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext="e1")], k)))
     assert names(report.skipped) == ["r1"] and not report.applied and not report.flagged
 
 
@@ -295,8 +295,8 @@ async def test_staged_mode_holds_the_package_until_applied(sessions):
     assert (await one(sessions, "SELECT source FROM rules"))[0]["source"] == "cip"
     st = await state(sessions)
     assert st["staged_package"] is None
-    after = await run(sessions, Cip(*pk))  # already applied: nothing to hold
-    assert not after.staged
+    after = await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext="e1")], k)))
+    assert not after.staged  # already applied: nothing to hold
 
 
 async def test_apply_staged_reverifies_against_the_pinned_keys(sessions):
@@ -348,3 +348,54 @@ async def test_sync_once_runs_content_under_the_lock(sessions):
             await sync_once(db, client=client, retry_delay=0)
     assert [r["external_id"] for r in await one(sessions, "SELECT external_id FROM rules")] == ["e1"]
     assert any(r.url.path == "/api/v1/sync/content/stable/package" for r in cip.requests)
+
+
+async def stored_mark(sessions):
+    return (await state(sessions))["applied_generated_at"]
+
+
+async def test_replay_guard_older_equal_newer(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    t = 1_800_000_100
+    await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext="e1")], k, generated_at=t)))
+    assert await stored_mark(sessions) == {"stable": t}
+    for stale in (t - 1, t):
+        report = await run(sessions, Cip(*h.build([h.item("sigma", "r2", RULE2, ext="e2")], k, generated_at=stale)))
+        assert report.error and "stale package" in report.error and not report.applied
+        assert [r["external_id"] for r in await one(sessions, "SELECT external_id FROM rules")] == ["e1"]
+        assert await stored_mark(sessions) == {"stable": t}
+        assert "stale package" in (await state(sessions))["last_error"]
+    report = await run(sessions, Cip(*h.build([h.item("sigma", "r2", RULE2, ext="e2")], k, generated_at=t + 1)))
+    assert names(report.applied) == ["r2"] and report.error is None
+    assert await stored_mark(sessions) == {"stable": t + 1}
+
+
+async def test_replay_guard_before_staging_and_per_channel(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    t = 1_800_000_200
+    await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext="e1")], k, generated_at=t)))
+    await pin(sessions, k, mode="staged")
+    report = await run(sessions, Cip(*h.build([h.item("sigma", "r2", RULE2, ext="e2")], k, generated_at=t - 5)))
+    assert report.error and "stale" in report.error and not report.staged
+    assert (await state(sessions))["staged_package"] is None
+    # another channel has its own mark
+    await pin(sessions, k, mode="auto", channel="testing")
+    report = await run(sessions, Cip(*h.build([h.item("sigma", "r3", RULE2, ext="e3")], k, channel="testing",
+                                              generated_at=t - 5)), channel="testing")
+    assert names(report.applied) == ["r3"]
+    assert await stored_mark(sessions) == {"stable": t, "testing": t - 5}
+
+
+async def test_apply_staged_also_refuses_a_stale_package(sessions):
+    k = h.new_key()
+    await pin(sessions, k, mode="staged")
+    await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext="e1")], k, generated_at=1_800_000_300)))
+    async with sessions() as db:
+        await db.execute(text("UPDATE cip_content_state SET applied_generated_at = CAST(:m AS jsonb)"),
+                         {"m": '{"stable": 1800000400}'})
+        await db.commit()
+        report = await cc.apply_staged(db)
+    assert report.error and "stale" in report.error and await one(sessions, "SELECT 1 FROM rules") == []
+    assert await stored_mark(sessions) == {"stable": 1800000400}

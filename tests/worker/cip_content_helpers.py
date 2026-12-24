@@ -4,6 +4,7 @@ generated at run time. The layout is the one backend/crates/content produces: ma
 import base64
 import hashlib
 import io
+import itertools
 import json
 import tarfile
 
@@ -56,9 +57,13 @@ def canonical(manifest: dict) -> bytes:
     return json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
 
 
-def build(items, key, *, channel="stable", generated_at=1_800_000_000, sign_other=None, bodies=None):
+_clock = itertools.count(1_700_000_000)  # each package is newer than the last, as CIP serves them
+
+
+def build(items, key, *, channel="stable", generated_at=None, sign_other=None, bodies=None):
     """A signed tar.gz. `bodies` maps sha256_hex -> text and overrides what goes into objects/
     (to plant a body that does not match its manifest hash)."""
+    generated_at = next(_clock) if generated_at is None else generated_at
     manifest = {"channel": channel, "generated_at": generated_at,
                 "items": [{k: v for k, v in i.items() if k != "_body"} for i in items]}
     mj = canonical(manifest)

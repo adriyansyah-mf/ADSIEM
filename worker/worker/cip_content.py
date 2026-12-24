@@ -183,6 +183,17 @@ def manifest_of(package: Package, channel: str) -> dict:
     return manifest
 
 
+def check_fresh(state, channel: str, manifest: dict) -> None:
+    """Replay guard: a package must be newer than the last one applied on this channel."""
+    last = (state.applied_generated_at or {}).get(channel)
+    if isinstance(last, int) and manifest["generated_at"] <= last:
+        raise PackageRejected(f"stale package: generated_at {manifest['generated_at']} is not newer than {last}")
+
+
+def _applied_marks(state, channel: str, manifest: dict) -> dict:
+    return {**(state.applied_generated_at or {}), channel: manifest["generated_at"]}
+
+
 def items_hash(manifest: dict) -> str:
     rows = sorted(json.dumps([i.get("kind"), i.get("name"), i.get("version"), i.get("sha256_hex"),
                               i.get("external_id"), bool(i.get("deprecated"))]) for i in manifest["items"]
@@ -404,7 +415,9 @@ async def _apply(db, package: Package, manifest: dict, report: ContentSyncReport
 
 async def _verified(package: Package, state, channel: str):
     verify(package, list(state.content_keys or []))
-    return manifest_of(package, channel)
+    manifest = manifest_of(package, channel)
+    check_fresh(state, channel, manifest)
+    return manifest
 
 
 async def _fail(db, report: ContentSyncReport, message: str) -> ContentSyncReport:
@@ -448,7 +461,8 @@ async def sync_content(db, channel: str = "stable", *, client: httpx.AsyncClient
                         staged_hash=digest, staged_at=_now())
         return report
     return await _finish_apply(db, package, manifest, report,
-                               {"applied_hash": digest, "staged_package": None, "staged_version": None,
+                               {"applied_hash": digest, "applied_generated_at": _applied_marks(state, channel, manifest),
+                                "staged_package": None, "staged_version": None,
                                 "staged_hash": None, "staged_at": None})
 
 
@@ -466,7 +480,9 @@ async def apply_staged(db) -> ContentSyncReport:
         return await _fail(db, report, str(exc))
     report.package_version = f"{state.channel}@{manifest['generated_at']}"
     return await _finish_apply(db, package, manifest, report,
-                               {"applied_hash": items_hash(manifest), "staged_package": None,
+                               {"applied_hash": items_hash(manifest),
+                                "applied_generated_at": _applied_marks(state, state.channel, manifest),
+                                "staged_package": None,
                                 "staged_version": None, "staged_hash": None, "staged_at": None})
 
 
