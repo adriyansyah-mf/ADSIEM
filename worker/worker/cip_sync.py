@@ -154,8 +154,8 @@ async def sync_once(db, *, client: httpx.AsyncClient | None = None,
     await _locked(db, lambda: _cycle(db, client, retry_delay))
 
 
-async def _locked(db, work) -> None:
-    """Run work() while holding the cycle's advisory lock; quietly skip when another runner has it."""
+async def _locked(db, work) -> bool:
+    """Run work() while holding the cycle's advisory lock. False when another runner has it."""
     async with db.bind.connect() as lock_conn:
         # AUTOCOMMIT: the lock connection must not sit idle in a transaction for the whole cycle
         await lock_conn.execution_options(isolation_level="AUTOCOMMIT")
@@ -163,16 +163,17 @@ async def _locked(db, work) -> None:
                                        {"k": CIP_SYNC_LOCK})).scalar_one()
         if not got:
             log.info("cip_sync_skipped_locked")
-            return
+            return False
         try:
             await work()
+            return True
         finally:
             await _unlock(lock_conn)
 
 
-async def apply_content_now(db) -> None:
-    """An admin applied the held content package: same lock as the cycle."""
-    await _locked(db, lambda: apply_staged(db))
+async def apply_content_now(db) -> bool:
+    """An admin applied the held content package: same lock as the cycle. False: not run (lock busy)."""
+    return await _locked(db, lambda: apply_staged(db))
 
 
 async def _unlock(lock_conn) -> None:
@@ -209,8 +210,8 @@ async def cip_sync_loop() -> None:
             flag = await redis.getdel(SYNC_NOW_KEY) is not None
             apply_flag = await redis.getdel(CONTENT_APPLY_KEY) is not None
             async with AsyncSessionLocal() as db:
-                if apply_flag:
-                    await apply_content_now(db)
+                if apply_flag and not await apply_content_now(db):
+                    await redis.set(CONTENT_APPLY_KEY, "1", ex=600)  # keep the admin's request for the next pass
                 if await _due(db, flag):
                     await sync_once(db)
         except asyncio.CancelledError:

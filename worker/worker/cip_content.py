@@ -66,6 +66,10 @@ class PackageRejected(Exception):
     """The whole package is refused (signature, structure, size): nothing is written."""
 
 
+class PackageUnchanged(Exception):
+    """Same generated_at and same items as the applied package: nothing to do, not an error."""
+
+
 class ObjectFailed(Exception):
     """One object is refused; the rest of the package still applies."""
 
@@ -184,8 +188,11 @@ def manifest_of(package: Package, channel: str) -> dict:
 
 
 def check_fresh(state, channel: str, manifest: dict) -> None:
-    """Replay guard: a package must be newer than the last one applied on this channel."""
+    """Replay guard: a package must be newer than the last one applied on this channel. The very
+    same package again (same time, same items) is a quiet no-op."""
     last = (state.applied_generated_at or {}).get(channel)
+    if isinstance(last, int) and manifest["generated_at"] == last and items_hash(manifest) == state.applied_hash:
+        raise PackageUnchanged()
     if isinstance(last, int) and manifest["generated_at"] <= last:
         raise PackageRejected(f"stale package: generated_at {manifest['generated_at']} is not newer than {last}")
 
@@ -287,7 +294,7 @@ async def _find(db, table: str, external_id: str):
 
 
 def _edited(row) -> bool:
-    return bool(row["upstream_hash"]) and sha256_hex(row["content"].encode()) != row["upstream_hash"]
+    return not row["upstream_hash"] or sha256_hex(row["content"].encode()) != row["upstream_hash"]
 
 
 async def _write_rule(db, name, ext, body, digest, row):
@@ -420,15 +427,27 @@ async def _verified(package: Package, state, channel: str):
     return manifest
 
 
-async def _fail(db, report: ContentSyncReport, message: str) -> ContentSyncReport:
+_NO_STAGED = {"staged_package": None, "staged_version": None, "staged_hash": None, "staged_at": None}
+
+
+async def _fail(db, report: ContentSyncReport, message: str, **extra) -> ContentSyncReport:
     report.error = message
     log.warning("cip_content_rejected", reason=message)
-    await _save(db, report)
+    await _save(db, report, **extra)
+    return report
+
+
+async def _unchanged(db, report: ContentSyncReport, **extra) -> ContentSyncReport:
+    """Nothing new: only the run time moves, last_error and the last report stay as they were."""
+    await db.execute(update(CipContentState).where(CipContentState.id == 1).values(last_run_at=_now(), **extra))
+    await db.commit()
     return report
 
 
 async def _finish_apply(db, package, manifest, report, state_values) -> ContentSyncReport:
     await _apply(db, package, manifest, report)
+    if report.failed:  # the marks stay put, so the next cycle retries the failed objects
+        state_values = {k: v for k, v in state_values.items() if k not in ("applied_hash", "applied_generated_at")}
     await _save(db, report, **state_values)
     return report
 
@@ -445,6 +464,8 @@ async def sync_content(db, channel: str = "stable", *, client: httpx.AsyncClient
     try:
         package = parse_package(resp.content)
         manifest = await _verified(package, state, channel)
+    except PackageUnchanged:
+        return await _unchanged(db, report)
     except PackageRejected as exc:
         return await _fail(db, report, str(exc))
     report.package_version = f"{channel}@{manifest['generated_at']}"
@@ -476,8 +497,10 @@ async def apply_staged(db) -> ContentSyncReport:
     try:
         package = parse_package(bytes(state.staged_package))
         manifest = await _verified(package, state, state.channel)
+    except PackageUnchanged:
+        return await _unchanged(db, report, **_NO_STAGED)
     except PackageRejected as exc:
-        return await _fail(db, report, str(exc))
+        return await _fail(db, report, str(exc), **_NO_STAGED)
     report.package_version = f"{state.channel}@{manifest['generated_at']}"
     return await _finish_apply(db, package, manifest, report,
                                {"applied_hash": items_hash(manifest),

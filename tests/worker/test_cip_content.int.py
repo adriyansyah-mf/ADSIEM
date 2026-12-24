@@ -399,3 +399,43 @@ async def test_apply_staged_also_refuses_a_stale_package(sessions):
         report = await cc.apply_staged(db)
     assert report.error and "stale" in report.error and await one(sessions, "SELECT 1 FROM rules") == []
     assert await stored_mark(sessions) == {"stable": 1800000400}
+    assert (await state(sessions))["staged_package"] is None  # a rejected package is not kept
+
+
+async def test_identical_package_again_is_a_quiet_no_op(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    pk = h.build([h.item("sigma", "r1", RULE, ext="e1")], k)
+    first = await run(sessions, Cip(*pk))
+    again = await run(sessions, Cip(*pk))
+    assert again.error is None and not again.applied
+    st = await state(sessions)
+    assert st["last_error"] is None and st["last_package_version"] == first.package_version
+    assert st["last_summary"]["applied"] == 1  # the last real report is kept
+
+
+async def test_failed_object_keeps_the_marks_so_the_next_cycle_retries(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    ok = h.item("sigma", "ok", RULE, ext="e1")
+    bad = h.item("yara", "bad_y", "rule bad_y { BADYARA }", ext="e2")
+    report = await run(sessions, Cip(*h.build([ok, bad], k)))
+    assert names(report.applied) == ["ok"] and names(report.failed) == ["bad_y"]
+    st = await state(sessions)
+    assert st["applied_generated_at"] == {} and st["applied_hash"] is None
+    fixed = h.item("yara", "bad_y", h.YARA.format(name="bad_y"), ext="e2")
+    retry = await run(sessions, Cip(*h.build([ok, fixed], k)))  # a newer package, as CIP serves
+    assert names(retry.applied) == ["bad_y"] and names(retry.skipped) == ["ok"] and not retry.failed
+    assert (await state(sessions))["applied_generated_at"] != {}
+
+
+async def test_cip_row_without_upstream_hash_counts_as_edited(sessions):
+    k = h.new_key()
+    await pin(sessions, k)
+    await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE, ext="e1")], k)))
+    async with sessions() as db:
+        await db.execute(text("UPDATE rules SET upstream_hash = NULL"))
+        await db.commit()
+    report = await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE2, ext="e1")], k)))
+    assert names(report.flagged) == ["r1"]
+    assert (await one(sessions, "SELECT content FROM rules"))[0]["content"] == RULE
