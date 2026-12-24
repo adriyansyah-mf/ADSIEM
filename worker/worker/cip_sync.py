@@ -202,6 +202,18 @@ async def _due(db, flag: bool) -> bool:
     return last is None or time.time() - last.timestamp() >= INTERVAL_SECONDS
 
 
+async def _apply_or_rearm(db, redis) -> None:
+    """Apply the held package; when the lock is busy or the apply raises, put the admin's request
+    back so the next pass tries again."""
+    try:
+        ran = await apply_content_now(db)
+    except BaseException:
+        await redis.set(CONTENT_APPLY_KEY, "1", ex=600)
+        raise
+    if not ran:
+        await redis.set(CONTENT_APPLY_KEY, "1", ex=600)
+
+
 async def cip_sync_loop() -> None:
     from worker.database import AsyncSessionLocal
     while True:
@@ -210,8 +222,8 @@ async def cip_sync_loop() -> None:
             flag = await redis.getdel(SYNC_NOW_KEY) is not None
             apply_flag = await redis.getdel(CONTENT_APPLY_KEY) is not None
             async with AsyncSessionLocal() as db:
-                if apply_flag and not await apply_content_now(db):
-                    await redis.set(CONTENT_APPLY_KEY, "1", ex=600)  # keep the admin's request for the next pass
+                if apply_flag:
+                    await _apply_or_rearm(db, redis)
                 if await _due(db, flag):
                     await sync_once(db)
         except asyncio.CancelledError:

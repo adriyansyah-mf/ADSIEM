@@ -439,3 +439,25 @@ async def test_cip_row_without_upstream_hash_counts_as_edited(sessions):
     report = await run(sessions, Cip(*h.build([h.item("sigma", "r1", RULE2, ext="e1")], k)))
     assert names(report.flagged) == ["r1"]
     assert (await one(sessions, "SELECT content FROM rules"))[0]["content"] == RULE
+
+
+async def test_locked_returns_false_while_another_connection_holds_the_lock(sessions, monkeypatch):
+    from worker import cip_sync
+
+    async def must_not_run(db):
+        raise AssertionError("apply_staged ran without the lock")
+    monkeypatch.setattr(cip_sync, "apply_staged", must_not_run)
+    async with sessions() as db:
+        async with db.bind.connect() as holder:
+            await holder.execution_options(isolation_level="AUTOCOMMIT")
+            await holder.execute(text("SELECT pg_advisory_lock(:k)"), {"k": cip_sync.CIP_SYNC_LOCK})
+            try:
+                assert await cip_sync.apply_content_now(db) is False
+            finally:
+                await holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": cip_sync.CIP_SYNC_LOCK})
+        calls = []
+
+        async def runs(db):
+            calls.append(1)
+        monkeypatch.setattr(cip_sync, "apply_staged", runs)
+        assert await cip_sync.apply_content_now(db) is True and calls == [1]
