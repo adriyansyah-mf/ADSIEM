@@ -189,6 +189,8 @@ def _content_view(r: CipContentState | None) -> dict:
         "last_error": r.last_error if r else None, "last_summary": r.last_summary if r else None,
         "staged_version": r.staged_version if r and r.staged_package else None,
         "staged_at": _iso(r.staged_at) if r and r.staged_package else None,
+        # newest applied package per channel, in the "<channel>@<generated_at>" form of last_package_version
+        "installed_versions": {c: f"{c}@{g}" for c, g in sorted((r.applied_generated_at or {}).items())} if r else {},
     }
 
 

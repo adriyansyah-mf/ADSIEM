@@ -201,6 +201,122 @@ function EnrollForm({ initialUrl, onDone, onCancel }: {
   )
 }
 
+interface ContentSummary {
+  channel?: string; package_version?: string | null; staged?: boolean
+  applied?: number; skipped?: number; conflicts?: number; flagged?: number; failed?: number
+  failed_items?: { kind: string | null; name: string | null; reason: string }[]
+  error?: string | null
+}
+interface ContentState {
+  mode: 'auto' | 'staged'
+  channel: 'stable' | 'testing'
+  last_run_at: string | null
+  last_package_version: string | null
+  last_error: string | null
+  last_summary: ContentSummary | null
+  staged_version: string | null
+  staged_at: string | null
+  installed_versions: Record<string, string>
+}
+const CHANNELS: Record<ContentState['channel'], string> = { stable: 'Stable', testing: 'Testing' }
+const MODES: Record<ContentState['mode'], string> = { auto: 'Otomatis', staged: 'Ditahan untuk persetujuan' }
+
+function ContentSection({ connection }: { readonly connection: Connection }) {
+  const qc = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['central-intel', 'content'],
+    queryFn: async () => (await api.get<ContentState>('/api/central-intel/content')).data,
+    refetchInterval: 30_000,
+  })
+  const save = useMutation({
+    mutationFn: async (patch: Partial<Pick<ContentState, 'mode' | 'channel'>>) =>
+      (await api.put<ContentState>('/api/central-intel/content', patch)).data,
+    onSuccess: row => { qc.setQueryData(['central-intel', 'content'], row); setNotice('Pengaturan konten disimpan.') },
+    onError: e => setNotice(errorText(e)),
+  })
+  const apply = useMutation({
+    mutationFn: () => api.post('/api/central-intel/content/apply'),
+    onSuccess: () => {
+      setConfirming(false)
+      setNotice('Penerapan paket dijadwalkan. Hasilnya muncul dalam beberapa detik.')
+      qc.invalidateQueries({ queryKey: ['central-intel', 'content'] })
+    },
+    onError: e => { setConfirming(false); setNotice(errorText(e)) },
+  })
+  if (isLoading) return <QueryState kind="loading" title="Memuat status konten…" />
+  if (isError || !data) return <QueryState kind="error" title="Status konten tidak dapat dimuat" />
+  const failed = data.last_summary?.failed_items ?? []
+  const installed = Object.entries(data.installed_versions ?? {})
+
+  return (
+    <section className="cv-card cv-stack" style={{ padding: 16, gap: 12, maxWidth: 760 }} aria-label="Konten Central Intel">
+      <h3 className="cv-eyebrow">Konten (rules, decoder, YARA)</h3>
+      <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 16px', margin: 0 }}>
+        <dt className="cv-eyebrow">Paket terpasang</dt>
+        <dd style={{ margin: 0 }}>
+          {installed.length === 0 ? 'Belum ada paket terpasang' : installed.map(([channel, version]) => (
+            <div key={channel}><strong>{CHANNELS[channel as ContentState['channel']] ?? channel}</strong>: <span className="cv-mono">{version}</span></div>
+          ))}
+        </dd>
+        <dt className="cv-eyebrow">Sinkronisasi konten terakhir</dt>
+        <dd style={{ margin: 0 }}>{ago(data.last_run_at)}</dd>
+        <dt className="cv-eyebrow">Sync daftar komunitas</dt>
+        <dd style={{ margin: 0 }}>{connection.sharing_stale ? 'Tertunda (sharing_stale)' : 'Normal'}</dd>
+        <dt className="cv-eyebrow">Error konten</dt>
+        <dd style={{ margin: 0 }}>{data.last_error ?? '—'}</dd>
+      </dl>
+      {failed.length > 0 && (
+        <div className="cv-tablewrap" aria-label="Objek gagal">
+          <table className="cv-table">
+            <thead><tr><th>Jenis</th><th>Nama</th><th>Alasan</th></tr></thead>
+            <tbody>
+              {failed.map((f, i) => (
+                <tr key={`${f.kind}${f.name}${i}`}><td>{f.kind ?? '—'}</td><td>{f.name ?? '—'}</td><td>{f.reason}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="control-cluster">
+        <label className="cv-stack" style={{ gap: 4 }}>
+          <span className="cv-eyebrow">Channel</span>
+          <select className="ui-input" value={data.channel} disabled={save.isPending}
+            onChange={e => { setNotice(null); save.mutate({ channel: e.target.value as ContentState['channel'] }) }}>
+            {Object.entries(CHANNELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        <label className="cv-stack" style={{ gap: 4 }}>
+          <span className="cv-eyebrow">Mode</span>
+          <select className="ui-input" value={data.mode} disabled={save.isPending}
+            onChange={e => { setNotice(null); save.mutate({ mode: e.target.value as ContentState['mode'] }) }}>
+            {Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+      {data.staged_version && (
+        <div role="status" style={{ border: '1px solid rgba(234,179,8,0.5)', background: 'rgba(234,179,8,0.1)', padding: 12, borderRadius: 6 }}>
+          Paket <span className="cv-mono">{data.staged_version}</span> menunggu persetujuan ({ago(data.staged_at)}).
+          <div style={{ marginTop: 8 }}>
+            <button className="ui-button ui-button--primary" onClick={() => { setNotice(null); setConfirming(true) }}>Terapkan paket</button>
+          </div>
+        </div>
+      )}
+      {notice && <p role="status" style={{ margin: 0 }}>{notice}</p>}
+      {confirming && (
+        <WorkspaceDialog title="Terapkan paket konten?" busy={apply.isPending} onClose={() => setConfirming(false)}>
+          <p>Paket {data.staged_version} akan menambah atau memperbarui rules, decoder, dan aturan YARA di ADSIEM. Objek yang Anda ubah sendiri tidak ditimpa.</p>
+          <div className="control-cluster justify-end">
+            <button className="ui-button" disabled={apply.isPending} onClick={() => setConfirming(false)}>Batal</button>
+            <button className="ui-button ui-button--primary" disabled={apply.isPending} onClick={() => apply.mutate()}>Terapkan</button>
+          </div>
+        </WorkspaceDialog>
+      )}
+    </section>
+  )
+}
+
 export default function CentralIntelPage() {
   const qc = useQueryClient()
   const { data, isLoading, isError } = useQuery({
@@ -278,6 +394,7 @@ export default function CentralIntelPage() {
           {notice && <p role="status" style={{ margin: 0 }}>{notice}</p>}
         </section>
       )}
+      {data && connected && tab === 'status' && <ContentSection connection={data} />}
       {data && connected && enrolling && (
         <WorkspaceDialog title="Enroll ulang" description="Masukkan token enrollment baru dari Central Intel." onClose={() => setEnrolling(false)}>
           <EnrollForm initialUrl={data.cip_url ?? ''} onDone={() => { setEnrolling(false); setNotice(null) }} onCancel={() => setEnrolling(false)} />
