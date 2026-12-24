@@ -5,7 +5,7 @@ import YamlEditor from '@/components/YamlEditor'
 import {
   useDecoders, useCreateDecoder, useUpdateDecoder, useDeleteDecoder, useTestDecoder, useToggleDecoder,
 } from '@/hooks/useDecoders'
-import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
+import { CanvasHeader, CanvasPage, Chip } from '@/components/canvas/Canvas'
 import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight } from 'lucide-react'
 import type { Decoder } from '@/types'
 
@@ -119,7 +119,10 @@ export default function DecodersPage() {
 
   const columns = [
     { key: 'name', header: 'Name', render: (r: Decoder) => (
-      <span className={r.is_enabled ? 'font-medium' : 'text-muted-foreground'}>{r.name}</span>
+      <span className="cv-row" style={{ gap: 6 }}>
+        <span className={r.is_enabled ? 'font-medium' : 'text-muted-foreground'}>{r.name}</span>
+        {r.cip_newer_available && <Chip tone="info">Versi pusat lebih baru</Chip>}
+      </span>
     )},
     { key: 'log_type', header: 'Log type', render: (r: Decoder) => <span className="font-mono text-xs">{r.log_type}</span> },
     { key: 'priority', header: 'Priority', render: (r: Decoder) => <span className="font-mono text-xs">{r.priority}</span> },

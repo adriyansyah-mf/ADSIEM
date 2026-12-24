@@ -2,19 +2,24 @@
 Superadmin only. The private key never leaves the database."""
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 from typing import Annotated, Literal, Optional
 
 import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import request_context
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.redis_client import get_redis
-from app.models.models import CipCommunityIoc, CipConnection, CipSentIoc, CipSentSample, User
+from app.models.models import (AuditLog, CipCommunityIoc, CipConnection, CipContentState, CipSentIoc, CipSentSample,
+                               User)
 from app.services import central_intel as svc
 from app.services.audit import audit_safe
 
@@ -155,3 +160,79 @@ async def received(_: Superadmin, db: Annotated[AsyncSession, Depends(get_db)],
          "org_count": r.org_count, "own": r.own, "category": r.category, "family": r.family,
          "severity": r.severity, "last_seen": _iso(r.last_seen), "expires_at": _iso(r.expires_at),
          "dismissed_reason": r.dismissed_reason} for r in rows]}
+
+
+class ContentSettingsIn(BaseModel):
+    """content_keys replaces the whole pinned list: add the new key next to the old one for a
+    rotation, drop the old one afterwards. An empty list makes the worker refuse every package."""
+    mode: Optional[Literal["auto", "staged"]] = None
+    channel: Optional[Literal["stable", "testing"]] = None
+    content_keys: Optional[list[str]] = Field(default=None, max_length=8)
+
+    @field_validator("content_keys")
+    @classmethod
+    def _keys(cls, keys):
+        for key in keys or []:
+            try:
+                ok = len(base64.b64decode(key, validate=True)) == 32
+            except (binascii.Error, ValueError):
+                ok = False
+            if not ok:
+                raise ValueError("each content key must be a base64 32-byte Ed25519 public key")
+        return keys
+
+
+def _content_view(r: CipContentState | None) -> dict:
+    return {
+        "mode": r.mode if r else "auto", "channel": r.channel if r else "stable",
+        "content_keys": list(r.content_keys or []) if r else [],
+        "last_run_at": _iso(r.last_run_at) if r else None,
+        "last_package_version": r.last_package_version if r else None,
+        "last_error": r.last_error if r else None, "last_summary": r.last_summary if r else None,
+        "staged_version": r.staged_version if r and r.staged_package else None,
+        "staged_at": _iso(r.staged_at) if r and r.staged_package else None,
+        # newest applied package per channel, in the "<channel>@<generated_at>" form of last_package_version
+        "installed_versions": {c: f"{c}@{g}" for c, g in sorted((r.applied_generated_at or {}).items())} if r else {},
+    }
+
+
+@router.get("/content")
+async def content_state(_: Superadmin, db: Annotated[AsyncSession, Depends(get_db)]):
+    """Content connector settings and the last report (applied, skipped, conflicts, failed)."""
+    return _content_view(await db.get(CipContentState, 1))
+
+
+@router.put("/content")
+async def content_settings(body: ContentSettingsIn, user: Superadmin, db: Annotated[AsyncSession, Depends(get_db)]):
+    row = await db.get(CipContentState, 1)
+    if row is None:
+        row = CipContentState(id=1, content_keys=[], mode="auto", channel="stable")
+        db.add(row)
+    changes = body.model_dump(exclude_none=True)
+    for name, value in changes.items():
+        setattr(row, name, value)
+    # The pinned keys are the trust root for content: the audit row is written in the same
+    # transaction as the change, so a change cannot be saved without its record.
+    detail = {k: v for k, v in changes.items() if k != "content_keys"}
+    if "content_keys" in changes:
+        detail["content_key_fingerprints"] = [
+            hashlib.sha256(base64.b64decode(key)).hexdigest() for key in changes["content_keys"]]
+    ctx = request_context.current()
+    db.add(AuditLog(actor_id=user.id, actor_name=getattr(user, "username", None), group_id=user.group_id or "default",
+                    action="central_intel.content_settings", resource_type="central_intel", detail=detail,
+                    outcome="success", ip_address=ctx.get("ip"), user_agent=ctx.get("user_agent"),
+                    request=ctx.get("request")))
+    await db.commit()
+    return _content_view(row)
+
+
+@router.post("/content/apply", status_code=202)
+async def content_apply(user: Superadmin, db: Annotated[AsyncSession, Depends(get_db)], redis=Depends(get_redis)):
+    """Apply the package held by the hold-for-approval mode (the worker does it, under its lock)."""
+    row = await db.get(CipContentState, 1)
+    if row is None or not row.staged_package:
+        raise HTTPException(status_code=409, detail="No content package is waiting")
+    await redis.set(svc.CONTENT_APPLY_KEY, "1", ex=600)
+    await audit_safe(db, user.id, "central_intel.content_apply", "central_intel", None,
+                     {"version": row.staged_version})
+    return {"queued": True, "version": row.staged_version}
