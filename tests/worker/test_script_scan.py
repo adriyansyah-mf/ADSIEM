@@ -65,3 +65,16 @@ def test_alerts(decoders, rules, action, severity, title, level):
     flat = {**ev, "log_type": "script_scan", "raw_message": raw, "hostname": "h", "group_id": "default"}
     got = {(m["title"], m["level"]) for m in asyncio.run(rules.evaluate(flat))}
     assert got == {(title, level)}
+
+
+def test_obfuscation_line_decodes_and_alerts(decoders, rules):
+    # scriptscan.scan for a script no rule matched (ObfuscationScore)
+    raw = line("detected", "medium").replace(
+        'rules="builtin/scripts_loaders/ADSIEM_Script_PowerShell_Download_Cradle"', 'rules="heuristic/obfuscation"'
+    ) + ' score=0.75 reasons="code built from character codes; escape characters inside keywords (PowerShell backticks)"'
+    ev, _ = decoders.decode_named("script_scan", raw)
+    assert ev["script.rules"] == "heuristic/obfuscation" and ev["script.obfuscation_score"] == "0.75"
+    assert ev["script.obfuscation_reasons"].startswith("code built from character codes")
+    flat = {**ev, "log_type": "script_scan", "raw_message": raw, "hostname": "h", "group_id": "default"}
+    got = {(m["title"], m["level"]) for m in asyncio.run(rules.evaluate(flat))}
+    assert got == {("Obfuscated Script Ran", "medium")}

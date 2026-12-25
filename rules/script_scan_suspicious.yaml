@@ -13,7 +13,9 @@ detection:
     script.severity:
       - low
       - medium
-  condition: selection
+  heuristic:
+    script.rules: heuristic/obfuscation
+  condition: selection and not heuristic
 level: medium
 tags:
   - attack.execution
