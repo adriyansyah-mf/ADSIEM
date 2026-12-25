@@ -675,6 +675,10 @@ func run(configPath string, stop <-chan struct{}) {
 	// breakpoints on them): swept every minute, and a process that sets a
 	// thread context (ETW) is checked at once. Windows only; nothing elsewhere.
 	tamper := &memscan.TamperSweeper{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}
+	// signature (verified on Windows) and Mark of the Web of files: weighs
+	// the ML verdict, goes on the ML and YARA lines and on image loads from
+	// outside the system folders (DLL sideloading)
+	trust := &filetrust.Checker{}
 	if runtime.GOOS == "windows" && !cfg.MemorySweep.Disabled {
 		go tamper.Run(flowCtx)
 	}
@@ -700,6 +704,7 @@ func run(configPath string, stop <-chan struct{}) {
 					go g.Check(drivers.Resolve(path), drivers.EngineLoad) // hashing must not hold the sensor
 				}
 			},
+			Signer: trust.PathSignature,
 			OnSetContext: func(pid uint32) {
 				if !cfg.MemorySweep.Disabled {
 					tamper.Check(int(pid)) // queued, never blocks the sensor
@@ -940,9 +945,6 @@ func run(configPath string, stop <-chan struct{}) {
 	// EMBER2024 for PE and ELF files, plus ELF heuristics (group policy
 	// ml_action).
 	var mlFiles func(path, sha string, data []byte, trigger string) bool
-	// signature (verified on Windows) and Mark of the Web of flagged files:
-	// weighs the ML verdict and goes on the ML and YARA lines
-	trust := &filetrust.Checker{}
 	if model, err := mlscore.Default(); err != nil {
 		slog.Warn("static ML model unavailable", "err", err)
 	} else {

@@ -20,6 +20,7 @@ package filetrust
 import (
 	"bufio"
 	"bytes"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -183,6 +184,43 @@ type Checker struct {
 
 	mu    sync.Mutex
 	cache map[string]Info
+	paths map[string]pathSig
+}
+
+type pathSig struct {
+	size, mtime       int64
+	status, publisher string
+}
+
+// PathSignature verifies the signature of the file at path, cached by path,
+// size and modification time (a DLL loaded by many processes is checked
+// once). "" on systems without an OS trust store, or when the file is gone.
+func (c *Checker) PathSignature(path string) (status, publisher string) {
+	if !canVerify && c.verify == nil {
+		return "", ""
+	}
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return "", ""
+	}
+	c.mu.Lock()
+	if p, ok := c.paths[path]; ok && p.size == st.Size() && p.mtime == st.ModTime().UnixNano() {
+		c.mu.Unlock()
+		return p.status, p.publisher
+	}
+	c.mu.Unlock()
+	verify := c.verify
+	if verify == nil {
+		verify = verifyFile
+	}
+	status, publisher = verify(path)
+	c.mu.Lock()
+	if c.paths == nil || len(c.paths) >= cacheMax {
+		c.paths = map[string]pathSig{}
+	}
+	c.paths[path] = pathSig{size: st.Size(), mtime: st.ModTime().UnixNano(), status: status, publisher: publisher}
+	c.mu.Unlock()
+	return status, publisher
 }
 
 const cacheMax = 4096

@@ -1,0 +1,32 @@
+title: Signed Program In A Download Or Temp Folder Loads An Unsigned DLL Beside It
+id: rule-win-image-load-sideload-signed-host
+description: >-
+  A program with a valid signature, running from Downloads, Temp, the
+  Desktop or C:\Users\Public, loaded an unsigned DLL from its own folder
+  (the agent's ETW sensor verifies both: ImageSignatureStatus, Signed,
+  SameDirectory). This is DLL sideloading as lures deliver it: a vendor's
+  signed executable is shipped in an archive or disk image together with a
+  malicious DLL named like one it imports (version.dll, dbghelp.dll,
+  libcurl.dll...), so the code runs inside a trusted, signed process
+  (T1574.002). Portable tools unpacked to Downloads can do this too: check
+  ImageLoaded and the archive the files came from.
+logsource:
+  product: windows
+  category: image_load
+detection:
+  selection:
+    SameDirectory: 'true'
+    Signed: 'false'
+    ImageSignatureStatus: Valid
+    Image|contains:
+      - '\AppData\Local\Temp\'
+      - '\Downloads\'
+      - '\Desktop\'
+      - '\Users\Public\'
+      - '\Windows\Temp\'
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.persistence
+  - attack.t1574.002

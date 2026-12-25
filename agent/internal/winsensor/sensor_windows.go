@@ -151,6 +151,7 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 	files := newFileTracker(j, uint32(windows.GetCurrentProcessId()), longPathName)
 	files.onFile = opts.OnFile
 	files.onDriver = opts.OnDriver
+	files.signer = opts.Signer
 	access := newAccessTracker(j, uint32(windows.GetCurrentProcessId()))
 	dotnet := newDotNetTracker(j, uint32(windows.GetCurrentProcessId()))
 	s.onScript = opts.OnScript

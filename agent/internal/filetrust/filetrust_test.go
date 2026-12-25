@@ -108,3 +108,30 @@ func TestFields(t *testing.T) {
 		t.Fatalf("got %s\nwant %s", got, want)
 	}
 }
+
+func TestPathSignatureCaches(t *testing.T) {
+	n := 0
+	c := &Checker{verify: func(string) (string, string) { n++; return StatusVerified, "Acme" }}
+	p := filepath.Join(t.TempDir(), "a.dll")
+	if err := os.WriteFile(p, []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if st, pub := c.PathSignature(p); st != StatusVerified || pub != "Acme" {
+			t.Fatalf("got %q %q", st, pub)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("verified %d times, want 1", n)
+	}
+	if err := os.WriteFile(p, []byte("MZ changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.PathSignature(p)
+	if n != 2 {
+		t.Fatalf("a changed file was not verified again (%d)", n)
+	}
+	if st, _ := c.PathSignature(filepath.Join(t.TempDir(), "gone.dll")); st != "" {
+		t.Fatalf("missing file: %q", st)
+	}
+}
