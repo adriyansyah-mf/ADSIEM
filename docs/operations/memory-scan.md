@@ -33,6 +33,10 @@ Loaders now write a payload into read-write memory and then make it read-execute
 
 Each finding is reported once while it exists. On a Windows 11 workstation (374 processes the test user could open) and a WSL Ubuntu host (39 processes, as root) the checks reported nothing; before the deleted-library exception, the Linux host reported 53 mappings of upgraded `libc`/`libm`. `MEMSCAN_SURVEY=1 go test -run Survey ./internal/memscan` repeats that survey on any host.
 
+## Hidden processes (Linux)
+
+A rootkit hides a process by dropping its pid from `/proc`'s directory listing: an `LD_PRELOAD` library hooking `readdir` (installed through `/etc/ld.so.preload`) or a kernel module hooking `getdents` (Diamorphine, Reptile). The process still answers `kill(pid, 0)`. Every 15 minutes (with the memory sweep, same `memory_sweep.disabled` switch) the agent probes every pid up to the last one handed out (`ns_last_pid`, plus 4096) and reports a pid that is alive but missing from two listings in a row and is not a thread of a listed process (`agent/internal/rootkit`): `evasion_detection`, `hidden_process`, rule *Process Hidden From The Process List* (critical). Name and executable come from `/proc/<pid>/comm` and `exe` when the rootkit leaves those readable. A WSL Ubuntu host reported nothing. A kernel rootkit that also hooks `kill` is not found this way.
+
 ## AMSI and ETW bypasses (Windows)
 
 The script scanner reads what AMSI sees, and much of the Windows telemetry is user-mode ETW. Both can be switched off from inside a process without stopping anything, so the agent checks for the two ways it is done (`agent/internal/memscan/tamper*.go`):

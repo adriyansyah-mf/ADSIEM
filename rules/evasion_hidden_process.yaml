@@ -1,0 +1,23 @@
+title: Process Hidden From The Process List
+id: rule-evasion-hidden-process
+description: >-
+  On a Linux host a process answers kill(pid, 0) but is missing from /proc's
+  directory listing in two reads in a row, and is not a thread of a listed
+  process (the cross-view check of agent/internal/rootkit): a userland
+  rootkit hooking readdir through LD_PRELOAD (/etc/ld.so.preload) or a
+  kernel rootkit hooking getdents (Diamorphine, Reptile) hides it.
+  process.executable and evasion.function (its name) are empty when the
+  rootkit also hides /proc/<pid> itself. Treat the host as compromised:
+  isolate it and collect memory before rebooting.
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action: hidden_process
+  condition: selection
+level: critical
+tags:
+  - attack.defense_evasion
+  - attack.t1014
+  - attack.t1564.001

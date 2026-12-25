@@ -86,6 +86,10 @@ def test_breakpoint_line_decodes(decoders):
     ('event=unbacked_thread pid=9 image="C:\\\\Windows\\\\System32\\\\svchost.exe" function="0x10000" tid=12 '
      'detail="start=0x10040 region=0x10000 size=65536 perms=r-x" trigger=sweep',
      "Thread Started In Private Executable Memory", "high"),
+    # rootkit.Hidden.Line (TestFindHiddenProcess)
+    ('event=hidden_process pid=666 image="/dev/shm/.k" function="kworker_x" '
+     'detail="found by signal+stat, missing from the /proc listing" trigger=sweep',
+     "Process Hidden From The Process List", "critical"),
 ])
 def test_alerts(decoders, rules, raw, title, level):
     assert _titles(decoders, rules, raw) == {(title, level)}

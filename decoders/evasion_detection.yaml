@@ -10,6 +10,8 @@
 # header at the start of private memory that is or precedes executable
 # memory), unbacked_thread (Windows: a thread started in private executable
 # memory); evasion.function is then the region's address.
+# Linux (agent/internal/rootkit): hidden_process, a pid alive by signal but
+# missing from /proc's listing; evasion.function is then its name (comm).
 name: evasion_detection
 log_type: evasion_detection
 type: kv

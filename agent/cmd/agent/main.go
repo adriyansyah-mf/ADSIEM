@@ -54,6 +54,7 @@ import (
 	"github.com/siem-platform/agent/internal/projscan"
 	"github.com/siem-platform/agent/internal/ransomguard"
 	"github.com/siem-platform/agent/internal/rollback"
+	"github.com/siem-platform/agent/internal/rootkit"
 	"github.com/siem-platform/agent/internal/samples"
 	"github.com/siem-platform/agent/internal/scriptscan"
 	"github.com/siem-platform/agent/internal/sensorstat"
@@ -731,6 +732,12 @@ func run(configPath string, stop <-chan struct{}) {
 	if runtime.GOOS == "windows" && regWatcher == nil {
 		regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet, Quiet: true})
 		stopProducers = append(stopProducers, regWatcher.Close)
+	}
+
+	// Processes hidden from /proc's listing (userland and getdents rootkits),
+	// found by probing pids: Linux, every 15 minutes, with the memory sweep
+	if runtime.GOOS == "linux" && !cfg.MemorySweep.Disabled {
+		go (&rootkit.Checker{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}).Run(flowCtx)
 	}
 
 	// Writable+executable private memory (injected code) in every process
