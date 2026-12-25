@@ -234,11 +234,12 @@ func (s *state) zip(prefix string, data []byte, depth int) {
 }
 
 // zipPasswords: what sample exchanges use and lures often reuse. A miss
-// costs a 12-byte header check per password, not a decryption.
+// costs a 12-byte header check per password (ZipCrypto) or one PBKDF2 key
+// derivation and a 2-byte verifier check (WinZip AES), not a decryption.
 var zipPasswords = [][]byte{[]byte("infected"), []byte("malware"), []byte("virus"), []byte("1234"),
 	[]byte("123"), []byte("12345"), []byte("password"), []byte("2025"), []byte("2026")}
 
-// tryPasswords decrypts a ZipCrypto entry with zipPasswords; nil when none fits.
+// tryPasswords decrypts a ZipCrypto or AES entry with zipPasswords; nil when none fits.
 func tryPasswords(f *zip.File, max int64) []byte {
 	for _, pw := range zipPasswords {
 		b, err := zipcrypto.ReadFile(f, pw, max)
