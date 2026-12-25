@@ -1,0 +1,20 @@
+# .NET assembly loaded from memory (agent/internal/winsensor dotnet.go):
+# Microsoft-Windows-DotNETRuntime ModuleLoad whose module has no file path,
+# only the assembly's simple name: Assembly.Load(byte[]), execute-assembly,
+# a loader unpacking a .NET payload. Dynamic (Reflection.Emit) modules are
+# left out. Once per program and assembly a day.
+name: win_etw_dotnet_assembly
+log_type: windows_etw_dotnet
+type: kv
+priority: 3
+enabled: true
+match: 'event=dotnet_memory_assembly '
+fields:
+  event.action: event
+  process.pid: pid
+  process.executable: image
+  Image: image
+  user.name: user
+  dotnet.assembly: assembly
+static_fields:
+  event.category: process

@@ -119,6 +119,16 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 			s.sessions = append(s.sessions, ses)
 		}
 	}
+	// .NET modules loaded from memory (execute-assembly): optional too.
+	if !off[GroupDotNet] {
+		ses, err := etw.Start(etw.Config{Name: "SIEMAgent-DotNet", Providers: []etw.Provider{{GUID: dotnetProvider,
+			Keywords: dotnetLoaderKW, EventIDs: []uint16{dotnetModuleLoad}}}}, push(dotnetEvent))
+		if err != nil {
+			slog.Warn("etw: .NET assembly loads unavailable", "err", err)
+		} else {
+			s.sessions = append(s.sessions, ses)
+		}
+	}
 	// Process access is optional: without it the rest still runs.
 	if !off[GroupAccess] {
 		ids := []uint16{auditOpenProcess}
@@ -142,13 +152,14 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 	files.onFile = opts.OnFile
 	files.onDriver = opts.OnDriver
 	access := newAccessTracker(j, uint32(windows.GetCurrentProcessId()))
+	dotnet := newDotNetTracker(j, uint32(windows.GetCurrentProcessId()))
 	s.onScript = opts.OnScript
 	s.onSetContext = opts.OnSetContext
-	go s.run(j, files, access, buf)
+	go s.run(j, files, access, dotnet, buf)
 	return s, nil
 }
 
-func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker, buf *buffer.Buffer) {
+func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker, dotnet *dotnetTracker, buf *buffer.Buffer) {
 	defer close(s.done)
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -190,6 +201,8 @@ func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker
 					return
 				}
 				emit(LogTypeAccess, access.openProcess(src.ev, now))
+			case dotnetEvent:
+				emit(LogTypeDotNet, dotnet.moduleLoad(src.ev, now))
 			case amsiEvent:
 				if sc, ok := j.amsiScript(src.ev); ok && s.onScript != nil {
 					s.onScript(sc)

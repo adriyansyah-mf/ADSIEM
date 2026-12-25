@@ -1,0 +1,42 @@
+title: .NET Assembly Loaded From Memory By A Script Host, LOLBin Or Office
+id: rule-win-dotnet-memory-assembly-lolbin
+description: >-
+  A Windows program attackers run instead of their own (rundll32, regsvr32,
+  mshta, wscript, cscript, MSBuild, InstallUtil, RegAsm, RegSvcs, WMIC) or an
+  Office application loaded a .NET assembly that has no file on disk
+  (dotnet.assembly is its name): execute-assembly style tradecraft and
+  DotNetToJScript-like loaders. Legitimate software that loads plugins from
+  bytes does not run inside these processes. Investigate the process and
+  what started it.
+logsource:
+  product: windows
+  service: etw_dotnet
+detection:
+  selection:
+    event.action: dotnet_memory_assembly
+    process.executable|endswith:
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+      - '\mshta.exe'
+      - '\wscript.exe'
+      - '\cscript.exe'
+      - '\msbuild.exe'
+      - '\installutil.exe'
+      - '\regasm.exe'
+      - '\regsvcs.exe'
+      - '\wmic.exe'
+      - '\winword.exe'
+      - '\excel.exe'
+      - '\powerpnt.exe'
+      - '\outlook.exe'
+      - '\msaccess.exe'
+      - '\notepad.exe'
+      - '\werfault.exe'
+      - '\dllhost.exe'
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1620
+  - attack.execution
+  - attack.t1218
