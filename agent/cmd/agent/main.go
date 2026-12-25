@@ -668,6 +668,14 @@ func run(configPath string, stop <-chan struct{}) {
 	// the ETW sensor hands it every driver load.
 	var driverGuard atomic.Pointer[drivers.Guard]
 
+	// AMSI / ETW bypasses inside processes (patched functions, hardware
+	// breakpoints on them): swept every minute, and a process that sets a
+	// thread context (ETW) is checked at once. Windows only; nothing elsewhere.
+	tamper := &memscan.TamperSweeper{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}
+	if runtime.GOOS == "windows" && !cfg.MemorySweep.Disabled {
+		go tamper.Run(flowCtx)
+	}
+
 	// Windows process / network / DNS telemetry from ETW, without Sysmon
 	// (etw.mode: auto and on run it, Sysmon installed or not; off stops it).
 	if runtime.GOOS == "windows" && cfg.ETW.Mode != "off" {
@@ -687,6 +695,11 @@ func run(configPath string, stop <-chan struct{}) {
 			OnDriver: func(path string) {
 				if g := driverGuard.Load(); g != nil {
 					go g.Check(drivers.Resolve(path), drivers.EngineLoad) // hashing must not hold the sensor
+				}
+			},
+			OnSetContext: func(pid uint32) {
+				if !cfg.MemorySweep.Disabled {
+					tamper.Check(int(pid)) // queued, never blocks the sensor
 				}
 			}}); err != nil {
 			slog.Warn("ETW sensor unavailable, continuing without it", "err", err)
@@ -1234,6 +1247,7 @@ var urgentLogTypes = map[string]bool{
 	malhash.LogType: true, webblock.LogType: true, yarascan.LogType: true, prevent.LogType: true, prevent.WindowsLogType: true,
 	ransomguard.LogType: true, mlscan.LogType: true, "local_detection": true, "linux_sensor_health": true,
 	scriptscan.LogType: true, ioa.LogType: true, projscan.LogType: true, ipblock.LogType: true,
+	memscan.LogTypeEvasion: true,
 }
 
 func isUrgentEntry(entry string) bool {

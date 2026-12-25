@@ -1,0 +1,26 @@
+# Defense evasion the agent found inside a process (agent/internal/memscan,
+# tamper.go), Windows: amsi_patch / etw_patch (the first bytes of
+# AmsiScanBuffer, AmsiOpenSession, AmsiScanString, EtwEventWrite,
+# EtwEventWriteFull or NtTraceEvent overwritten to return at once,
+# evasion.shape early_return, or a few bytes changed inside the function,
+# modified), hw_breakpoint (a thread's debug register on one of them: the
+# "patchless" bypass). evasion.trigger: sweep (every minute) or
+# set_thread_context (the ETW sensor saw the process set a thread context).
+name: evasion_detection
+log_type: evasion_detection
+type: kv
+priority: 3
+enabled: true
+fields:
+  event.action: event
+  process.pid: pid
+  process.executable: image
+  process.thread.id: tid
+  evasion.function: function
+  evasion.shape: shape
+  evasion.bytes: bytes
+  evasion.expected: expected
+  evasion.detail: detail
+  evasion.trigger: trigger
+static_fields:
+  event.category: malware

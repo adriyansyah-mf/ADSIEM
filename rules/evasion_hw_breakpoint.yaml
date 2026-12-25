@@ -1,0 +1,21 @@
+title: Hardware Breakpoint On AMSI Or ETW Function
+id: rule-evasion-hw-breakpoint
+description: >-
+  A thread of a running process has a debug register set on AmsiScanBuffer,
+  AmsiOpenSession, AmsiScanString, EtwEventWrite, EtwEventWriteFull or
+  NtTraceEvent (evasion.detail names the register and function): the
+  "patchless" AMSI/ETW bypass, where an exception handler skips the function
+  without changing a byte. Debuggers can set the same registers, but rarely
+  on these functions and rarely in script hosts. Investigate the process
+  (process.executable, process.thread.id) and what it ran.
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action: hw_breakpoint
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001

@@ -25,6 +25,8 @@ type Sensor struct {
 	done     chan struct{}
 	once     sync.Once
 	onScript func(AMSIScript)
+	// onSetContext: a process set a thread context (OnSetContext)
+	onSetContext func(pid uint32)
 }
 
 // LogTypeStatus reports the sensor's own losses (SIEM events, and the
@@ -119,8 +121,12 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 	}
 	// Process access is optional: without it the rest still runs.
 	if !off[GroupAccess] {
+		ids := []uint16{auditOpenProcess}
+		if opts.OnSetContext != nil {
+			ids = append(ids, auditSetContext)
+		}
 		ses, err := etw.Start(etw.Config{Name: "SIEMAgent-Access", Providers: []etw.Provider{{GUID: auditAPIProvider,
-			EventIDs: []uint16{auditOpenProcess}}}}, push(accessEvent))
+			EventIDs: ids}}}, push(accessEvent))
 		if err != nil {
 			slog.Warn("etw: process access telemetry unavailable", "err", err)
 		} else {
@@ -137,6 +143,7 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 	files.onDriver = opts.OnDriver
 	access := newAccessTracker(j, uint32(windows.GetCurrentProcessId()))
 	s.onScript = opts.OnScript
+	s.onSetContext = opts.OnSetContext
 	go s.run(j, files, access, buf)
 	return s, nil
 }
@@ -176,6 +183,12 @@ func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker
 					emit(LogTypeProcess, j.provider(src.ev, now)...)
 				}
 			case accessEvent:
+				if src.ev.ID == auditSetContext {
+					if pid := access.setContext(src.ev); pid != 0 && s.onSetContext != nil {
+						s.onSetContext(pid)
+					}
+					return
+				}
 				emit(LogTypeAccess, access.openProcess(src.ev, now))
 			case amsiEvent:
 				if sc, ok := j.amsiScript(src.ev); ok && s.onScript != nil {

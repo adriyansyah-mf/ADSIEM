@@ -139,6 +139,11 @@ type Options struct {
 	// (the vulnerable driver check). It runs on the sensor's goroutine and
 	// must not block.
 	OnDriver func(path string)
+	// OnSetContext, if set, gets the pid of each process that set a thread's
+	// context (Kernel-Audit-API-Calls event 4): a hardware-breakpoint AMSI or
+	// ETW bypass needs it, so the memory checks look at that process at once.
+	// Runs on the sensor's goroutine and must not block.
+	OnSetContext func(pid uint32)
 }
 
 // FileEvent is one file create, rename or delete, before rate limiting, or a

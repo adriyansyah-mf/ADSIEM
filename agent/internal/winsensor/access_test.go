@@ -121,3 +121,23 @@ func TestRemoteThreadButNotAProcessesFirstThread(t *testing.T) {
 		t.Fatal("a thread in its own process")
 	}
 }
+
+func TestSetContextNamesTheCaller(t *testing.T) {
+	_, a := accessSetup()
+	ev := func(pid uint32, rc string) *etw.Event {
+		return &etw.Event{Provider: auditAPIProvider, ID: auditSetContext, PID: pid,
+			Props: []etw.Property{{Name: "ReturnCode", Value: rc}}}
+	}
+	if got := a.setContext(ev(6788, "0")); got != 6788 {
+		t.Fatalf("caller %d, want 6788", got)
+	}
+	if got := a.setContext(ev(6788, "0xC0000022")); got != 0 {
+		t.Fatalf("refused call: %d", got)
+	}
+	if got := a.setContext(ev(999, "0")); got != 0 {
+		t.Fatalf("the agent itself: %d", got)
+	}
+	if got := a.setContext(openProc(6788, "700", "0x1010", "0")); got != 0 {
+		t.Fatalf("an open-process event: %d", got)
+	}
+}

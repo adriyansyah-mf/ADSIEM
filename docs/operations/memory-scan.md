@@ -24,6 +24,17 @@ memory_sweep:
   interval_minutes: 5
 ```
 
+## AMSI and ETW bypasses (Windows)
+
+The script scanner reads what AMSI sees, and much of the Windows telemetry is user-mode ETW. Both can be switched off from inside a process without stopping anything, so the agent checks for the two ways it is done (`agent/internal/memscan/tamper*.go`):
+
+- **Patch**: the first bytes of `AmsiScanBuffer`, `AmsiOpenSession`, `AmsiScanString`, `EtwEventWrite`, `EtwEventWriteFull` or `NtTraceEvent` overwritten so the function returns at once (`mov eax, 0x80070057; ret`, `xor eax, eax; ret`, `ret`): `amsi_patch` / `etw_patch`, `evasion.shape: early_return`. A few bytes changed inside an otherwise identical function (a check flipped): `evasion.shape: modified`.
+- **Hardware breakpoint** (the "patchless" bypass): a thread's debug register (Dr0-Dr3, enabled in Dr7) on one of those functions, which an exception handler then skips: `hw_breakpoint`.
+
+The reference is the agent's own copy of `amsi.dll` / `ntdll.dll` (same boot, same build). A jump written at the start of a function, which is how other security products hook, is not reported, and neither is a different build of the DLL (many bytes differ: updated on disk after the process started).
+
+Every 64-bit process is checked for patches every minute; the debug registers of script hosts and Office applications (PowerShell, wscript, cscript, mshta, rundll32, regsvr32, MSBuild, InstallUtil, Word, Excel...) too. When the ETW sensor sees any process call `NtSetContextThread` (Kernel-Audit-API-Calls event 4, which a breakpoint bypass needs), that process is checked at once (`evasion.trigger: set_thread_context`). 32-bit (WOW64) processes are not covered. Lines: `evasion_detection` (`decoders/evasion_detection.yaml`); rules *AMSI Function Patched In Process* and *User-Mode ETW Function Patched In Process* (high), *... Modified In Process* (medium), *Hardware Breakpoint On AMSI Or ETW Function* (high). `memory_sweep.disabled: true` turns these checks off too.
+
 ## Testing
 
 `memscan_test.go` reads the test's own memory: a YARA marker on the heap is found at a virtual address, a `PAGE_EXECUTE_READWRITE` / `PROT_EXEC` allocation is flagged, and limits are applied. It runs on Linux and on the Windows runner (`windows-agent.yml`, step *Process memory scan*). `TestScanOtherProcess` (root, CI under sudo) scans a separate process that holds a marker on its heap and in an RWX mapping, and checks that the sweep reports it.
