@@ -58,12 +58,21 @@ func TestZipNestedZip(t *testing.T) {
 	}
 }
 
-func TestEncryptedEntryIsANote(t *testing.T) {
+// The fixture is encrypted with "infected" (MalwareBazaar's password): it is
+// opened with the built-in passwords; with an unknown password it is a note.
+func TestEncryptedEntry(t *testing.T) {
 	b, err := os.ReadFile("../zipcrypto/testdata/deflate.zip")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := Open(b, DefaultLimits)
+	if len(r.Items) != 1 || r.Items[0].Path != "sample.txt" || len(r.Items[0].Data) != 72000 {
+		t.Fatalf("items %v notes %v", paths(r), r.Notes)
+	}
+	saved := zipPasswords
+	zipPasswords = [][]byte{[]byte("not-it")}
+	defer func() { zipPasswords = saved }()
+	r = Open(b, DefaultLimits)
 	if len(r.Items) != 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "encrypted") {
 		t.Fatalf("items %v notes %v", paths(r), r.Notes)
 	}

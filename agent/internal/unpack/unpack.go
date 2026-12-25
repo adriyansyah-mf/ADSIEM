@@ -1,14 +1,17 @@
 // Package unpack opens the containers malware is delivered in, so the file
 // engines (hashes, YARA, static ML) see what is inside and not only the
-// wrapper: ZIP (and the formats built on it: docx, xlsx, jar, apk), ISO 9660
-// disk images, gzip and tar, Windows shortcuts (LNK: their target and
-// arguments, as text), and HTML smuggling (large base64 blobs in a page that
-// decode to a program or an archive).
+// wrapper: ZIP (and the formats built on it: docx, xlsx, jar, apk), 7-Zip,
+// RAR, cabinets, ISO 9660 disk images, gzip and tar, Windows shortcuts (LNK:
+// their target and arguments, as text), HTML smuggling (large base64 blobs
+// in a page that decode to a program or an archive), compound files (VBA
+// macro source, embedded packages and programs in .doc/.xls/MSI), OneNote
+// embedded files, and VHD, VHDX, UDF-only ISO and raw disk images (carved).
 //
 // Everything happens in memory and is bounded (Limits): depth, entry count,
 // entry size, total size, and the compression ratio, against archive bombs.
-// Encrypted entries are not opened; they are reported in Result.Notes.
-// 7z and RAR are not supported.
+// Encrypted entries are not opened; they are reported in Result.Notes
+// (zip entries are tried with the few passwords sample exchanges and lures
+// use, internal/zipcrypto).
 package unpack
 
 import (
@@ -16,10 +19,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/siem-platform/agent/internal/zipcrypto"
 )
 
 // Sep separates a container's path from the path inside it in Item.Path:
@@ -120,7 +126,21 @@ func Kind(data []byte) string {
 		return "tar"
 	case isLNK(data):
 		return "lnk"
-	case looksHTML(data):
+	case isCFB(data):
+		return "ole"
+	case isOneNote(data):
+		return "onenote"
+	case isCAB(data):
+		return "cab"
+	case is7z(data):
+		return "7z"
+	case isRAR(data):
+		return "rar"
+	}
+	if k := diskKind(data); k != "" {
+		return k
+	}
+	if looksHTML(data) {
 		return "html"
 	}
 	return ""
@@ -144,6 +164,18 @@ func (s *state) open(prefix string, data []byte, depth int) {
 		if len(data) <= s.lim.HTMLMax {
 			s.html(prefix, data, depth)
 		}
+	case "ole":
+		s.cfb(prefix, data, depth)
+	case "onenote":
+		s.onenote(prefix, data, depth)
+	case "cab":
+		s.cab(prefix, data, depth)
+	case "7z":
+		s.sevenZip(prefix, data, depth)
+	case "rar":
+		s.rar(prefix, data, depth)
+	case "vhd", "vhdx", "udf", "img":
+		s.carve(prefix, Kind(data), data, depth)
 	}
 }
 
@@ -175,6 +207,12 @@ func (s *state) zip(prefix string, data []byte, depth int) {
 			continue
 		}
 		if f.Flags&0x1 != 0 {
+			if b := tryPasswords(f, s.lim.EntrySize); b != nil {
+				if !s.add(prefix, f.Name, "zip", b, depth) {
+					return
+				}
+				continue
+			}
 			s.note("%s: encrypted", f.Name)
 			continue
 		}
@@ -193,6 +231,25 @@ func (s *state) zip(prefix string, data []byte, depth int) {
 			return
 		}
 	}
+}
+
+// zipPasswords: what sample exchanges use and lures often reuse. A miss
+// costs a 12-byte header check per password, not a decryption.
+var zipPasswords = [][]byte{[]byte("infected"), []byte("malware"), []byte("virus"), []byte("1234"),
+	[]byte("123"), []byte("12345"), []byte("password"), []byte("2025"), []byte("2026")}
+
+// tryPasswords decrypts a ZipCrypto entry with zipPasswords; nil when none fits.
+func tryPasswords(f *zip.File, max int64) []byte {
+	for _, pw := range zipPasswords {
+		b, err := zipcrypto.ReadFile(f, pw, max)
+		if err == nil {
+			return b
+		}
+		if errors.Is(err, zipcrypto.ErrAES) {
+			return nil
+		}
+	}
+	return nil
 }
 
 func (s *state) gzip(prefix string, data []byte, depth int) {
