@@ -9,6 +9,10 @@ Roadmap item 3.5. `agent/internal/memscan` reads process memory on Linux (`/proc
 
 Every readable region is scanned on its own, so `filesize` is the region size and the `pe`/`elf` modules see a mapped image when a region starts one. Regions larger than 16 MiB (heaps, arenas) are read in 16 MiB chunks that overlap by 64 KiB. At most 1 GiB is read per process. Match addresses are virtual (`$a@0x7f…`). `AnonOnly` skips libraries and mapped files. A scan of every process skips the agent, which holds the rules in memory itself. Processes the agent cannot open (Windows protected processes, or a process that exits mid-scan) are counted as skipped.
 
+## YARA over new risky processes (automatic)
+
+Most family rules (stealers, loaders, RATs, C2 implants) match the unpacked payload, which only exists in memory. A process that starts from a script host or LOLBin (PowerShell, wscript, cscript, mshta, rundll32, regsvr32, MSBuild, InstallUtil, RegAsm/RegSvcs, WMIC, msiexec), an Office application, or a user-writable folder (Downloads, Temp, Desktop, `C:\Users\Public`, `Windows\Temp`, `/tmp`, `/var/tmp`, `/dev/shm`, a memfd or deleted file) has its **private** memory scanned with the on-access YARA rules 20 seconds and 2 minutes after it starts (`agent/internal/memscan/watch.go`). At most 30 new processes a minute are taken (a build that spawns hundreds is sampled), one scan runs at a time, 256 MB per process. A match is a `memory_yara` line (`decoders/memory_yara_match.yaml`: rule, severity, address, region protection, `memory.pass`); rules *YARA Rule Matched In A New Process's Memory* (critical, for high/critical rules) and the low/medium one. `memory_sweep.disabled: true` turns it off.
+
 ## Writable and executable memory
 
 Memory that is writable **and** executable and not backed by a file is where shellcode, reflective DLLs and unpacked payloads live:
