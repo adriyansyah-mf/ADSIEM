@@ -78,6 +78,14 @@ def test_breakpoint_line_decodes(decoders):
     (patch("etw_patch", "ntdll.dll!EtwEventWrite"), "User-Mode ETW Function Patched In Process", "high"),
     (patch("etw_patch", "ntdll.dll!NtTraceEvent", "modified"), "User-Mode ETW Function Modified In Process", "medium"),
     (BREAKPOINT, "Hardware Breakpoint On AMSI Or ETW Function", "high"),
+    # memscan inject.go (TestSweepReportsInjectionOnce)
+    ('event=injected_pe pid=9 image="C:\\\\Users\\\\a\\\\x.exe" function="0x10000" '
+     'detail="address=0x10000 size=20480 perms=r--" trigger=sweep', "Program Image In Private Memory", "high"),
+    ('event=injected_elf pid=9 image="/usr/bin/python3" function="0x7f0000000000" '
+     'detail="address=0x7f0000000000 size=8192 perms=r-x" trigger=sweep', "Program Image In Private Memory", "high"),
+    ('event=unbacked_thread pid=9 image="C:\\\\Windows\\\\System32\\\\svchost.exe" function="0x10000" tid=12 '
+     'detail="start=0x10040 region=0x10000 size=65536 perms=r-x" trigger=sweep',
+     "Thread Started In Private Executable Memory", "high"),
 ])
 def test_alerts(decoders, rules, raw, title, level):
     assert _titles(decoders, rules, raw) == {(title, level)}

@@ -36,11 +36,17 @@ func writeCode(t *testing.T, addr uintptr, b []byte) func() {
 	if err := windows.VirtualProtect(addr, uintptr(len(b)), windows.PAGE_EXECUTE_READWRITE, &old); err != nil {
 		t.Skipf("VirtualProtect: %v", err)
 	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(addr)), len(b))
-	saved := append([]byte(nil), dst...)
-	copy(dst, b)
+	self := windows.CurrentProcess()
+	saved := make([]byte, len(b))
+	var n uintptr
+	if err := windows.ReadProcessMemory(self, addr, &saved[0], uintptr(len(saved)), &n); err != nil {
+		t.Skipf("ReadProcessMemory: %v", err)
+	}
+	if err := windows.WriteProcessMemory(self, addr, &b[0], uintptr(len(b)), &n); err != nil {
+		t.Skipf("WriteProcessMemory: %v", err)
+	}
 	return func() {
-		copy(dst, saved)
+		windows.WriteProcessMemory(self, addr, &saved[0], uintptr(len(saved)), &n)
 		var o uint32
 		windows.VirtualProtect(addr, uintptr(len(b)), old, &o)
 	}
@@ -145,4 +151,29 @@ func TestCheckProcessFindsInnerPatch(t *testing.T) {
 	if len(ev) != 1 || ev[0].Shape != "modified" || ev[0].Function != "amsi.dll!AmsiScanBuffer" {
 		t.Fatalf("events %+v", ev)
 	}
+}
+
+// TestTamperSurvey runs the AMSI/ETW patch and debug-register checks over
+// every process this test can open (MEMSCAN_SURVEY=1): the false positives
+// on a clean machine.
+func TestTamperSurvey(t *testing.T) {
+	if os.Getenv("MEMSCAN_SURVEY") == "" {
+		t.Skip("set MEMSCAN_SURVEY=1")
+	}
+	funcs := ownFunctions()
+	procs, err := Processes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, p := range procs {
+		if p.PID == os.Getpid() {
+			continue
+		}
+		for _, e := range checkProcess(p.PID, p.Image, funcs, true, "sweep") {
+			t.Logf("%s", e.Line())
+			found++
+		}
+	}
+	t.Logf("%d processes, %d functions, %d findings", len(procs), len(funcs), found)
 }

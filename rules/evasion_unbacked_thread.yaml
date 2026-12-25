@@ -1,0 +1,21 @@
+title: Thread Started In Private Executable Memory
+id: rule-evasion-unbacked-thread
+description: >-
+  A thread of a running Windows process started at an address in private
+  executable memory that no file backs (evasion.detail: start address and
+  region): shellcode started with CreateRemoteThread or a thread pool, an
+  injected or hollowed payload's main thread. Threads of real programs, JIT
+  runtimes included, start inside a mapped image. Investigate the process
+  (process.executable, process.thread.id) and which process opened it before
+  (process access and remote thread events).
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action: unbacked_thread
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055

@@ -1,0 +1,25 @@
+title: Program Image In Private Memory
+id: rule-evasion-injected-image
+description: >-
+  The agent's memory sweep found a PE (Windows) or ELF (Linux) header at the
+  start of private memory that is executable or directly followed by
+  executable private memory (evasion.detail: address, size, protection): a
+  reflectively loaded DLL, a manually mapped payload or an ELF run from a
+  memfd. The system loader maps real libraries from their files, never into
+  nameless memory. Libraries deleted on disk after loading (a package
+  upgrade) are not reported. Investigate the process (process.executable,
+  process.pid); a live-response memory YARA scan of that PID shows what it is.
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action:
+      - injected_pe
+      - injected_elf
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1620
+  - attack.t1055.001

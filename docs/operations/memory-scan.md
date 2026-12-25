@@ -24,6 +24,15 @@ memory_sweep:
   interval_minutes: 5
 ```
 
+## Injected code that is never writable and executable at once
+
+Loaders now write a payload into read-write memory and then make it read-execute, so the check above never sees it. The same sweep looks for two traces it leaves (`agent/internal/memscan/inject*.go`), reported as `evasion_detection` lines:
+
+- **Program image in private memory** (`injected_pe`, `injected_elf`): a PE or ELF header at the start of private memory that is executable or directly followed by private executable memory (headers read-only, code read-execute), as a reflectively loaded DLL or a manually mapped payload leaves it. Linux: nameless anonymous memory and `memfd:` files only; a library deleted on disk after it was loaded (a package upgrade) keeps its path and is not reported. Rule *Program Image In Private Memory* (high).
+- **Thread started in private executable memory** (`unbacked_thread`, Windows): the thread's start address (`NtQueryInformationThread`, Win32 start address) lies in private executable memory: shellcode started with `CreateRemoteThread`, an injected payload's thread. Rule *Thread Started In Private Executable Memory* (high).
+
+Each finding is reported once while it exists. On a Windows 11 workstation (374 processes the test user could open) and a WSL Ubuntu host (39 processes, as root) the checks reported nothing; before the deleted-library exception, the Linux host reported 53 mappings of upgraded `libc`/`libm`. `MEMSCAN_SURVEY=1 go test -run Survey ./internal/memscan` repeats that survey on any host.
+
 ## AMSI and ETW bypasses (Windows)
 
 The script scanner reads what AMSI sees, and much of the Windows telemetry is user-mode ETW. Both can be switched off from inside a process without stopping anything, so the agent checks for the two ways it is done (`agent/internal/memscan/tamper*.go`):

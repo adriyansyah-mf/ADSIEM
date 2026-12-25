@@ -6,6 +6,10 @@
 # modified), hw_breakpoint (a thread's debug register on one of them: the
 # "patchless" bypass). evasion.trigger: sweep (every minute) or
 # set_thread_context (the ETW sensor saw the process set a thread context).
+# From the memory sweep (inject.go): injected_pe / injected_elf (a program
+# header at the start of private memory that is or precedes executable
+# memory), unbacked_thread (Windows: a thread started in private executable
+# memory); evasion.function is then the region's address.
 name: evasion_detection
 log_type: evasion_detection
 type: kv

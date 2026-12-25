@@ -120,6 +120,7 @@ func TestSweepReportsOncePerRegion(t *testing.T) {
 	current := []Region{{Start: 0x10000, End: 0x11000, Perms: "rwx", Kind: "private"}}
 	s.procs = func() ([]Proc, error) { return []Proc{{PID: 42, Image: "inj"}}, nil }
 	s.regions = func(int) ([]Region, error) { return current, nil }
+	s.inspect = func(int, string) []TamperEvent { return nil }
 	if s.Sweep() != 1 || s.Sweep() != 0 {
 		t.Fatalf("lines = %q", lines)
 	}
