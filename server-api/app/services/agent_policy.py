@@ -94,8 +94,9 @@ class PolicySettings(BaseModel):
     # (fanotify, fail open after 3 s); Windows scans each new program as it starts
     exec_scan: Literal["on", "off"] = "on"
     # indicators of attack: behaviour chains in a process tree (agent/internal/ioa),
-    # reported as alerts; detect only for now (nothing is stopped)
-    ioa: Literal["off", "detect"] = "detect"
+    # reported as alerts; block also stops a high or critical chain's processes
+    # (never Office, web servers or system processes) and quarantines a dropped program
+    ioa: Literal["off", "detect", "block"] = "detect"
     # persistence guard (agent/internal/persist): new Run keys, services, scheduled tasks and
     # startup files (Windows), cron entries, systemd units, init scripts, shell profiles,
     # ld.so.preload, udev and autostart entries (Linux) are judged by what they run; detect

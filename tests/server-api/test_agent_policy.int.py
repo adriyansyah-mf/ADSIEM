@@ -77,10 +77,11 @@ def test_validation():
     p = agent_policy.PolicySettings.model_validate({"ml_action": "block", "exclusions": [
         {"kind": "path_prefix", "value": "C:\\Build\\", "scopes": ["ml"]}]})
     assert p.ml_action == "block" and p.exclusions[0].scopes == ["ml"]
-    # IOA: detect unless off; no block mode yet; its own exclusion scope
+    # IOA: detect unless off or block; its own exclusion scope
     assert agent_policy.PolicySettings.model_validate({}).ioa == "detect"
+    assert agent_policy.PolicySettings.model_validate({"ioa": "block"}).ioa == "block"
     with pytest.raises(ValidationError):
-        agent_policy.PolicySettings.model_validate({"ioa": "block"})
+        agent_policy.PolicySettings.model_validate({"ioa": "kill"})
     p = agent_policy.PolicySettings.model_validate({"ioa": "off", "exclusions": [
         {"kind": "image", "value": "sccm.exe", "scopes": ["ioa"]}]})
     assert p.ioa == "off" and p.exclusions[0].scopes == ["ioa"]

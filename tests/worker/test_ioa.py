@@ -87,3 +87,15 @@ def test_every_agent_rule_has_its_sigma_rule(decoders, rules, rule_id):
 def test_unknown_rule_falls_back(decoders, rules):
     hits = _matches(decoders, rules, line("ioa_from_a_newer_agent"))
     assert [h["title"] for h in hits] == ["IOA: Behaviour chain detected"]
+
+
+def test_blocked_chain_decodes_and_still_alerts(decoders, rules):
+    # policy ioa: block (agent ioa.Engine.stopChain): what was stopped and quarantined
+    raw = (line().replace("action=detected", "action=blocked")
+           + ' stopped_pids="300,200" quarantined="C:\\\\Users\\\\a\\\\AppData\\\\Local\\\\Temp\\\\x.exe"'
+           + ' error="not stopped: 400: access denied"')
+    ev, _ = decoders.decode_named("ioa_detection", raw)
+    assert ev["ioa.action"] == "blocked" and ev["ioa.stopped_pids"] == "300,200"
+    assert ev["ioa.quarantined"] == "C:\\Users\\a\\AppData\\Local\\Temp\\x.exe"
+    assert ev["error.message"] == "not stopped: 400: access denied"
+    assert len(_matches(decoders, rules, raw)) == 1

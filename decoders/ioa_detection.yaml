@@ -27,6 +27,11 @@ fields:
   ioa.anchor_command_line: anchor_command_line
   process.parent.executable: parent_image
   ParentImage: parent_image
+  # block mode (policy ioa: block): ioa.action blocked, the pids stopped,
+  # the program quarantined, what failed
+  ioa.stopped_pids: stopped_pids
+  ioa.quarantined: quarantined
+  error.message: error
 static_fields:
   event.category: intrusion_detection
   event.action: ioa

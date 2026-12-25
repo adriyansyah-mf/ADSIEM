@@ -338,6 +338,9 @@ func run(configPath string, stop <-chan struct{}) {
 	ioaEngine := ioa.New(ioa.Options{
 		Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		Mode: func() string { return polStore.Current().Settings.IOA },
+		// block mode: stop the chain's processes, quarantine a dropped program
+		Kill:       scriptscan.KillProcess,
+		Quarantine: func(path string) error { return task.QuarantineFile(path) },
 		Excluded: func(image, commandLine string) bool {
 			return polStore.Current().Settings.Excluded(policy.ScopeIOA,
 				policy.Match{Image: image, Path: image, CommandLine: commandLine})
