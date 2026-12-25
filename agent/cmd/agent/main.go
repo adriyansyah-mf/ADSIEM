@@ -31,6 +31,7 @@ import (
 	"github.com/siem-platform/agent/internal/dnssink"
 	"github.com/siem-platform/agent/internal/drivers"
 	"github.com/siem-platform/agent/internal/enrollment"
+	"github.com/siem-platform/agent/internal/filetrust"
 	"github.com/siem-platform/agent/internal/fim"
 	"github.com/siem-platform/agent/internal/firewall"
 	"github.com/siem-platform/agent/internal/fullscan"
@@ -923,6 +924,9 @@ func run(configPath string, stop <-chan struct{}) {
 	// EMBER2024 for PE and ELF files, plus ELF heuristics (group policy
 	// ml_action).
 	var mlFiles func(path, sha string, data []byte, trigger string) bool
+	// signature (verified on Windows) and Mark of the Web of flagged files:
+	// weighs the ML verdict and goes on the ML and YARA lines
+	trust := &filetrust.Checker{}
 	if model, err := mlscore.Default(); err != nil {
 		slog.Warn("static ML model unavailable", "err", err)
 	} else {
@@ -942,6 +946,7 @@ func run(configPath string, stop <-chan struct{}) {
 				_, ok := malStore.Current().Lookup(sha)
 				return ok
 			},
+			Trust: trust.Lookup,
 		}
 		mlFiles = ml.Check
 	}
@@ -970,6 +975,10 @@ func run(configPath string, stop <-chan struct{}) {
 		Quarantine:    quarantine,
 		IsQuarantined: func(path string) bool { return task.IsQuarantined(unpack.Outer(path)) },
 		OnQuarantined: stopDropper,
+		Annotate: func(path, sha string, data []byte) string {
+			return trust.Lookup(path, sha, data).Fields()
+		},
+		FromInternet: func(path string) bool { return filetrust.Zone(path) >= filetrust.ZoneInternet },
 	})
 	scanFiles.Store(yaraScanner)
 	if preventer != nil {

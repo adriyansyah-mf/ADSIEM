@@ -111,6 +111,10 @@ func (s *Scanner) offer(j job) {
 	q := s.lo
 	if j.trigger == TriggerExec || (!j.filter && Runnable(j.path)) || (j.filter && RunnableName(j.path)) {
 		q = s.hi
+	} else if carrierExt[ext(j.path)] && s.opts.FromInternet != nil && s.opts.FromInternet(j.path) {
+		// an archive, disk image or document just downloaded is how most
+		// payloads arrive: ahead of the files programs rewrite all day
+		q = s.hi
 	}
 	select {
 	case q <- j:

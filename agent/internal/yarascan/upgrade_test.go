@@ -355,3 +355,21 @@ func TestCandidates(t *testing.T) {
 		}
 	}
 }
+
+// A container or document downloaded from the internet (Mark of the Web)
+// goes ahead of other files; one without the mark, or a plain data file, does
+// not, and the mark is only asked for carriers.
+func TestDownloadedCarrierGoesFirst(t *testing.T) {
+	var asked []string
+	s := New(Options{Roots: []string{t.TempDir()}, Push: func(string, string) {},
+		FromInternet: func(p string) bool { asked = append(asked, p); return p != "/dl/local.zip" }})
+	s.offer(job{path: "/dl/invoice.iso", trigger: TriggerOnAccess, filter: true})
+	s.offer(job{path: "/dl/local.zip", trigger: TriggerOnAccess, filter: true})
+	s.offer(job{path: "/dl/notes.txt", trigger: TriggerOnAccess, filter: true})
+	if len(s.hi) != 1 || len(s.lo) != 2 {
+		t.Fatalf("hi=%d lo=%d, want 1 and 2", len(s.hi), len(s.lo))
+	}
+	if len(asked) != 2 {
+		t.Fatalf("asked for %q, want only the two carriers", asked)
+	}
+}

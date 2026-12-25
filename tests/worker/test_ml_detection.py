@@ -83,3 +83,16 @@ def test_html_page_line_decodes_and_alerts(decoders, rules):
     assert event["ml.kind"] == "html" and event["ml.engine"] == "html_lgbm"
     assert event["file.path"] == "C:\\Users\\bob\\Downloads\\invoice.html"
     assert _titles(decoders, rules, raw) == {("Static ML Malicious File", "high")}
+
+
+def test_signature_and_origin_decode(decoders):
+    # mlscan.Event.Line appends filetrust.Info.Fields (see TestCheckerWeighsTrust)
+    event, _ = decoders.decode_named("ml_detection", line(
+        level="suspicious",
+        extra=' reasons="signed by Acme, signature verified: one level down" signature=verified signer="Acme Corp"'
+              ' zone=3 origin_url="https://cdn.example/a.exe" origin_referrer="https://example/dl"'))
+    assert event["file.code_signature.status"] == "verified"
+    assert event["file.code_signature.subject_name"] == "Acme Corp"
+    assert event["file.zone_id"] == "3"
+    assert event["file.origin_url"] == "https://cdn.example/a.exe"
+    assert event["file.origin_referrer_url"] == "https://example/dl"

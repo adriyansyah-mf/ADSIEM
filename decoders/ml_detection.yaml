@@ -24,6 +24,13 @@ fields:
   file.size: size
   error.message: error
   ml.trigger: trigger
+  # signature and Mark of the Web (agent/internal/filetrust); the level
+  # already includes them (mlscan.Weigh, see ml.reasons)
+  file.code_signature.status: signature
+  file.code_signature.subject_name: signer
+  file.zone_id: zone
+  file.origin_url: origin_url
+  file.origin_referrer_url: origin_referrer
 static_fields:
   event.category: malware
   event.action: ml_detection

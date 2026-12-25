@@ -96,3 +96,13 @@ def test_other_log_types_do_not_fire(decoders, rules):
     event, _ = decoders.decode_named("linux_auth", line)
     matches = asyncio.run(rules.evaluate(dict(event or {}, raw_message=line, log_type="linux_auth")))
     assert not [m for m in matches if m["title"].startswith("YARA")]
+
+
+def test_signature_and_origin_decode(decoders):
+    # yarascan appends Options.Annotate (filetrust.Info.Fields) after outcome()
+    line = (match_line("high", path="C:\\Users\\bob\\Downloads\\x.exe") + " action=detected"
+            + ' signature=unsigned zone=3 origin_url="https://cdn.example/x.exe"')
+    event, _ = decoders.decode_named("yara_match", line)
+    assert event["file.code_signature.status"] == "unsigned"
+    assert event["file.zone_id"] == "3"
+    assert event["file.origin_url"] == "https://cdn.example/x.exe"

@@ -34,6 +34,12 @@ fields:
   yara.writer.executable: writer_image
   yara.writer.stopped: writer_stopped
   yara.part: part
+  # signature (verified on Windows) and Mark of the Web (agent/internal/filetrust)
+  file.code_signature.status: signature
+  file.code_signature.subject_name: signer
+  file.zone_id: zone
+  file.origin_url: origin_url
+  file.origin_referrer_url: origin_referrer
 static_fields:
   event.category: malware
   event.action: yara_match

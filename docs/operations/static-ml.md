@@ -29,6 +29,19 @@ Group policy (**Policies** page) `ml_action`:
 
 Exclusions with the **Static ML** scope (path, program, SHA-256) turn it off for matching files: use them for in-house builds, installers or packers that score high. Windows users get a pop-up for `malicious` files when the policy's pop-ups are on.
 
+### Signature and origin (Windows programs)
+
+The model does not see Authenticode signatures (see [Features](#features)), and most of its false positives on known-good software are signed installer stubs and plug-ins. A flagged PE file is therefore looked up once more (`agent/internal/filetrust`) before it is reported:
+
+| What the agent finds | Effect on the level |
+|---|---|
+| Signature verified by Windows (`WinVerifyTrust`, embedded or system catalog) | one level down: `malicious` → `suspicious`, `suspicious` → not reported. Never quarantined on the model's word. |
+| Signature that no longer matches the file, or a certificate in the Disallowed store | `suspicious` → `malicious` |
+| Unsigned, and its Mark of the Web says it came from the internet (ZoneId 3 or 4) | `suspicious` → `malicious` |
+| Anything else (untrusted root, expired certificate, no mark) | unchanged |
+
+Nothing goes from clean to flagged and nothing becomes quarantinable here: quarantine still needs the model's own 0.01% threshold. Revocation is not checked online, so a scan never waits on the network. A file inside an archive gets its container's Mark of the Web, and its signature is only read, not verified; on Linux signatures are only read. `ml.reasons` says what changed the level. The lines (and YARA match lines) carry `file.code_signature.status`, `file.code_signature.subject_name`, `file.zone_id`, `file.origin_url` and `file.origin_referrer_url`. Archives, disk images and documents with a Mark of the Web from the internet are also scanned ahead of other files.
+
 ## HTML pages
 
 Phishing kits, redirectors and HTML smuggling arrive as `.html` attachments and downloads; YARA and the program models catch almost none of them (0.1% of 1,353 MalShare pages in the [benchmark](detection-benchmark.md)). The HTML model scores every page the scanner reads, with the same levels and `ml_action` as programs.
