@@ -65,7 +65,8 @@ func (l *Limits) defaults() {
 type Match struct {
 	Rule, Namespace string
 	Tags            []string
-	Address         uint64 // first string match, or the region start
+	Meta            []yara.Meta // the rule's metadata (severity, score)
+	Address         uint64      // first string match, or the region start
 	Region          Region
 	Strings         []string // "$id@0xaddr: data"
 }
@@ -138,7 +139,7 @@ func Scan(ctx context.Context, rules *yara.Rules, pid int, lim Limits) (Result, 
 			}
 			res.Warnings = append(res.Warnings, sr.Warnings...)
 			for _, m := range sr.Matches {
-				mm := Match{Rule: m.Rule, Namespace: m.Namespace, Tags: m.Tags, Address: start, Region: r}
+				mm := Match{Rule: m.Rule, Namespace: m.Namespace, Tags: m.Tags, Meta: m.Meta, Address: start, Region: r}
 				for i, s := range m.Strings {
 					addr := start + uint64(s.Offset)
 					if i == 0 {

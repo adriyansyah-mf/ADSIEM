@@ -272,6 +272,13 @@ func (s *Scanner) current() (*yara.Rules, string) {
 	return s.rules, s.hash
 }
 
+// Rules is the compiled rule set in use (nil before the first set): the
+// memory watcher scans new risky processes with the same rules.
+func (s *Scanner) Rules() *yara.Rules {
+	r, _ := s.current()
+	return r
+}
+
 // Lost is the number of files the scanner had to leave unscanned since it
 // started (a full queue): the sensor_health "lost" counter.
 func (s *Scanner) Lost() uint64 { return s.lost.Load() }

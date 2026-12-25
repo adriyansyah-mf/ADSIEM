@@ -1,0 +1,25 @@
+title: YARA Rule Matched In A New Process's Memory
+id: rule-memory-yara-match-high
+description: >-
+  A YARA rule of high or critical severity (yara.rule, yara.namespace)
+  matched the private memory of a process that started from a script host,
+  a LOLBin, an Office app or a user-writable folder, scanned shortly after
+  it started (memory.pass). Family rules for stealers, loaders, RATs and C2
+  implants mostly match the unpacked payload, which exists only in memory.
+  The process is running: isolate the host or stop it, then pull a memory
+  YARA scan or dump of process.pid.
+logsource:
+  product: memory
+  service: yara
+detection:
+  selection:
+    event.action: memory_yara_match
+    yara.severity:
+      - critical
+      - high
+  condition: selection
+level: critical
+tags:
+  - attack.defense_evasion
+  - attack.t1027.002
+  - attack.t1055

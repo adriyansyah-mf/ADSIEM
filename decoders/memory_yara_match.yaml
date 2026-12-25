@@ -1,0 +1,28 @@
+# YARA match in the private memory of a new risky process (agent/internal/
+# memscan watch.go): a process from a script host, LOLBin, Office app or a
+# user-writable folder is scanned with the on-access rules 20 s and 2 min
+# after it starts (memory.pass 1 / 2). Unpacked payloads match here when the
+# file on disk did not.
+name: memory_yara_match
+log_type: memory_yara
+type: kv
+priority: 3
+enabled: true
+match: 'event=memory_yara_match '
+fields:
+  event.action: event
+  process.pid: pid
+  process.executable: image
+  Image: image
+  yara.rule: rule
+  yara.namespace: namespace
+  yara.severity: severity
+  yara.strings: strings
+  yara.trigger: trigger
+  memory.address: address
+  memory.region: region
+  memory.permissions: perms
+  memory.kind: kind
+  memory.pass: pass
+static_fields:
+  event.category: malware

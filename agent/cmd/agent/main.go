@@ -64,6 +64,7 @@ import (
 	"github.com/siem-platform/agent/internal/usbguard"
 	"github.com/siem-platform/agent/internal/webblock"
 	"github.com/siem-platform/agent/internal/winsensor"
+	"github.com/siem-platform/agent/internal/yara"
 	"github.com/siem-platform/agent/internal/yarascan"
 )
 
@@ -480,6 +481,30 @@ func run(configPath string, stop <-chan struct{}) {
 	// written, every program that starts, and on Linux checks programs before
 	// they run: scanFiles is set once it exists (nil until then: allowed).
 	var scanFiles atomic.Pointer[yarascan.Scanner]
+	// New processes from script hosts, LOLBins, Office or user-writable
+	// folders get their private memory scanned with the same YARA rules a
+	// little after they start (unpacked payloads exist only in memory).
+	var memWatch *memscan.ProcWatcher
+	if !cfg.MemorySweep.Disabled && (runtime.GOOS == "linux" || runtime.GOOS == "windows") {
+		memWatch = &memscan.ProcWatcher{
+			Rules: func() *yara.Rules {
+				if sc := scanFiles.Load(); sc != nil {
+					return sc.Rules()
+				}
+				return nil
+			},
+			Push:     func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+			Severity: yarascan.Severity,
+			RuleName: func(ns string) string {
+				if sc := scanFiles.Load(); sc != nil {
+					return sc.RuleName(ns)
+				}
+				return ns
+			},
+			Self: os.Getpid(),
+		}
+		go memWatch.Run(flowCtx)
+	}
 
 	// Execution prevention: the server's rules, enforced on Linux by the BPF
 	// LSM and/or a fanotify helper (before the program runs), on Windows by
@@ -611,7 +636,7 @@ func run(configPath string, stop <-chan struct{}) {
 	// and a BTF-enabled kernel; logs a warning and continues without it otherwise)
 	// Producers are stopped explicitly at shutdown, before the durable journal closes.
 	var stopProducers []func()
-	if procMon, err := procexec.StartWith(buf, linuxExecFeed(scripts, guard, projects, &scanFiles)); err != nil {
+	if procMon, err := procexec.StartWith(buf, linuxExecFeed(scripts, guard, projects, &scanFiles, memWatch)); err != nil {
 		slog.Warn("procexec monitor unavailable, continuing without it", "err", err)
 		if runtime.GOOS == "linux" {
 			sensorstat.Default.SetRunning(sensorstat.ProcExec, false, err.Error())
@@ -693,7 +718,7 @@ func run(configPath string, stop <-chan struct{}) {
 		// it. Turning it off with Sysmon present left them all off.
 		if sensor, err := winsensor.StartWith(buf, winsensor.Options{
 			Disabled: cfg.ETW.DisabledEvents, OnFile: windowsFileFeed(onFile, projects),
-			OnProcess: windowsProcessFeed(preventer, &scanFiles), OnCommandLine: windowsCommandFeed(guard),
+			OnProcess: windowsProcessFeed(preventer, &scanFiles, memWatch), OnCommandLine: windowsCommandFeed(guard),
 			OnScript: func(a winsensor.AMSIScript) {
 				scripts.Offer(scriptscan.Script{PID: a.PID, Image: a.Image, App: a.App, Name: a.Name, Content: a.Content})
 				if guard != nil { // what the script really ran: the precursor PowerShell rules
@@ -1458,7 +1483,8 @@ func applyPolicy(s policy.Settings, pm *prevent.Manager, n *notify.Notifier, g *
 // prevention (nil: off) and to the file scanner, which scans each new
 // program ahead of every other file: Windows has no veto before a program
 // runs, so a program the scan quarantines is stopped right after it starts.
-func windowsProcessFeed(pm *prevent.Manager, scan *atomic.Pointer[yarascan.Scanner]) func(winsensor.ProcessStart) {
+func windowsProcessFeed(pm *prevent.Manager, scan *atomic.Pointer[yarascan.Scanner],
+	mem *memscan.ProcWatcher) func(winsensor.ProcessStart) {
 	return func(p winsensor.ProcessStart) {
 		if pm != nil {
 			pm.ObserveExec(prevent.ProcessStart{PID: p.PID, PPID: p.PPID, Image: p.Image, ParentImage: p.ParentImage})
@@ -1466,6 +1492,7 @@ func windowsProcessFeed(pm *prevent.Manager, scan *atomic.Pointer[yarascan.Scann
 		if sc := scan.Load(); sc != nil {
 			sc.ScanExec(p.Image, "")
 		}
+		mem.Offer(int(p.PID), p.Image) // memory YARA of a risky new process, later
 	}
 }
 
@@ -1488,9 +1515,10 @@ func windowsCommandFeed(g *ransomguard.Guard) func(winsensor.ProcessStart) {
 // (fanotify unavailable, or it answered too late) is scanned right after it
 // starts, read through /proc/<pid>/exe; one it checked is not read again.
 func linuxExecFeed(scripts *scriptscan.Scanner, g *ransomguard.Guard, projects *projscan.Scanner,
-	scan *atomic.Pointer[yarascan.Scanner]) func(procexec.Exec) {
+	scan *atomic.Pointer[yarascan.Scanner], mem *memscan.ProcWatcher) func(procexec.Exec) {
 	return func(ex procexec.Exec) {
 		scripts.OfferExec(ex.PID, ex.Image, ex.Args)
+		mem.Offer(int(ex.PID), ex.Image) // memory YARA of a risky new process, later
 		if sc := scan.Load(); sc != nil {
 			sc.ScanExec(ex.Image, fmt.Sprintf("/proc/%d/exe", ex.PID))
 		}
