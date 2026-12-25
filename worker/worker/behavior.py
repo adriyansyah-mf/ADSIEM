@@ -7,6 +7,12 @@ fallback and Windows ETW alike), per host, in Redis:
 - new rare executable: a program started from a user-writable folder (temp,
   downloads, a profile, /tmp, /dev/shm) that this host never ran and no other
   host of the group runs.
+- rare program hash: a program the agent hashed as it started (program_seen,
+  agent/internal/filetrust sighting.go) whose SHA-256 this host never ran and
+  no other host of the group runs, that no trusted signature vouches for, and
+  that runs from outside the user-writable folders (those are the path rule
+  above): a tool dropped in a tools folder on C: or in /opt, a payload on a
+  mounted disk image (drive E:), a renamed copy of something seen nowhere else.
 - beaconing: one program connecting to the same external address and port
   at a steady rhythm (at least BEACON_MIN_CONNECTIONS, median gap
   10 s - 6 h, jitter at most BEACON_MAX_JITTER; or, over at least
@@ -101,6 +107,8 @@ AGENT_PROGRAMS = {"siem-agent", "siem-agent.exe", "agent"}
 NETWORK_TYPES = {"linux_network_connect", "linux_network_snapshot", "windows_etw_network"}
 DNS_TYPES = {"linux_dns_query", "windows_etw_dns"}  # and windows_sysmon lines that are dns_query
 LISTEN_TYPES = {"linux_network_bind"}
+PROGRAM_TYPES = {"program_seen"}
+TRUSTED_SIGNATURES = {"verified", "catalog"}
 EPHEMERAL_FROM = 32768
 
 _USER_WRITABLE = ("/tmp/", "/var/tmp/", "/dev/shm/", "/home/", "/run/user/", "/root/",
@@ -321,6 +329,21 @@ class Behavior:
                     "image": image, "parent": parent, "fleet_hosts": fleet}))
         return out
 
+    async def program(self, agent: str, group: str, decoded: dict) -> list[tuple[str, dict]]:
+        sha = str(decoded.get("file.hash.sha256") or "").strip().lower()
+        path = str(decoded.get("file.path") or "").strip()
+        signature = str(decoded.get("file.code_signature.status") or "").strip().lower()
+        if len(sha) != 64 or not path:
+            return []
+        await self.mark_seen(agent)
+        new, fleet = await self._first_seen(agent, group, "sha", sha)
+        if (not new or fleet > 1 or signature in TRUSTED_SIGNATURES or user_writable(path)
+                or await self.learning(agent)):
+            return []
+        return [("behavior_rare_program_hash", {
+            "image": path, "sha256": sha, "signature": signature or "unknown",
+            "signer": decoded.get("file.code_signature.subject_name") or "", "fleet_hosts": fleet})]
+
     async def listen(self, agent: str, group: str, decoded: dict) -> list[tuple[str, dict]]:
         proc = str(decoded.get("process.name") or "").strip()
         addr = str(decoded.get("destination.address") or "")
@@ -488,12 +511,14 @@ async def observe(redis, *, log_type: str, decoded: dict, agent_id, group_id: st
     """Run the detectors for one event and push their findings; returns the events pushed."""
     is_dns = log_type in DNS_TYPES or (log_type == "windows_sysmon"
                                        and decoded.get("event.action") == "dns_query")
-    if not agent_id or not (is_dns or log_type in PROCESS_TYPES | NETWORK_TYPES | LISTEN_TYPES):
+    if not agent_id or not (is_dns or log_type in PROCESS_TYPES | NETWORK_TYPES | LISTEN_TYPES | PROGRAM_TYPES):
         return []
     b = Behavior(redis)
     agent, group = str(agent_id), group_id or "default"
     if log_type in PROCESS_TYPES:
         found = await b.process(agent, group, decoded)
+    elif log_type in PROGRAM_TYPES:
+        found = await b.program(agent, group, decoded)
     elif log_type in LISTEN_TYPES:
         found = await b.listen(agent, group, decoded)
     elif is_dns:

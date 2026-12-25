@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseZoneIdentifier(t *testing.T) {
@@ -133,5 +134,27 @@ func TestPathSignatureCaches(t *testing.T) {
 	}
 	if st, _ := c.PathSignature(filepath.Join(t.TempDir(), "gone.dll")); st != "" {
 		t.Fatalf("missing file: %q", st)
+	}
+}
+
+func TestSightingsOncePerDay(t *testing.T) {
+	var lines []string
+	now := time.Unix(1000, 0)
+	s := &Sightings{Push: func(lt, l string) {
+		if lt != LogTypeSighting {
+			t.Fatalf("log type %s", lt)
+		}
+		lines = append(lines, l)
+	}, Signature: func(string) (string, string) { return StatusUnsigned, "" }, now: func() time.Time { return now }}
+	s.Seen("/opt/tools/x", "aa", 10)
+	s.Seen("/tmp/renamed", "aa", 10)
+	s.Seen("/opt/tools/y", "bb", 20)
+	if len(lines) != 2 || lines[0] != `event=program_seen sha256=aa path="/opt/tools/x" size=10 signature=unsigned` {
+		t.Fatalf("lines %q", lines)
+	}
+	now = now.Add(25 * time.Hour)
+	s.Seen("/opt/tools/x", "aa", 10)
+	if len(lines) != 3 {
+		t.Fatalf("not reported again after a day: %q", lines)
 	}
 }

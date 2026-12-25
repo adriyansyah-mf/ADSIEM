@@ -1,0 +1,20 @@
+# A program the agent hashed as it started (agent/internal/filetrust
+# sighting.go): once per SHA-256 a day, with its signature where the agent
+# can verify one (Windows). Not an alert: the worker's behaviour baselines
+# count on how many hosts each hash runs (behavior_rare_program_hash).
+name: program_seen
+log_type: program_seen
+type: kv
+priority: 3
+enabled: true
+match: 'event=program_seen '
+fields:
+  event.action: event
+  file.hash.sha256: sha256
+  file.path: path
+  process.executable: path
+  file.size: size
+  file.code_signature.status: signature
+  file.code_signature.subject_name: signer
+static_fields:
+  event.category: process

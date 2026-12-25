@@ -29,5 +29,9 @@ fields:
   user.name: user
   lateral.path: path
   lateral.count: count
+  # behavior_rare_program_hash
+  file.hash.sha256: sha256
+  file.code_signature.status: signature
+  file.code_signature.subject_name: signer
 static_fields:
   event.category: behavior

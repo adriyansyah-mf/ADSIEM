@@ -969,13 +969,22 @@ func run(configPath string, stop <-chan struct{}) {
 		mlFiles = ml.Check
 	}
 
+	sightings := &filetrust.Sightings{Push: push, Signature: trust.PathSignature}
+
 	// On-access YARA scanning of risky directories with the server's rules
 	yaraScanner := yarascan.New(yarascan.Options{
 		Roots:       cfg.Yara.WatchPaths,
 		MaxFileSize: cfg.Yara.MaxFileSizeMB << 20,
 		Push:        push,
 		CacheFile:   filepath.Join(task.StateDir(cfg), "yara_rules.json"),
-		OnHash:      malFiles.Check,
+		// known-malware hashes; a program starting is also a sighting (fleet
+		// prevalence by hash on the server)
+		OnHash: func(path, sha string, size int64, trigger string) bool {
+			if trigger == yarascan.TriggerExec || trigger == yarascan.TriggerExecCheck {
+				sightings.Seen(path, sha, size)
+			}
+			return malFiles.Check(path, sha, size, trigger)
+		},
 		// variants of known malware (TLSH), then the static ML check
 		OnData: func(path, sha string, data []byte, trigger string) bool {
 			hit := malFiles.CheckData(path, sha, data, trigger)
