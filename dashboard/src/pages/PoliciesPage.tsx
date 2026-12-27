@@ -25,6 +25,7 @@ interface Settings {
   rollback_paths: string[]
   notify_user: boolean
   script_scan: 'off' | 'detect' | 'block'
+  amsi_provider?: 'off' | 'on'
   ml_action: 'off' | 'detect' | 'block'
   yara_action: 'detect' | 'quarantine'
   yara_quarantine_level: 'high' | 'critical'
@@ -192,6 +193,20 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
           <span className="block text-xs cv-muted">
             YARA rules on PowerShell, VBScript, JScript and Office macros (Windows, through AMSI) and on shell,
             Python, Perl, PHP and Node code (Linux).
+          </span>
+        </label>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">AMSI provider (Windows)</span>
+          <select value={s.amsi_provider ?? 'off'} onChange={e => set({ amsi_provider: e.target.value as Settings['amsi_provider'] })}
+            className="cv-select w-full">
+            <option value="off">Off: scripts are scanned as they run</option>
+            <option value="on">On: scripts are judged before they run</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            Registers the agent as an AMSI provider, so Windows hands it every PowerShell, VBScript, JScript block,
+            Office macro and in-memory .NET assembly before it runs, already deobfuscated. With script scanning on
+            block, a high or critical match never runs at all instead of being stopped afterwards. If the agent is
+            stopped or slow (over 2 seconds), scripts run as before.
           </span>
         </label>
         <label className="cv-card">

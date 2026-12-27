@@ -82,6 +82,10 @@ class PolicySettings(BaseModel):
     # scripts scanned with the YARA rules as they run (Windows: AMSI content; Linux: interpreters'
     # code); block stops the process on a high or critical match
     script_scan: Literal["off", "detect", "block"] = "detect"
+    # the agent's own AMSI provider (agent/internal/amsi, Windows): on registers a small DLL Windows hands every
+    # script, macro and in-memory .NET assembly to before it runs, deobfuscated; the agent judges it with the
+    # script scan rules, and script_scan block refuses high and critical ones so they never run. off removes it.
+    amsi_provider: Literal["off", "on"] = "off"
     # static ML on scanned files (EMBER model for PE, heuristic for ELF):
     # block quarantines files over the malicious threshold
     ml_action: Literal["off", "detect", "block"] = "detect"

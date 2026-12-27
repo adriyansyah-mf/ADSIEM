@@ -1,0 +1,4 @@
+LIBRARY siem_amsi
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

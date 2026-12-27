@@ -140,6 +140,7 @@ func main() {
 			}
 			stateDir = d
 		}
+		amsiCleanup() // the AMSI provider registration (MSI uninstall runs this)
 		if err := webblock.Cleanup(stateDir); err != nil || cfgErr != nil {
 			os.Exit(1)
 		}
@@ -1087,6 +1088,7 @@ func run(configPath string, stop <-chan struct{}) {
 		})
 	scripts.Yara = yaraScanner
 	go scripts.Run(flowCtx)
+	startAMSIProvider(flowCtx, polStore, scripts, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 	if projects != nil {
 		projectFiles = yaraScanner // before Run: the worker reads it
 		go projects.Run(flowCtx)

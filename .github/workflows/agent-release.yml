@@ -131,8 +131,8 @@ jobs:
             echo "version=${GITHUB_REF_NAME#agent-v}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install osslsigncode
-        run: sudo apt-get update -q && sudo apt-get install -y -q osslsigncode
+      - name: Install osslsigncode and MinGW-w64 (the AMSI provider DLL)
+        run: sudo apt-get update -q && sudo apt-get install -y -q osslsigncode gcc-mingw-w64-x86-64
 
       # Authenticode (secrets WINDOWS_SIGNING_CERT, base64 .pfx, and
       # WINDOWS_SIGNING_PASSWORD): Smart App Control blocks an unsigned exe.

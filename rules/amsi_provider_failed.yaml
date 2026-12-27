@@ -1,0 +1,21 @@
+title: Agent Could Not Run Its AMSI Provider
+id: rule-amsi-provider-failed
+description: >-
+  The group policy turns the agent's AMSI provider on, but it could not run
+  (error.message). "the pipe name is held by another process" means some
+  other program created the agent's pipe first, so scripts would be judged
+  by it: find and stop that process. Scripts still run unscanned before
+  execution meanwhile (the AMSI ETW scan after the fact continues).
+logsource:
+  product: amsi
+  service: provider
+detection:
+  selection:
+    event.action: amsi_provider
+    amsi_provider.action:
+      - failed
+      - unavailable
+  condition: selection
+level: medium
+tags:
+  - attack.defense_evasion

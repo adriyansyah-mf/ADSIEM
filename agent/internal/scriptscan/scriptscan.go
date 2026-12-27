@@ -54,10 +54,11 @@ type Scanner struct {
 	Kill func(pid uint32) error
 	Self uint32
 
-	queue chan func() (Script, bool)
-	mu    sync.Mutex
-	seen  map[string]time.Time
-	once  sync.Once
+	queue  chan func() (Script, bool)
+	judged verdicts // Judge: scan results by content hash
+	mu     sync.Mutex
+	seen   map[string]time.Time
+	once   sync.Once
 }
 
 func (s *Scanner) init() {

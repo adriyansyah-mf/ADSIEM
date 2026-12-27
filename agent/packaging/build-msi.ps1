@@ -44,8 +44,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "goversioninfo failed" }
 } finally { Pop-Location }
 
+# The AMSI provider DLL (internal/amsi/provider), signed like the exe, is
+# embedded in the agent (go build -tags amsidll), which writes it out when the
+# group policy amsi_provider is on. MinGW-w64 gcc is on the GitHub Windows image.
+& bash internal/amsi/provider/build.sh
+if ($LASTEXITCODE -ne 0) { throw "AMSI provider DLL build failed (needs MinGW-w64 gcc)" }
+& "$PSScriptRoot\sign-windows.ps1" internal\amsi\provider\siem_amsi.dll -Required:$RequireSigning
+
 try {
-    go build -ldflags "-s -w -X main.Version=$Version -X main.UpdateKeys=$env:UPDATE_KEYS" -o "$bin\siem-agent.exe" .\cmd\agent\
+    go build -tags amsidll -ldflags "-s -w -X main.Version=$Version -X main.UpdateKeys=$env:UPDATE_KEYS" -o "$bin\siem-agent.exe" .\cmd\agent\
     if ($LASTEXITCODE -ne 0) { throw "go build failed" }
 } finally {
     Remove-Item -Force -ErrorAction SilentlyContinue $syso

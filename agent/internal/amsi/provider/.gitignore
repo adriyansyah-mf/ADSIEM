@@ -1,0 +1,4 @@
+siem_amsi.dll
+*.lib
+*.exp
+*.obj

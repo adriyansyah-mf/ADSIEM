@@ -64,6 +64,11 @@ type Settings struct {
 	RollbackPaths      []string `json:"rollback_paths"`
 	NotifyUser         bool     `json:"notify_user"`
 	ScriptScan         string   `json:"script_scan"` // off, detect, block
+	// AMSIProvider: "on" registers the agent's AMSI provider on Windows
+	// (internal/amsi), so scripts are judged before they run and
+	// script_scan block refuses them; "off" (default, and empty from an
+	// older server) removes it.
+	AMSIProvider string `json:"amsi_provider"`
 	// MLAction: the static ML check of scanned files (internal/mlscan):
 	// off, detect or block (quarantine malicious files); empty (a server
 	// from before it) is detect.

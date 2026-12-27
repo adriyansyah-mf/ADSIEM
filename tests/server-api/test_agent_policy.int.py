@@ -155,6 +155,13 @@ def test_vulnerable_drivers_validation():
         agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "on"})
 
 
+def test_amsi_provider_validation():
+    assert agent_policy.PolicySettings.model_validate({}).amsi_provider == "off"
+    assert agent_policy.PolicySettings.model_validate({"amsi_provider": "on"}).amsi_provider == "on"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"amsi_provider": "block"})
+
+
 def test_credential_protection_validation():
     assert agent_policy.PolicySettings.model_validate({}).credential_protection == "off"
     assert agent_policy.PolicySettings.model_validate(
