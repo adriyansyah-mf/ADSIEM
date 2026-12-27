@@ -117,6 +117,13 @@ class PolicySettings(BaseModel):
     # audit reports weak ones, enforce raises them. What the agent changed is put back on off.
     exploit_protection: Literal["off", "audit", "enforce"] = "off"
     exploit_protection_apps: list[str] = Field(default_factory=list, max_length=MAX_EXPLOIT_APPS)
+    # credential protection (agent/internal/credguard, Windows), the OS's own protection of LSASS, no driver:
+    # audit reports WDigest cleartext caching, and LSA protection or Credential Guard left off where the host
+    # could run them, and turns on LSASS audit mode (CodeIntegrity 3065/3066 name plug-ins LSA protection would
+    # refuse); enforce sets LSA protection (RunAsPPL 2, no UEFI lock, Windows 11 22H2+), WDigest off and
+    # Credential Guard (only where virtualization-based security already runs). A restart applies them; what
+    # the agent changed is put back on off, and a setting weakened while in enforce is set again and reported.
+    credential_protection: Literal["off", "audit", "enforce"] = "off"
     # USB mass storage (agent/internal/usbguard): audit reports every stick or external disk
     # plugged in; block cuts off those not on usb_allow (Linux: USB authorization, Windows:
     # eject). Keyboards, mice and other USB classes are never touched.

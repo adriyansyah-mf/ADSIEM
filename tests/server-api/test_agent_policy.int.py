@@ -155,6 +155,14 @@ def test_vulnerable_drivers_validation():
         agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "on"})
 
 
+def test_credential_protection_validation():
+    assert agent_policy.PolicySettings.model_validate({}).credential_protection == "off"
+    assert agent_policy.PolicySettings.model_validate(
+        {"credential_protection": "enforce"}).credential_protection == "enforce"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"credential_protection": "block"})
+
+
 def test_yara_action_and_exec_scan_validation():
     # a YARA match is only reported unless a group quarantines; critical is the default threshold
     d = agent_policy.PolicySettings.model_validate({})

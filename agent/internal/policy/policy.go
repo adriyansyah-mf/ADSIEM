@@ -91,6 +91,10 @@ type Settings struct {
 	// names) for the per-program mitigations.
 	ExploitProtection     string   `json:"exploit_protection"`
 	ExploitProtectionApps []string `json:"exploit_protection_apps"`
+	// CredentialProtection: Windows' protection of LSASS credentials
+	// (internal/credguard: LSA protection, Credential Guard, WDigest off):
+	// off, audit or enforce; empty (a server from before it) is off.
+	CredentialProtection string `json:"credential_protection"`
 	// LateralMovement: the remote administration ports (internal/lateral):
 	// off, audit (report inbound connections from outside LateralAllow) or
 	// block (drop them; needs LateralAllow); empty (a server from before

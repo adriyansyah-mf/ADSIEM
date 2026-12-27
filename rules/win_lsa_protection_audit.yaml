@@ -1,0 +1,22 @@
+title: LSA Protection Would Refuse A Plug-in (Audit)
+id: rule-win-lsa-protection-audit
+description: >-
+  LSASS loaded a plug-in or driver (file.path) that would be refused once LSA
+  protection is on (CodeIntegrity 3065/3066, logged in LSASS audit mode, which
+  credential protection "audit" turns on). Smart card, password filter and
+  single sign-on packages are the usual ones; get a signed version from the
+  vendor before enforcing. An unknown DLL here is a credential stealer's
+  security package (T1547.005).
+logsource:
+  product: windows
+  service: codeintegrity-operational
+detection:
+  selection:
+    EventID:
+      - 3065
+      - 3066
+  condition: selection
+level: low
+tags:
+  - attack.persistence
+  - attack.t1547.005

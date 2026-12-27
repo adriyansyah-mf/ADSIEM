@@ -187,6 +187,7 @@ across crashes and reboots (`-evidence-list`, `-evidence-salvage`, …).
 | Developer/project compromise scan | ✓ | ✓ | `internal/projscan` |
 | File Integrity Monitoring | ✓ SHA-256, debounced | ✓ | `internal/fim` |
 | Exploit protection (`off` / `audit` / `enforce`): the OS's own mitigations, put back on off ([runbook](docs/operations/exploit-protection.md)) | kernel hardening sysctls (ptrace scope, kptr/dmesg restrict, unprivileged BPF, protected links, ...) | Exploit Protection (DEP, SEHOP, ASLR, CFG, image-load blocks; EAF/IAF/ROP in audit) for Office, PDF readers, Java, archivers; mitigation events | `internal/exploitguard` |
+| Credential protection (`off` / `audit` / `enforce`): LSA protection, Credential Guard where VBS runs, WDigest off; weakened settings set again and alerted ([runbook](docs/operations/credential-protection.md)) | — | ✓ registry, restart applies | `internal/credguard` |
 | Execution prevention | Pre-exec (BPF LSM + fanotify) | Post-exec terminate on block rules, plus **App Control (WDAC)** in `audit` or `enforce` to block before start | `internal/prevent`, `appcontrol` |
 | Host isolation, block IP, firewall rules | nftables (anti-lockout guard, expiry; isolation lifts itself after a set time offline) | netsh | `internal/firewall` |
 | USB storage control (`off` / `audit` / `block`, allow list by vendor:product or serial) | kernel USB authorization via netlink uevents | SetupAPI watch, ejects blocked devices | `internal/usbguard` |

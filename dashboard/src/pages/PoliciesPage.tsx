@@ -35,6 +35,7 @@ interface Settings {
   app_control: 'off' | 'audit' | 'enforce'
   exploit_protection?: 'off' | 'audit' | 'enforce'
   exploit_protection_apps?: string[]
+  credential_protection?: 'off' | 'audit' | 'enforce'
   usb_storage: 'off' | 'audit' | 'block'
   browser_policy: 'off' | 'on'
   dns_sinkhole: 'off' | 'on'
@@ -415,6 +416,23 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             keeps them across restarts. Off puts back what the agent changed.
           </span>
         </div>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">Credential protection (Windows)</span>
+          <select value={s.credential_protection ?? 'off'}
+            onChange={e => set({ credential_protection: e.target.value as Settings['credential_protection'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="audit">Audit: report weak settings, log what LSA protection would refuse</option>
+            <option value="enforce">Enforce: LSA protection, Credential Guard, WDigest off</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            Windows' own protection of the passwords and tickets in LSASS, no driver. Enforce runs LSASS as a protected
+            process (Windows 11 22H2 and later), turns on Credential Guard where virtualization-based security already
+            runs, and stops WDigest keeping cleartext passwords. Both take effect after a restart. Try audit first: it
+            logs LSA plug-ins (smart card, password filter) that protection would refuse. A setting someone turns back
+            is set again and raises an alert; off puts back what the agent changed.
+          </span>
+        </label>
         <div className="cv-card">
           <label htmlFor="usb-storage" className="block text-sm font-medium">USB storage</label>
           <select id="usb-storage" value={s.usb_storage ?? 'audit'} onChange={e => set({ usb_storage: e.target.value as Settings['usb_storage'] })}
