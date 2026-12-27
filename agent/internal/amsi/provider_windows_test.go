@@ -155,10 +155,35 @@ func scan(prov unsafe.Pointer, s *fakeStream) uint32 {
 
 func z16(s string) []byte { return append(enc16(s), 0, 0) }
 
+// startServer runs srv on the agent's pipe name until the returned stop (or
+// the test's cleanup), and stop returns only once Serve has closed every
+// instance. A server a test leaves running holds the name for about 100 ms
+// after its context ends, so the next test's server would be squatted and
+// its scans would fail open: wait for it instead.
+func startServer(t *testing.T, srv *Server) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx) }()
+	select {
+	case err := <-done:
+		cancel()
+		t.Fatalf("agent pipe did not start: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	var once sync.Once
+	stop = func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
 func TestProviderDLLAsksTheAgent(t *testing.T) {
 	prov := loadProvider(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	type seen struct {
 		pid uint32
 		r   Request
@@ -168,9 +193,7 @@ func TestProviderDLLAsksTheAgent(t *testing.T) {
 		got <- seen{pid, r}
 		return bytes.Contains(Text(r.Content), []byte("Invoke-Mimikatz"))
 	}}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ctx) }()
-	time.Sleep(200 * time.Millisecond)
+	stop := startServer(t, srv)
 
 	evil := &fakeStream{app: z16("PowerShell_C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe_10.0"),
 		name: z16(`C:\Users\a\run.ps1`), content: enc16("Invoke-Mimikatz -DumpCreds")}
@@ -199,13 +222,12 @@ func TestProviderDLLAsksTheAgent(t *testing.T) {
 	windows.CoTaskMemFree(unsafe.Pointer(name))
 
 	// a second server on the same name is refused: nobody can take it over
-	if err := (&Server{}).Serve(ctx); err != ErrSquatted {
+	if err := (&Server{}).Serve(context.Background()); err != ErrSquatted {
 		t.Fatalf("second server: %v", err)
 	}
 
 	// the agent gone: fails open, quickly
-	cancel()
-	<-errc
+	stop()
 	start := time.Now()
 	if r := scan(prov, evil); r != 1 {
 		t.Fatalf("without the agent: %d", r)
@@ -217,8 +239,6 @@ func TestProviderDLLAsksTheAgent(t *testing.T) {
 
 func TestProviderDLLFailsOpenOnASlowAgent(t *testing.T) {
 	prov := loadProvider(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	srv := &Server{Instances: 1, Judge: func(ctx context.Context, _ uint32, _ Request) bool {
 		select {
 		case <-ctx.Done():
@@ -226,8 +246,7 @@ func TestProviderDLLFailsOpenOnASlowAgent(t *testing.T) {
 		}
 		return true
 	}}
-	go srv.Serve(ctx)
-	time.Sleep(200 * time.Millisecond)
+	startServer(t, srv)
 	start := time.Now()
 	if r := scan(prov, &fakeStream{app: z16("x"), content: []byte("anything")}); r != 1 {
 		t.Fatalf("result = %d", r)

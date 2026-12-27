@@ -30,8 +30,6 @@ func TestAMSIProviderEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the DLL first (provider/build.sh): %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	asked := make(chan string, 64)
 	srv := &Server{Judge: func(_ context.Context, pid uint32, r Request) bool {
 		text := string(Text(r.Content))
@@ -41,8 +39,9 @@ func TestAMSIProviderEndToEnd(t *testing.T) {
 		}
 		return strings.Contains(text, e2eMarker)
 	}}
-	go srv.Serve(ctx)
-	time.Sleep(300 * time.Millisecond)
+	// Stopped and waited for at cleanup: the tests after this one start their
+	// own server on the same name.
+	startServer(t, srv)
 	reg := &Registrar{Dir: t.TempDir(), DLL: dll, Root: registry.LOCAL_MACHINE}
 	t.Cleanup(func() {
 		if _, err := reg.Uninstall(); err != nil {
