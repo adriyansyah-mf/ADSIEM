@@ -3,6 +3,7 @@
 package credwatch
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,8 +90,10 @@ func TestReport(t *testing.T) {
 	}
 }
 
-// TestFanotifyEndToEnd needs root (fanotify): cat opening a marked SSH key
-// is reported.
+// TestFanotifyEndToEnd needs root (fanotify): a process opening a marked SSH
+// key is reported. The opener is a shell that keeps the key open while it
+// sleeps: a short-lived reader such as cat can exit before the event is read,
+// which leaves /proc/<pid> gone and the image empty.
 func TestFanotifyEndToEnd(t *testing.T) {
 	if os.Getenv("CREDWATCH_E2E") == "" || os.Geteuid() != 0 {
 		t.Skip("set CREDWATCH_E2E=1 and run as root (fanotify)")
@@ -104,17 +107,23 @@ func TestFanotifyEndToEnd(t *testing.T) {
 	defer w.Stop()
 	w.homes = func() []string { return []string{h} }
 	w.mark()
-	if err := exec.Command("cat", filepath.Join(h, ".ssh/id_ed25519")).Run(); err != nil {
+	key := filepath.Join(h, ".ssh/id_ed25519")
+	cmd := exec.Command("sh", "-c", "exec 3< \"$1\"; sleep 10", "sh", key)
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
 	select {
 	case l := <-got:
-		// image is /proc/<pid>/exe, or the comm name when cat already
-		// exited before the event was read.
-		if !strings.Contains(l, "store=ssh_key") || !(strings.Contains(l, `/cat"`) || strings.Contains(l, `image="cat"`)) {
-			t.Fatalf("line = %s", l)
+		// The opener is still alive, so its image is /proc/<pid>/exe.
+		if !strings.Contains(l, "store=ssh_key") || !strings.Contains(l, fmt.Sprintf(" pid=%d ", cmd.Process.Pid)) ||
+			!strings.Contains(l, `image="`) || strings.Contains(l, `image=""`) {
+			t.Fatalf("line = %s (want pid %d)", l, cmd.Process.Pid)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("no line for cat reading the key")
+		t.Fatal("no line for the process reading the key")
 	}
 }
