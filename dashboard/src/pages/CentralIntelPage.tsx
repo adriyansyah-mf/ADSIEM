@@ -39,6 +39,10 @@ function errorText(e: unknown): string {
 const PAGE = 50
 type Tab = 'status' | 'sent' | 'received'
 interface SentItem { batch_id: string; ioc_type: string; value: string; kind: string; category: string | null; sent_at: string }
+interface SentSample {
+  sha256: string; state: 'uploaded' | 'known' | 'skipped'; reason: string | null; size: number
+  file_type: string; engine: string; label: string | null; sent_at: string
+}
 interface ReceivedItem {
   ioc_type: string; value: string; state: 'active' | 'withdrawn'; score: number | null; org_count: number | null
   category: string | null; family: string | null; expires_at: string | null; dismissed_reason: string | null
@@ -84,13 +88,33 @@ function IocTable<T>({ path, columns, row, empty }: {
   )
 }
 
+function sampleStatus(i: SentSample): string {
+  if (i.state === 'uploaded') return 'Terunggah'
+  if (i.state === 'known') return 'Sudah ada di pusat'
+  return i.reason ? `Dilewati (${i.reason})` : 'Dilewati'
+}
+
+function sizeText(n: number): string {
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MiB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`
+  return `${n} B`
+}
+
 function SentTab() {
   return (
-    <IocTable<SentItem> path="/api/central-intel/sent" empty="Belum ada IOC yang dikirim."
-      columns={['Tipe', 'Nilai', 'Jenis', 'Kategori', 'Batch', 'Waktu']}
-      row={i => ({ key: `${i.batch_id}${i.ioc_type}${i.value}`, cells: [
-        i.ioc_type, <span className="cv-mono">{i.value}</span>, i.kind, i.category ?? '—',
-        <span className="cv-mono" title={i.batch_id}>{i.batch_id.slice(0, 8)}…</span>, ago(i.sent_at)] })} />
+    <div className="cv-stack" style={{ gap: 16 }}>
+      <IocTable<SentItem> path="/api/central-intel/sent" empty="Belum ada IOC yang dikirim."
+        columns={['Tipe', 'Nilai', 'Jenis', 'Kategori', 'Batch', 'Waktu']}
+        row={i => ({ key: `${i.batch_id}${i.ioc_type}${i.value}`, cells: [
+          i.ioc_type, <span className="cv-mono">{i.value}</span>, i.kind, i.category ?? '—',
+          <span className="cv-mono" title={i.batch_id}>{i.batch_id.slice(0, 8)}…</span>, ago(i.sent_at)] })} />
+      <h3 className="cv-eyebrow">Sampel</h3>
+      <IocTable<SentSample> path="/api/central-intel/sent-samples" empty="Belum ada sampel yang dikirim."
+        columns={['SHA-256', 'Tipe', 'Ukuran', 'Engine', 'Family', 'Status', 'Waktu']}
+        row={i => ({ key: i.sha256, cells: [
+          <span className="cv-mono" title={i.sha256}>{i.sha256.slice(0, 8)}…</span>, i.file_type || '—',
+          sizeText(i.size), i.engine || '—', i.label || '—', sampleStatus(i), ago(i.sent_at)] })} />
+    </div>
   )
 }
 
@@ -177,6 +201,124 @@ function EnrollForm({ initialUrl, onDone, onCancel }: {
   )
 }
 
+interface ContentSummary {
+  channel?: string; package_version?: string | null; staged?: boolean
+  applied?: number; skipped?: number; conflicts?: number; flagged?: number; failed?: number
+  failed_items?: { kind: string | null; name: string | null; reason: string }[]
+  error?: string | null
+}
+interface ContentState {
+  mode: 'auto' | 'staged'
+  channel: 'stable' | 'testing'
+  last_run_at: string | null
+  last_package_version: string | null
+  last_error: string | null
+  last_summary: ContentSummary | null
+  staged_version: string | null
+  staged_at: string | null
+  installed_versions: Record<string, string>
+}
+const CHANNELS: Record<ContentState['channel'], string> = { stable: 'Stable', testing: 'Testing' }
+const MODES: Record<ContentState['mode'], string> = { auto: 'Otomatis', staged: 'Ditahan untuk persetujuan' }
+
+function ContentSection({ connection }: { readonly connection: Connection }) {
+  const qc = useQueryClient()
+  const [confirming, setConfirming] = useState<string | null>(null) // staged version captured when the dialog opened
+  const [notice, setNotice] = useState<string | null>(null)
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['central-intel', 'content'],
+    queryFn: async () => (await api.get<ContentState>('/api/central-intel/content')).data,
+    refetchInterval: 30_000,
+  })
+  const save = useMutation({
+    mutationFn: async (patch: Partial<Pick<ContentState, 'mode' | 'channel'>>) =>
+      (await api.put<ContentState>('/api/central-intel/content', patch)).data,
+    onSuccess: row => { qc.setQueryData(['central-intel', 'content'], row); setNotice('Pengaturan konten disimpan.') },
+    onError: e => setNotice(errorText(e)),
+  })
+  const apply = useMutation({
+    mutationFn: () => api.post('/api/central-intel/content/apply'),
+    onSuccess: () => {
+      setConfirming(null)
+      setNotice('Penerapan paket dijadwalkan. Hasilnya muncul dalam beberapa detik.')
+      qc.invalidateQueries({ queryKey: ['central-intel', 'content'] })
+    },
+    onError: e => { setConfirming(null); setNotice(errorText(e)) },
+  })
+  if (isLoading) return <QueryState kind="loading" title="Memuat status konten…" />
+  if (isError || !data) return <QueryState kind="error" title="Status konten tidak dapat dimuat" />
+  const failed = data.last_summary?.failed_items ?? []
+  const changed = confirming !== null && confirming !== data.staged_version
+  const installed = Object.entries(data.installed_versions ?? {})
+
+  return (
+    <section className="cv-card cv-stack" style={{ padding: 16, gap: 12, maxWidth: 760 }} aria-label="Konten Central Intel">
+      <h3 className="cv-eyebrow">Konten (rules, decoder, YARA)</h3>
+      <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 16px', margin: 0 }}>
+        <dt className="cv-eyebrow">Paket terpasang</dt>
+        <dd style={{ margin: 0 }}>
+          {installed.length === 0 ? 'Belum ada paket terpasang' : installed.map(([channel, version]) => (
+            <div key={channel}><strong>{CHANNELS[channel as ContentState['channel']] ?? channel}</strong>: <span className="cv-mono">{version}</span></div>
+          ))}
+        </dd>
+        <dt className="cv-eyebrow">Sinkronisasi konten terakhir</dt>
+        <dd style={{ margin: 0 }}>{ago(data.last_run_at)}</dd>
+        <dt className="cv-eyebrow">Sync daftar komunitas</dt>
+        <dd style={{ margin: 0 }}>{connection.sharing_stale ? 'Tertunda (sharing_stale)' : 'Normal'}</dd>
+        <dt className="cv-eyebrow">Error konten</dt>
+        <dd style={{ margin: 0 }}>{data.last_error ?? '—'}</dd>
+      </dl>
+      {failed.length > 0 && (
+        <div className="cv-tablewrap" aria-label="Objek gagal">
+          <table className="cv-table">
+            <thead><tr><th>Jenis</th><th>Nama</th><th>Alasan</th></tr></thead>
+            <tbody>
+              {failed.map((f, i) => (
+                <tr key={`${f.kind}${f.name}${i}`}><td>{f.kind ?? '—'}</td><td>{f.name ?? '—'}</td><td>{f.reason}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="control-cluster">
+        <label className="cv-stack" style={{ gap: 4 }}>
+          <span className="cv-eyebrow">Channel</span>
+          <select className="ui-input" value={data.channel} disabled={save.isPending}
+            onChange={e => { setNotice(null); save.mutate({ channel: e.target.value as ContentState['channel'] }) }}>
+            {Object.entries(CHANNELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        <label className="cv-stack" style={{ gap: 4 }}>
+          <span className="cv-eyebrow">Mode</span>
+          <select className="ui-input" value={data.mode} disabled={save.isPending}
+            onChange={e => { setNotice(null); save.mutate({ mode: e.target.value as ContentState['mode'] }) }}>
+            {Object.entries(MODES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+      {data.staged_version && (
+        <div role="status" style={{ border: '1px solid rgba(234,179,8,0.5)', background: 'rgba(234,179,8,0.1)', padding: 12, borderRadius: 6 }}>
+          Paket <span className="cv-mono">{data.staged_version}</span> menunggu persetujuan ({ago(data.staged_at)}).
+          <div style={{ marginTop: 8 }}>
+            <button className="ui-button ui-button--primary" onClick={() => { setNotice(null); setConfirming(data.staged_version) }}>Terapkan paket</button>
+          </div>
+        </div>
+      )}
+      {notice && <p role="status" style={{ margin: 0 }}>{notice}</p>}
+      {confirming !== null && (
+        <WorkspaceDialog title="Terapkan paket konten?" busy={apply.isPending} onClose={() => setConfirming(null)}>
+          <p>Paket {confirming} akan menambah atau memperbarui rules, decoder, dan aturan YARA di ADSIEM. Objek yang Anda ubah sendiri tidak ditimpa.</p>
+          {changed && <p role="alert">Paket yang ditahan berubah ({data.staged_version ?? 'tidak ada'}). Tutup dialog ini dan periksa lagi sebelum menerapkan.</p>}
+          <div className="control-cluster justify-end">
+            <button className="ui-button" disabled={apply.isPending} onClick={() => setConfirming(null)}>Batal</button>
+            <button className="ui-button ui-button--primary" disabled={apply.isPending || changed} onClick={() => apply.mutate()}>Terapkan</button>
+          </div>
+        </WorkspaceDialog>
+      )}
+    </section>
+  )
+}
+
 export default function CentralIntelPage() {
   const qc = useQueryClient()
   const { data, isLoading, isError } = useQuery({
@@ -254,6 +396,7 @@ export default function CentralIntelPage() {
           {notice && <p role="status" style={{ margin: 0 }}>{notice}</p>}
         </section>
       )}
+      {data && connected && tab === 'status' && <ContentSection connection={data} />}
       {data && connected && enrolling && (
         <WorkspaceDialog title="Enroll ulang" description="Masukkan token enrollment baru dari Central Intel." onClose={() => setEnrolling(false)}>
           <EnrollForm initialUrl={data.cip_url ?? ''} onDone={() => { setEnrolling(false); setNotice(null) }} onCancel={() => setEnrolling(false)} />

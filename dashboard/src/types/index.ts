@@ -293,6 +293,7 @@ export interface Rule {
   logsource?: { product?: string; service?: string; category?: string }
   collected?: boolean
   modified_locally?: boolean
+  cip_newer_available?: boolean
   created_at: string
   updated_at: string
 }
@@ -326,6 +327,7 @@ export interface Decoder {
   is_enabled: boolean
   created_at: string
   updated_at: string
+  cip_newer_available?: boolean
 }
 
 export interface Webhook {
@@ -707,4 +709,5 @@ export interface YaraRule {
   content: string
   is_enabled: boolean
   created_at: string
+  cip_newer_available?: boolean
 }

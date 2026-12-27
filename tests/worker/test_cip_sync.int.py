@@ -444,3 +444,27 @@ def test_failed_unlock_does_not_leave_a_pooled_lock(env, monkeypatch, mode):
     seen = []
     _sync_all(_routed({}, seen))
     assert len(seen) == 3
+
+
+def test_cycle_runs_upload_samples_after_community(env, monkeypatch):
+    calls = []
+
+    async def fake(db, **kw):
+        calls.append("samples")
+        return 0
+    monkeypatch.setattr("worker.cip_sync.upload_samples", fake)
+    seen = []
+    _sync_all(_routed({}, seen))
+    assert [r.url.path for r in seen][-1] == "/api/v1/sync/community"
+    assert calls == ["samples"]
+
+
+def test_samples_failure_does_not_change_status(env, monkeypatch):
+    from worker.cip_client import CipError
+
+    async def boom(db, **kw):
+        raise CipError(500, "internal", "boom")
+    monkeypatch.setattr("worker.cip_sync.upload_samples", boom)
+    _sync_all(_routed({}))
+    r = _row()
+    assert r.status == "connected" and r.last_error  # recorded like any step failure, cycle survives

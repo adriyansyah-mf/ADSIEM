@@ -38,7 +38,7 @@ backup:
   volumes: ["${BACKUP_DIR:-./backups}:/backups", "./scripts/backup.sh:/usr/local/bin/backup.sh:ro"]
   depends_on: {postgres: service_healthy}
 backup-upload:
-  build: {context: ./worker, dockerfile: Dockerfile}
+  build: {context: ./worker, dockerfile: Dockerfile, additional_contexts: {agent: ./agent}}
   restart: unless-stopped
   entrypoint:
     - sh
@@ -130,6 +130,7 @@ worker:
   build:
     context: ./worker
     dockerfile: Dockerfile
+    additional_contexts: {agent: ./agent}
     args: {HF_ENDPOINT: "${HF_ENDPOINT:-}"}
   restart: unless-stopped
   deploy: {replicas: 2, resources: {limits: {memory: 1g, cpus: "1.0"}}}
@@ -147,6 +148,7 @@ syslog-receiver:
   build:
     context: ./worker
     dockerfile: Dockerfile
+    additional_contexts: {agent: ./agent}
     args: {HF_ENDPOINT: "${HF_ENDPOINT:-}"}
   restart: unless-stopped
   command: ["python", "-m", "worker.syslog_receiver"]
@@ -165,6 +167,7 @@ netflow-collector:
   build:
     context: ./worker
     dockerfile: Dockerfile
+    additional_contexts: {agent: ./agent}
     args: {HF_ENDPOINT: "${HF_ENDPOINT:-}"}
   restart: unless-stopped
   command: ["python", "-m", "worker.netflow.collector"]

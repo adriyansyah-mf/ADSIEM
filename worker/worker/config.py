@@ -7,6 +7,9 @@ REDIS_STREAM_KEY: str = os.environ.get("REDIS_STREAM_KEY", "siem:logs")
 REDIS_CONSUMER_GROUP: str = os.environ.get("REDIS_CONSUMER_GROUP", "siem-workers")
 DECODERS_DIR: str = os.environ.get("DECODERS_DIR", "/app/decoders")
 RULES_DIR: str = os.environ.get("RULES_DIR", "/app/rules")
+# Files agents detected as malware (read-only here; server-api writes them). Central Intel
+# sample upload reads from it.
+MALWARE_SAMPLES_DIR: str = os.environ.get("MALWARE_SAMPLES_DIR", "/samples")
 LOG_LEVEL: str = os.environ.get("LOG_LEVEL", "info")
 RELOAD_INTERVAL: int = int(os.environ.get("RELOAD_INTERVAL", "60"))
 # Stream entries read per round, and how many source groups of them are processed

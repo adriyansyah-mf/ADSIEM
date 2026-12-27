@@ -168,7 +168,7 @@ layout() {
   install -d -m 0750 -o root -g adsiem $ETC
   install -d -m 0755 -o adsiem -g adsiem $VAR $VAR/mmdb $VAR/packages $VAR/backups
   install -d -m 0750 -o adsiem -g adsiem $VAR/backups/archive
-  install -d -m 0750 -o adsiem -g adsiem $VAR/malware-samples  # Malware Samples page, no quota
+  install -d -m 0750 -o adsiem -g adsiem $VAR/malware-samples  # Malware Samples page, no quota; server-api writes it and the worker (same user) reads it for Central Intel upload, so no wider mode
   log "source -> $APP"
   if [ "$SOURCE" != "$APP" ]; then
     install -d -m 0755 $APP

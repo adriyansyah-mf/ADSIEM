@@ -629,6 +629,7 @@ class RuleListItem(RuleOut):
     logsource: dict[str, Any] = {}
     collected: bool = True             # some log source on this platform can feed the rule
     modified_locally: bool = False     # imported rule edited since its last import
+    cip_newer_available: bool = False  # a newer Central Intel version exists but local edits stopped it
 
 class RuleTestRequest(BaseModel):
     content: str
@@ -683,6 +684,7 @@ class DecoderOut(BaseModel):
     is_enabled: bool
     created_at: datetime
     updated_at: datetime
+    cip_newer_available: bool = False
     model_config = {"from_attributes": True}
 
 class DecoderTestRequest(BaseModel):
@@ -1216,6 +1218,7 @@ class YaraRuleOut(BaseModel):
     validation: dict | None = None
     test_result: dict | None = None
     activated_at: datetime | None = None
+    cip_newer_available: bool = False
     model_config = {"from_attributes": True}
 
 class YaraScanRequest(BaseModel):

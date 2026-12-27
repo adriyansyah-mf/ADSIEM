@@ -497,6 +497,7 @@ export default function RulesPage() {
                             {r.source === 'sigmahq' && <Chip tone="info">SigmaHQ{r.sigma_status ? ` · ${r.sigma_status}` : ''}</Chip>}
                             {hasCorrelation(r) && <Chip>Correlation</Chip>}
                             {r.modified_locally && <Chip tone="warn">Edited</Chip>}
+                            {r.cip_newer_available && <Chip tone="info">Versi pusat lebih baru</Chip>}
                           </span>
                           <span className="cv-muted cv-small">
                             {[r.mitre_tags.map(t => t.replace(/^attack\./, '')).filter(t => /^t\d/i.test(t)).map(t => t.toUpperCase())[0], logsourceLabel(r), level].filter(Boolean).join(' · ')}

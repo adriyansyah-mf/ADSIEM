@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import AsyncIterator
 
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -18,6 +19,7 @@ from sqlalchemy import update
 from worker.models import CipConnection
 
 TIMEOUT = 15.0
+PUT_TIMEOUT = 600.0  # a sample of up to 100 MiB over a slow link
 
 
 def tls_verify() -> bool | str:
@@ -38,15 +40,19 @@ class CipError(Exception):
         self.message = message
 
 
-def canonical(method: str, path_and_query: str, ts: int, counter: int, body: bytes) -> str:
+def canonical_with_hash(method: str, path_and_query: str, ts: int, counter: int, body_sha256_hex: str) -> str:
     return "\n".join([
         "CIP1",
         method.upper(),
         path_and_query,
         str(ts),
         str(counter),
-        hashlib.sha256(body).hexdigest(),
+        body_sha256_hex,
     ])
+
+
+def canonical(method: str, path_and_query: str, ts: int, counter: int, body: bytes) -> str:
+    return canonical_with_hash(method, path_and_query, ts, counter, hashlib.sha256(body).hexdigest())
 
 
 def sign(seed: bytes, canonical_str: str) -> str:
@@ -71,11 +77,9 @@ def _error_from(resp: httpx.Response) -> CipError:
     return CipError(resp.status_code, code, message)
 
 
-async def signed_request(db, method: str, path_and_query: str, payload: dict | None = None, *,
-                         client: httpx.AsyncClient | None = None) -> httpx.Response:
-    """Send a signed request to CIP. The counter is bumped and committed first, so a retry
-    after a timeout (the request may have arrived) never reuses a value. httpx errors
-    propagate. GET has an empty body; path_and_query is signed and sent exactly as given."""
+async def _next_identity(db):
+    """Bump the counter and commit it before anything is sent, so a retry after a timeout
+    (the request may have arrived) never reuses a value."""
     row = (await db.execute(
         update(CipConnection).where(CipConnection.id == 1)
         .values(counter=CipConnection.counter + 1)
@@ -85,6 +89,15 @@ async def signed_request(db, method: str, path_and_query: str, payload: dict | N
     await db.commit()
     if row is None or not (row.cip_url and row.installation_id and row.private_key):
         raise CipError(0, "not_connected", "no CIP identity stored")
+    return row
+
+
+async def signed_request(db, method: str, path_and_query: str, payload: dict | None = None, *,
+                         client: httpx.AsyncClient | None = None) -> httpx.Response:
+    """Send a signed request to CIP. The counter is bumped and committed first, so a retry
+    after a timeout (the request may have arrived) never reuses a value. httpx errors
+    propagate. GET has an empty body; path_and_query is signed and sent exactly as given."""
+    row = await _next_identity(db)
 
     method = method.upper()
     # hashed and sent as is
@@ -117,3 +130,33 @@ async def signed_post(db, path: str, payload: dict, *,
                       client: httpx.AsyncClient | None = None) -> httpx.Response:
     """POST payload to CIP (see signed_request)."""
     return await signed_request(db, "POST", path, payload, client=client)
+
+
+async def signed_put_stream(db, path: str, sha256: str, chunks: AsyncIterator[bytes], size: int, *,
+                            client: httpx.AsyncClient | None = None) -> httpx.Response:
+    """PUT a sample to CIP. The signature covers the method, the path and `sha256` (the last
+    path segment) instead of a body hash: the body is never held in memory, and CIP hashes
+    it while it streams in and rejects it when it differs. Content-Length is `size`. The
+    counter is bumped and committed first (see signed_request); chunks is consumed once, so
+    a retry needs a new iterator. Total timeout PUT_TIMEOUT."""
+    row = await _next_identity(db)
+    ts = int(time.time())
+    sig = sign(base64.b64decode(row.private_key), canonical_with_hash("PUT", path, ts, row.counter, sha256))
+    headers = {
+        "X-CIP-Installation": str(row.installation_id),
+        "X-CIP-Timestamp": str(ts),
+        "X-CIP-Counter": str(row.counter),
+        "X-CIP-Signature": sig,
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(size),
+    }
+    url = row.cip_url.rstrip("/") + path
+    timeout = httpx.Timeout(PUT_TIMEOUT, connect=TIMEOUT)
+    if client is None:
+        async with httpx.AsyncClient(timeout=timeout, verify=tls_verify()) as c:
+            resp = await c.request("PUT", url, headers=headers, content=chunks)
+    else:
+        resp = await client.request("PUT", url, headers=headers, content=chunks, timeout=timeout)
+    if not resp.is_success:
+        raise _error_from(resp)
+    return resp

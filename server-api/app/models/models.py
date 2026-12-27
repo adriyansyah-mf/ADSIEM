@@ -195,6 +195,8 @@ class Rule(Base):
     sigma_status  = Column(String(20))   # stable / test / experimental
     # sha256 of the content as last imported; differs from content once edited locally
     upstream_hash = Column(String(64))
+    # set by the Central Intel content sync when a newer central version exists but local edits stopped it
+    cip_newer_available = Column(Boolean, nullable=False, default=False, server_default="false")
     # analyst tuning: alerts take this level instead of the rule's own (NULL = rule level)
     level_override = Column(String(20))
     created_at  = Column(DateTime(timezone=True), default=now_utc)
@@ -210,6 +212,12 @@ class Decoder(Base):
     is_enabled = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=now_utc)
     updated_at = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    # Central Intel provenance; NULL for rows that did not come from CIP
+    source        = Column(Text)
+    external_id   = Column(Text)
+    upstream_hash = Column(Text)
+    # set by the Central Intel content sync when a newer central version exists but local edits stopped it
+    cip_newer_available = Column(Boolean, nullable=False, default=False, server_default="false")
 
 class Alert(Base):
     __tablename__ = "alerts"
@@ -962,6 +970,12 @@ class YaraRule(Base):
     test_result = Column(JSONB)   # {"status", "fingerprint", "results": [...], "at"}
     activated_by = Column(UUID(as_uuid=True))
     activated_at = Column(DateTime(timezone=True))
+    # Central Intel provenance; NULL for rows that did not come from CIP
+    source        = Column(Text)
+    external_id   = Column(Text)
+    upstream_hash = Column(Text)
+    # set by the Central Intel content sync when a newer central version exists but local edits stopped it
+    cip_newer_available = Column(Boolean, nullable=False, default=False, server_default="false")
 
 class YaraDraft(Base):
     """A YARA rule the AI drafted from one suspicious file's features (never the
@@ -1658,6 +1672,33 @@ class CipConnection(Base):
     )
 
 
+class CipContentState(Base):
+    """Central Intel content connector state, one row (id = 1). content_keys: the pinned CIP
+    content public keys (base64 raw Ed25519), a list so a rotation can add one; an empty list
+    rejects every package. mode: auto applies a package, staged holds it in staged_package
+    until an admin applies it. The worker keeps a column mirror (worker/worker/models.py)."""
+    __tablename__ = "cip_content_state"
+    id                   = Column(SmallInteger, primary_key=True, autoincrement=False)
+    content_keys         = Column(JSONB, nullable=False, default=list, server_default="[]")
+    mode                 = Column(String(10), nullable=False, default="auto", server_default="auto")
+    channel              = Column(String(20), nullable=False, default="stable", server_default="stable")
+    last_run_at          = Column(DateTime(timezone=True))
+    last_package_version = Column(Text)
+    last_error           = Column(Text)
+    last_summary         = Column(JSONB)
+    applied_hash         = Column(Text)
+    # {channel: generated_at of the newest applied package}: older or equal packages are replays
+    applied_generated_at = Column(JSONB, nullable=False, default=dict, server_default="{}")
+    staged_package       = Column(LargeBinary)
+    staged_version       = Column(Text)
+    staged_hash          = Column(Text)
+    staged_at            = Column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_cip_content_state_single_row"),
+        CheckConstraint("mode IN ('auto', 'staged')", name="ck_cip_content_state_mode"),
+    )
+
+
 class CipCommunityIoc(Base):
     """An IOC received from the Central Intel community feed. The worker syncs it
     by SQL (worker/worker/); state is active or withdrawn, own marks one this
@@ -1702,6 +1743,25 @@ class CipSentIoc(Base):
     __table_args__ = (
         Index("ix_cip_sent_iocs_sent_at", text("sent_at DESC")),
         Index("ix_cip_sent_iocs_batch_id", "batch_id"),
+    )
+
+
+class CipSentSample(Base):
+    """What happened to each sample offered to Central Intel (one row per SHA-256):
+    uploaded (the bytes went), known (CIP already had it) or skipped (never sent,
+    `reason` says why). A sha256 with a row here is not offered again."""
+    __tablename__ = "cip_sent_samples"
+    sha256    = Column(String(64), primary_key=True)
+    state     = Column(String(10), nullable=False)
+    reason    = Column(String(40))
+    size      = Column(BigInteger, nullable=False, default=0, server_default="0")
+    file_type = Column(String(32), nullable=False, default="", server_default="")
+    engine    = Column(String(20), nullable=False, default="", server_default="")
+    label     = Column(String(64))
+    sent_at   = Column(DateTime(timezone=True), nullable=False, default=now_utc)
+    __table_args__ = (
+        CheckConstraint("state IN ('uploaded', 'known', 'skipped')", name="ck_cip_sent_samples_state"),
+        Index("ix_cip_sent_samples_sent_at", text("sent_at DESC")),
     )
 
 

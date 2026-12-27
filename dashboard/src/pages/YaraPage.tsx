@@ -2,7 +2,7 @@ import { CanvasModal } from '@/components/canvas/Modal'
 import { useState } from 'react'
 import { format } from 'date-fns'
 import { Shield, Plus, Trash2, Edit2, Play, CheckCircle, XCircle, Loader2, ToggleLeft, ToggleRight, Download } from 'lucide-react'
-import { CanvasHeader, CanvasPage } from '@/components/canvas/Canvas'
+import { CanvasHeader, CanvasPage, Chip } from '@/components/canvas/Canvas'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { useYaraRules, useCreateYaraRule, useUpdateYaraRule, useToggleYaraRule, useDeleteYaraRule, useYaraScan, useYaraMemoryScan, useSeedBuiltinRules, useYaraScanTasks } from '@/hooks/useYara'
@@ -268,6 +268,7 @@ export default function YaraPage() {
               <div className="flex items-center gap-2">
                 <Shield size={14} className={rule.is_enabled ? 'text-primary' : 'text-muted-foreground'} />
                 <span className="font-semibold text-sm">{rule.name}</span>
+                {rule.cip_newer_available && <Chip tone="info">Versi pusat lebih baru</Chip>}
                 {rule.description && <span className="text-xs cv-muted">— {rule.description}</span>}
                 <div className="flex gap-1 ml-auto">
                   <button onClick={() => toggleRule.mutate(rule.id)} title={rule.is_enabled ? 'Disable' : 'Enable'}

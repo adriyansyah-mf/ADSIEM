@@ -57,3 +57,20 @@ def test_get_vector_matches():
     assert sign(seed, c) == VECTOR_GET["signature_b64"]
     pub = Ed25519PrivateKey.from_private_bytes(seed).public_key()
     pub.verify(base64.b64decode(VECTOR_GET["signature_b64"]), c.encode())
+
+
+VECTOR_PUT = json.load(open(os.path.join(os.path.dirname(__file__), "../fixtures/cip_signing_vector_put.json")))
+
+
+def test_put_vector_matches():
+    from worker.cip_client import canonical_with_hash
+
+    sha = VECTOR_PUT["path"].rsplit("/", 1)[1]
+    assert sha == hashlib.sha256(VECTOR_PUT["body"].encode()).hexdigest()
+    c = canonical_with_hash(VECTOR_PUT["method"], VECTOR_PUT["path"], VECTOR_PUT["timestamp"],
+                            VECTOR_PUT["counter"], sha)
+    assert c == VECTOR_PUT["canonical"]
+    seed = base64.b64decode(VECTOR_PUT["seed_b64"])
+    assert sign(seed, c) == VECTOR_PUT["signature_b64"]
+    pub = Ed25519PrivateKey.from_private_bytes(seed).public_key()
+    pub.verify(base64.b64decode(VECTOR_PUT["signature_b64"]), c.encode())

@@ -217,6 +217,32 @@ def test_build_bundle_builds_and_pulls_only_images_never_bind_mount_paths(tmp_pa
     assert all(":" in ref or "/" in ref for ref in pulls)
 
 
+@needs_sh
+def test_build_bundle_passes_the_agent_context_to_the_worker_build(tmp_path):
+    # worker/Dockerfile builds yaracheck from the named context "agent" (additional_contexts)
+    repo, env, calls = _sandbox(tmp_path)
+    r = subprocess.run([SH, str(repo / "scripts" / "build-bundle.sh"), "--version", "9.9.9", "--out", str(tmp_path / "out")],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    worker = [ln for ln in calls.read_text().splitlines() if ln.startswith("build ") and "-t adsiem-worker:" in ln]
+    assert worker, "no worker build"
+    assert "--build-context agent=" in worker[0] and worker[0].split("--build-context agent=")[1].split()[0].endswith("/agent")
+    others = [ln for ln in calls.read_text().splitlines() if ln.startswith("build ") and "-t adsiem-server-api:" in ln]
+    assert others and "--build-context" not in others[0]
+
+
+def test_worker_image_installs_yaracheck_from_the_agent_context():
+    dockerfile = (REPO / "worker" / "Dockerfile").read_text()
+    assert "COPY --from=agent cmd/yaracheck/" in dockerfile
+    assert "COPY --from=yaracheck /out/yaracheck /usr/local/bin/yaracheck" in dockerfile
+    for f in ("docker-compose.yml", "compose/base.yml"):
+        services = (yaml.safe_load((REPO / f).read_text()) or {}).get("services") or {}
+        for name, svc in services.items():
+            b = svc.get("build")
+            if isinstance(b, dict) and b.get("context") == "./worker":
+                assert (b.get("additional_contexts") or {}).get("agent") == "./agent", f"{f}: {name}"
+
+
 def _run_script(repo, env, tmp_path, *args):
     return subprocess.run([SH, str(repo / "scripts" / "build-bundle.sh"), *args],
                           env=env, capture_output=True, text=True)

@@ -612,6 +612,20 @@ async def _migrate_rule_source_columns() -> None:
             ON rules(source, external_id) WHERE external_id IS NOT NULL
         """))
 
+async def _migrate_content_source_columns() -> None:
+    from app.core.cip_migrations import migrate_content_source_columns
+    await migrate_content_source_columns(engine)
+
+async def _migrate_cip_content_flag() -> None:
+    """rules/decoders/yara_rules.cip_newer_available: set by the Central Intel content sync when
+    a newer central version exists but local edits stopped it. The cip_content_state table itself
+    comes from create_all."""
+    from sqlalchemy import text
+    async with engine.begin() as conn:
+        for table in ("rules", "decoders", "yara_rules"):
+            await conn.execute(text(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS cip_newer_available BOOLEAN NOT NULL DEFAULT false"))
+
 async def _migrate_policy_staging() -> None:
     """Staged protection policy rollout (routes/policies.py)."""
     from sqlalchemy import text
@@ -747,6 +761,8 @@ async def lifespan(app: FastAPI):
         await _migrate_agent_enrollment_columns()
         await _migrate_agent_token_rotation()
         await _migrate_rule_source_columns()
+        await _migrate_content_source_columns()
+        await _migrate_cip_content_flag()
         await _migrate_drop_alerts_event_fk()
         await _migrate_policy_staging()
         await _migrate_user_availability()

@@ -26,6 +26,7 @@ CIP_TIMEOUT = 10.0
 CLIENT_PRODUCT = "adsiem"
 CLIENT_VERSION = "1.0.0"
 SYNC_NOW_KEY = "siem:cip_sync:now"
+CONTENT_APPLY_KEY = "siem:cip_content:apply"  # same literal as worker.cip_sync.CONTENT_APPLY_KEY
 
 
 def validate_url(url: str) -> str:

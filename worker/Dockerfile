@@ -1,6 +1,18 @@
+# yaracheck: the agents' own YARA engine (agent/internal/yara) as a CLI, the same build as in
+# server-api/Dockerfile, so YARA rules from Central Intel compile here exactly as on endpoints
+# (worker/cip_content.py). The agent source is the named build context "agent"
+# (additional_contexts in docker-compose.yml; scripts/build-bundle.sh passes it too).
+FROM golang:1.27-alpine AS yaracheck
+WORKDIR /src/agent
+COPY --from=agent go.mod go.sum ./
+COPY --from=agent internal/yara/ ./internal/yara/
+COPY --from=agent cmd/yaracheck/ ./cmd/yaracheck/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/yaracheck ./cmd/yaracheck
+
 FROM python:3.12-slim
 
 WORKDIR /app
+COPY --from=yaracheck /out/yaracheck /usr/local/bin/yaracheck
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --retries 5 --timeout 120 -r requirements.txt
