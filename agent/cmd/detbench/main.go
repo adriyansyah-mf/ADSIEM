@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/siem-platform/agent/internal/apicap"
 	"github.com/siem-platform/agent/internal/filetrust"
 	"github.com/siem-platform/agent/internal/mlscan"
 	"github.com/siem-platform/agent/internal/mlscore"
@@ -69,6 +70,9 @@ type Verdict struct {
 	Signature string `json:"signature,omitempty"`
 	// a script no rule matched that scores as obfuscated (scriptscan)
 	Obfuscated float64 `json:"obfuscated,omitempty"`
+	// import patterns of a PE (internal/apicap): reported on flagged
+	// verdicts as reasons, counted here for every PE
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type engines struct {
@@ -137,6 +141,11 @@ func (e engines) judge(data []byte, name string) Verdict {
 			}
 		}
 	}
+	if mlscore.IsPE(data) {
+		for _, c := range apicap.Match(apicap.Imports(data)) {
+			v.Capabilities = append(v.Capabilities, c.ID)
+		}
+	}
 	if c, ok := mlscan.Classify(e.model, e.elf, data); ok {
 		v.Kind, v.ML, v.MLScore = c.Kind, c.Level, c.Score
 	} else if len(v.YARA) == 0 && !mlscore.IsPE(data) && isScript(name) {
@@ -166,6 +175,10 @@ type Tally struct {
 	Flagged    int `json:"flagged"`
 	Obfuscated int `json:"script_obfuscated"` // scripts scriptscan's heuristic reports
 	Errors     int `json:"errors"`
+	// Capable: PE files with at least one import pattern; ByCapability per
+	// pattern id
+	Capable      int            `json:"with_capability"`
+	ByCapability map[string]int `json:"by_capability,omitempty"`
 }
 
 func (t *Tally) add(v Verdict) {
@@ -193,6 +206,15 @@ func (t *Tally) add(v Verdict) {
 	}
 	if v.Obfuscated > 0 {
 		t.Obfuscated++
+	}
+	if len(v.Capabilities) > 0 {
+		t.Capable++
+		if t.ByCapability == nil {
+			t.ByCapability = map[string]int{}
+		}
+		for _, c := range v.Capabilities {
+			t.ByCapability[c]++
+		}
 	}
 	if len(v.YARA) > 0 || v.ML == "malicious" || v.ML == "suspicious" || v.Obfuscated > 0 {
 		t.Flagged++
@@ -404,14 +426,38 @@ func printReport(r Report) {
 		for _, k := range keys(r.ByFamily, 15) {
 			row("  family "+trim(k, 20), r.ByFamily[k])
 		}
+		capabilities(&r.Malware)
 	}
 	if r.Benign.Files > 0 {
 		row("BENIGN (false positives)", &r.Benign)
+		capabilities(&r.Benign)
 		for _, v := range r.BenignHits {
 			fmt.Printf("  FP %s ml=%s %.3f yara=%v\n", v.Path, v.ML, v.MLScore, v.YARA)
 		}
 	}
 	fmt.Println("ml-* columns are over the files the ML check scores (PE / ELF); detected = YARA high/critical or ML malicious; flagged = any alert")
+}
+
+// capabilities prints how many files have an import pattern, and which.
+func capabilities(t *Tally) {
+	if t.Capable == 0 {
+		return
+	}
+	ids := make([]string, 0, len(t.ByCapability))
+	for id := range t.ByCapability {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		if t.ByCapability[ids[i]] != t.ByCapability[ids[j]] {
+			return t.ByCapability[ids[i]] > t.ByCapability[ids[j]]
+		}
+		return ids[i] < ids[j]
+	})
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = fmt.Sprintf("%s %d", id, t.ByCapability[id])
+	}
+	fmt.Printf("  import capabilities: %d files (%s): %s\n", t.Capable, pct(t.Capable, t.Files), strings.Join(parts, ", "))
 }
 
 // keys sorts by file count (largest first); n > 0 keeps the first n.

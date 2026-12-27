@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/siem-platform/agent/internal/apicap"
 	"github.com/siem-platform/agent/internal/filetrust"
 	"github.com/siem-platform/agent/internal/mlscore"
 )
@@ -81,6 +82,18 @@ type Verdict struct {
 	Certain bool
 }
 
+// explain adds what a flagged PE's imports let it do (internal/apicap) to
+// its reasons, so an analyst sees why the file may matter. It never changes
+// the level or the score: imports show capability, not behaviour.
+func explain(v *Verdict, imports []string) {
+	if v.Level == "clean" {
+		return
+	}
+	for _, c := range apicap.Match(imports) {
+		v.Reasons = append(v.Reasons, c.Reason())
+	}
+}
+
 var levelRank = map[string]int{"clean": 0, "suspicious": 1, "malicious": 2}
 
 func byThresholds(m *mlscore.Model, score float64) (level string, threshold float64, certain bool) {
@@ -125,6 +138,9 @@ func ClassifyAt(m, elf *mlscore.Model, data []byte, path string) (v Verdict, ok 
 			v.Engine = "ember2024_lgbm"
 		}
 		v.Level, v.Threshold, v.Certain = byThresholds(m, score)
+		if v.Level != "clean" {
+			explain(&v, apicap.Imports(data))
+		}
 		return v, true
 	}
 	// HTML pages (phishing kits, redirectors, HTML smuggling): the HTML

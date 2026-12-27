@@ -42,6 +42,12 @@ The model does not see Authenticode signatures (see [Features](#features)), and 
 
 Nothing goes from clean to flagged and nothing becomes quarantinable here: quarantine still needs the model's own 0.01% threshold. Revocation is not checked online, so a scan never waits on the network. A file inside an archive gets its container's Mark of the Web, and its signature is only read, not verified; on Linux signatures are only read. `ml.reasons` says what changed the level. The lines (and YARA match lines) carry `file.code_signature.status`, `file.code_signature.subject_name`, `file.zone_id`, `file.origin_url` and `file.origin_referrer_url`. Archives, disk images and documents with a Mark of the Web from the internet are also scanned ahead of other files.
 
+### What the imports allow (Windows programs)
+
+A flagged PE file also gets, in `ml.reasons`, the capabilities its import table covers (`agent/internal/apicap`): for example `imports for process injection (T1055): VirtualAllocEx, WriteProcessMemory, CreateRemoteThread`. A capability counts only when every step of its pattern is imported; single APIs are left out because ordinary software calls them every day. Patterns: process injection, thread hijacking, process hollowing, keylogging, screen capture, clipboard hijacking, LSASS dumping, token theft, debugger detection, download-and-run, file encryption across directories, service creation, killing other processes, driver loading.
+
+This explains a verdict and never changes it: the level, the score and quarantine stay the model's. Imports show what a program can do, not what it did, and programs that resolve their APIs at run time (GetProcAddress, API hashing, packers) import none of them. Ordinal and delay-load imports are not read. On the 2026-12-25 MalwareBazaar set 34 of 300 samples (200 PE) match a pattern; on 595 executables of `C:\Windows\System32` 43 (7.2%) do, mostly token handling and debugger checks, which is why the tag is shown only next to a flagged verdict. The table is ADSIEM's own, written from the Windows API documentation and MITRE ATT&CK.
+
 ## HTML pages
 
 Phishing kits, redirectors and HTML smuggling arrive as `.html` attachments and downloads; YARA and the program models catch almost none of them (0.1% of 1,353 MalShare pages in the [benchmark](detection-benchmark.md)). The HTML model scores every page the scanner reads, with the same levels and `ml_action` as programs.
