@@ -196,7 +196,7 @@ jobs:
 
       - name: Build the zip with a signed exe
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q osslsigncode zip
+          sudo apt-get update -q && sudo apt-get install -y -q osslsigncode zip gcc-mingw-w64-x86-64
           d="$RUNNER_TEMP/sign"; mkdir -p "$d"
           openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj "/CN=SIEM Agent CI" \
             -addext "extendedKeyUsage=codeSigning" -keyout "$d/key.pem" -out "$d/cert.pem"
