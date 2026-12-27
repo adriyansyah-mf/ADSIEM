@@ -15,6 +15,7 @@ package appcontrol
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -116,8 +117,18 @@ func (p Plan) Key() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// psQuote is a PowerShell single-quoted string literal.
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// psQuote is a PowerShell string expression for s. Its content may come from
+// an attacker (a quarantined file's name) and the script runs as SYSTEM.
+// PowerShell ends a single-quoted string on U+2018..U+201B as well as on the
+// ASCII apostrophe, and a doubled one comes out as an ASCII apostrophe: a
+// string holding one of them is passed as base64 instead, unchanged.
+func psQuote(s string) string {
+	if !strings.ContainsAny(s, "‘’‚‛") {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
+	return "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+		base64.StdEncoding.EncodeToString([]byte(s)) + "')))"
+}
 
 // ApplyScript builds the policy in workDir and activates it. It prints the
 // activation method ("citool" or "cim") on success and throws on failure.
