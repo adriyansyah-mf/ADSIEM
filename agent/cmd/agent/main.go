@@ -523,6 +523,19 @@ func run(configPath string, stop <-chan struct{}) {
 		Push:      func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		In:        appcontrol.Inputs{Mode: func() string { return polStore.Current().Settings.AppControl }},
 	}
+	if runtime.GOOS == "windows" {
+		// every quarantined program (ML, YARA, known-malware set, an
+		// analyst's task) is denied by its Authenticode hash, so the same
+		// file cannot start again; a restore lifts it. Files Windows trusts
+		// the signature of are never hash-denied (a copy of a system binary).
+		ctlTrust := &filetrust.Checker{}
+		appCtl.Trusted = func(p string) bool {
+			st, _ := ctlTrust.PathSignature(p)
+			return st == filetrust.StatusVerified || st == filetrust.StatusCatalog
+		}
+		task.OnQuarantine = func(p string) { appCtl.LearnFile(p, "quarantine") }
+		task.OnRestored = appCtl.ForgetFile
+	}
 	if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && !cfg.Prevention.Disabled {
 		if pm, err := prevent.Start(prevent.Options{
 			Push:         func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },

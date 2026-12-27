@@ -43,6 +43,8 @@ type state struct {
 	// Signers: per lower-case publisher, a file it signed that a signer
 	// rule stopped (the sample ConfigCI builds the publisher rule from)
 	Signers map[string]string `json:"signers,omitempty"`
+	// Hashes: files denied by Authenticode hash (LearnFile)
+	Hashes []HashRule `json:"hashes,omitempty"`
 }
 
 // MaxSigners bounds the learned publisher samples.
@@ -59,6 +61,12 @@ type Controller struct {
 	// ConfigCI module); nil func: assumed supported. Checked before any
 	// script, so an unsupported host never runs PowerShell for it.
 	Supported func() error
+
+	// Digest reads a file's Authenticode hashes (nil: authenticode.DigestFile);
+	// Trusted reports a file whose signature Windows trusts, never denied by
+	// hash (nil: none).
+	Digest  func(path string) (authenticode.Hashes, error)
+	Trusted func(path string) bool
 
 	mu      sync.Mutex
 	st      state
@@ -190,6 +198,9 @@ func (c *Controller) Learn(ruleType, path, _ string) {
 	if ruleType != "hash" && ruleType != "known_malware" {
 		return // path and dir rules are already in the policy
 	}
+	if c.LearnFile(path, ruleType) {
+		return // denied by its hash, whether or not the file stays
+	}
 	c.mu.Lock()
 	c.load()
 	for _, f := range c.st.Learned {
@@ -313,7 +324,7 @@ func (c *Controller) Reconcile(ctx context.Context) {
 	if mode != ModeOff {
 		ready = c.fragments(ctx, rules)
 	}
-	plan := NewPlan(mode, rules, c.st.Learned, ready)
+	plan := NewPlan(mode, rules, c.st.Learned, ready).WithHashes(c.st.Hashes)
 	key := ""
 	if mode != ModeOff {
 		key = plan.Key()

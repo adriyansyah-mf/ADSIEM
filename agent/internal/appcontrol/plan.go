@@ -9,8 +9,8 @@
 // runs except what the rules name, so it cannot lock a host out. Path and
 // dir rules become FilePath deny rules; hash rules cannot be translated
 // (WDAC matches Authenticode hashes, the rules hold file SHA-256), so a file a
-// hash rule (or the known-malware set) stopped is learned and denied by its
-// Authenticode hash from then on.
+// hash rule (or the known-malware set) stopped, and every file the agent
+// quarantines, is denied by its Authenticode hash from then on (hashrules.go).
 package appcontrol
 
 import (
@@ -49,6 +49,8 @@ type Plan struct {
 	// names, each a deny at WDAC's Publisher level built once from a sample
 	// file (FragmentScript): everything that publisher signed is denied.
 	Signers []string `json:"signers,omitempty"`
+	// Hashes: files denied by their Authenticode digests (WithHashes).
+	Hashes []HashRule `json:"hashes,omitempty"`
 }
 
 var winAbs = regexp.MustCompile(`^[A-Za-z]:\\`)
@@ -103,7 +105,9 @@ func NewPlan(mode string, rules [][2]string, learned []string, signers map[strin
 }
 
 // Rules is how many deny rules the plan holds.
-func (p Plan) Rules() int { return len(p.Paths) + len(p.Dirs) + len(p.Learned) + len(p.Signers) }
+func (p Plan) Rules() int {
+	return len(p.Paths) + len(p.Dirs) + len(p.Learned) + len(p.Signers) + len(p.Hashes)
+}
 
 // Key identifies the plan: the policy is rebuilt only when it changes.
 func (p Plan) Key() string {
@@ -162,6 +166,7 @@ func ApplyScript(p Plan, workDir string) string {
 	w("[xml]$doc = Get-Content -LiteralPath $xml -Raw")
 	w("if ($doc.SiPolicy.PolicyID) { $doc.SiPolicy.PolicyID = $id }")
 	w("if ($doc.SiPolicy.BasePolicyID) { $doc.SiPolicy.BasePolicyID = $id }")
+	b.WriteString(hashScript(p))
 	w("$doc.Save($xml)")
 	w("Set-CIPolicyIdInfo -FilePath $xml -PolicyName %s", psQuote(PolicyName))
 	// 0 user mode code integrity, 6 unsigned policy, 16 update without reboot,

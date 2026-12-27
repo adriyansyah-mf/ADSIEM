@@ -55,6 +55,15 @@ func NewRunner(cfg *config.Config, c *client.Client, fw *firewall.Engine) *Runne
 // StateDir is the agent's state directory (quarantine records, saved sets).
 func StateDir(cfg *config.Config) string { return stateDirFor(cfg) }
 
+// OnQuarantine, when set, gets the host path of a file about to be
+// quarantined (automatically or by the quarantine_file task), and OnRestored
+// the path of one restore_file gave back: on Windows App Control denies the
+// file by its Authenticode hash and lifts that deny again.
+var (
+	OnQuarantine func(path string)
+	OnRestored   func(path string)
+)
+
 // QuarantineFile stops every process running the file, then locks the file as
 // the quarantine_file task does (restorable with restore_file); the
 // known-malware check and static ML use it in block mode. Locking alone leaves
@@ -88,6 +97,9 @@ func quarantineAndStop(path string) (QuarantineOutcome, error) {
 	// stopped: a symlink to /usr/bin/sshd must not cost the host its sshd.
 	if err := preflightQuarantine(target); err != nil {
 		return QuarantineOutcome{}, err
+	}
+	if OnQuarantine != nil {
+		OnQuarantine(target) // while the file can still be read
 	}
 	out := QuarantineOutcome{StoppedPIDs: StopRunning(target)}
 	if abs, err := filepath.Abs(filepath.Clean(path)); err == nil && target != abs {
