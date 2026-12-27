@@ -66,6 +66,9 @@ func TestWebBlockE2E(t *testing.T) {
 		}
 	}
 	c := newController()
+	// Checked before web protection starts: a service already on the wildcard
+	// port makes the bind check after Apply meaningless.
+	busy := e2eWildcardBusy()
 
 	active := &List{
 		Version: "e2e:1", Group: "e2e", Seq: 1, Rules: 1,
@@ -81,7 +84,11 @@ func TestWebBlockE2E(t *testing.T) {
 	failed := assertPageServer(t, h.PageServer)
 	// Regression for the Linux port grab: with the page server up, a local
 	// service can still bind the wildcard address on 80 and 443.
-	e2eAssertWildcardBindable(t)
+	if busy != "" {
+		t.Logf("skipping wildcard bind check, another service held %s before web protection started", busy)
+	} else {
+		e2eAssertWildcardBindable(t)
+	}
 	caPEM, err := os.ReadFile(filepath.Join(stateDir, CADirName, CACertFile))
 	if err != nil {
 		t.Fatalf("read CA cert: %v", err)
