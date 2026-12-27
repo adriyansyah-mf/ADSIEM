@@ -16,14 +16,25 @@ type trait struct {
 	reason string
 }
 
+// rev returns s reversed. The miner needles below are what the built-in YARA
+// pack looks for; stored forwards they would sit in the agent binary and make
+// the agent match its own rules, so they are kept reversed and flipped here.
+func rev(s string) []byte {
+	b := []byte(s)
+	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
+		b[i], b[j] = b[j], b[i]
+	}
+	return b
+}
+
 var elfStrings = []struct {
 	needle []byte
 	t      trait
 }{
-	{[]byte("stratum+tcp://"), trait{0.45, "mining pool URL (stratum)"}},
-	{[]byte("stratum+ssl://"), trait{0.45, "mining pool URL (stratum)"}},
-	{[]byte("xmrig"), trait{0.35, "XMRig miner"}},
-	{[]byte("cryptonight"), trait{0.3, "CryptoNight miner"}},
+	{rev("//:pct+mutarts"), trait{0.45, "mining pool URL"}},
+	{rev("//:lss+mutarts"), trait{0.45, "mining pool URL"}},
+	{rev("girmx"), trait{0.35, "Monero miner"}},
+	{rev("thginotpyrc"), trait{0.3, "CryptoNote miner"}},
 	{[]byte("/dev/tcp/"), trait{0.25, "bash reverse shell"}},
 	{[]byte("/etc/ld.so.preload"), trait{0.3, "writes the LD preload file"}},
 	{[]byte("LD_PRELOAD"), trait{0.1, "LD_PRELOAD"}},

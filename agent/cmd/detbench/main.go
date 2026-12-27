@@ -92,13 +92,13 @@ func (e engines) weigh(v *Verdict, path string, data []byte) {
 // judgeAll judges data and, unless noUnpack, every file inside it
 // (internal/unpack, as the agent's on-access scan does): the file counts as
 // detected when anything in it is.
-func (e engines) judgeAll(data []byte, noUnpack bool) Verdict {
-	v := e.judge(data)
+func (e engines) judgeAll(data []byte, name string, noUnpack bool) Verdict {
+	v := e.judge(data, name)
 	if noUnpack {
 		return v
 	}
 	for _, it := range unpack.Open(data, unpack.DefaultLimits).Items {
-		iv := e.judge(it.Data)
+		iv := e.judge(it.Data, it.Path)
 		v.Inner++
 		for _, y := range iv.YARA {
 			v.YARA = append(v.YARA, it.Path+": "+y)
@@ -113,7 +113,17 @@ func (e engines) judgeAll(data []byte, noUnpack bool) Verdict {
 
 var levelRank = map[string]int{"": 0, "clean": 1, "suspicious": 2, "malicious": 3}
 
-func (e engines) judge(data []byte) Verdict {
+// isScript: the agent's script heuristic only sees script text (PowerShell,
+// shell, JScript, VBScript, batch, Python), so only those names are scored.
+func isScript(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".py", ".sh", ".pl", ".rb":
+		return true
+	}
+	return false
+}
+
+func (e engines) judge(data []byte, name string) Verdict {
 	var v Verdict
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -129,7 +139,7 @@ func (e engines) judge(data []byte) Verdict {
 	}
 	if c, ok := mlscan.Classify(e.model, e.elf, data); ok {
 		v.Kind, v.ML, v.MLScore = c.Kind, c.Level, c.Score
-	} else if len(v.YARA) == 0 && !mlscore.IsPE(data) {
+	} else if len(v.YARA) == 0 && !mlscore.IsPE(data) && isScript(name) {
 		if score, reasons := scriptscan.ObfuscationScore(data); score >= scriptscan.ObfuscationThreshold && len(reasons) >= 2 {
 			v.Obfuscated = score
 		}
@@ -309,7 +319,7 @@ func main() {
 			if err != nil {
 				v.Error = err.Error()
 			} else {
-				v = e.judgeAll(data, *noUnpack)
+				v = e.judgeAll(data, "", *noUnpack)
 			}
 			v.SHA256, v.FileType, v.Family = sha, s.FileType, s.Family
 			rep.Samples = append(rep.Samples, v)
@@ -333,7 +343,7 @@ func main() {
 			if err != nil {
 				return nil
 			}
-			v := e.judgeAll(data, *noUnpack)
+			v := e.judgeAll(data, p, *noUnpack)
 			e.weigh(&v, p, data)
 			if v.Kind == "" && len(v.YARA) == 0 && v.Obfuscated == 0 {
 				return nil // neither a program nor a hit: not part of the benign set

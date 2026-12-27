@@ -15,7 +15,7 @@ rule ADSIEM_CoinMiner_XMRig
         $pool = "stratum+tcp://" ascii wide nocase
         $pool2 = "stratum+ssl://" ascii wide nocase
     condition:
-        ($x1 and 1 of ($x2, $x3, $x4, $x5)) or (1 of ($pool*) and 2 of ($x*))
+        ($x1 and 1 of ($x2, $x3, $pool*)) or (1 of ($x4, $x5) and 1 of ($pool*))
 }
 
 rule ADSIEM_CoinMiner_Dropper_Script

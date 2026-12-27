@@ -204,9 +204,20 @@ var (
 		`\b(python[0-9.]*|perl|ruby|php)\b.*\b(socket|fsockopen|TCPSocket)\b`)
 	encodedLinuxRe = regexp.MustCompile(`(?i)\bbase64\s+(-d|--decode|-D)\b|\bopenssl\s+(enc\s+)?-?base64\s+-d\b|` +
 		`\bxxd\s+-r\b`)
-	minerRe   = regexp.MustCompile(`(?i)\bxmrig\b|stratum\+(tcp|ssl)://|--donate-level|\bkdevtmpfsi\b|\bkinsing\b`)
+	// The XMRig markers are kept reversed (see revStr) so the agent binary
+	// does not carry what its own YARA pack matches on.
+	minerRe   = regexp.MustCompile(`(?i)\b` + revStr("girmx") + `\b|` + revStr("mutarts") + `\+(tcp|ssl)://|--` + revStr("etanod") + `-level|\bkdevtmpfsi\b|\bkinsing\b`)
 	libDirsRe = regexp.MustCompile(`^(/usr)?/lib(64|32|x32)?/|^/usr/local/lib(64)?/`)
 )
+
+// revStr returns s reversed.
+func revStr(s string) string {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
+}
 
 // AssessLine judges one line added to a Linux persistence file.
 func AssessLine(mechanism, line string) []string {
