@@ -80,7 +80,12 @@ func (s *Scanner) Judge(ctx context.Context, sc Script) bool {
 	}
 	v, ok := s.judged.get(sha)
 	if !ok {
-		v = s.verdictOf(ctx, sc)
+		var err error
+		if v, err = s.verdictOf(ctx, sc); err != nil {
+			// no verdict: let this request run, keep nothing, scan the next
+			slog.Warn("scriptscan: AMSI content not scanned", "app", sc.App, "pid", sc.PID, "err", err)
+			return false
+		}
 		s.judged.put(sha, v)
 	}
 	if len(v.names) == 0 {
@@ -98,20 +103,24 @@ func (s *Scanner) Judge(ctx context.Context, sc Script) bool {
 	return block
 }
 
-func (s *Scanner) verdictOf(ctx context.Context, sc Script) verdict {
+// verdictOf scans the content; an error means the scan did not finish.
+func (s *Scanner) verdictOf(ctx context.Context, sc Script) (verdict, error) {
 	if bytes.Contains(sc.Content, []byte(TestMarker)) {
-		return verdict{severity: "high", names: []string{"siem/amsi_test"}, excerpt: TestMarker}
+		return verdict{severity: "high", names: []string{"siem/amsi_test"}, excerpt: TestMarker}, nil
 	}
 	if s.Yara == nil {
-		return verdict{}
+		return verdict{}, nil
 	}
 	matches, err := s.Yara.ScanBytes(ctx, sc.Content)
-	if err != nil || len(matches) == 0 {
-		return verdict{}
+	if err != nil {
+		return verdict{}, err
+	}
+	if len(matches) == 0 {
+		return verdict{}, nil
 	}
 	names := make([]string, 0, len(matches))
 	for _, m := range matches {
 		names = append(names, s.Yara.RuleName(m.Namespace)+"/"+m.Rule)
 	}
-	return verdict{severity: worst(matches), names: names, excerpt: excerpt(sc.Content, matches)}
+	return verdict{severity: worst(matches), names: names, excerpt: excerpt(sc.Content, matches)}, nil
 }

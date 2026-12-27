@@ -85,12 +85,26 @@ func TestBuiltinVBAShellcodeLoaderRule(t *testing.T) {
 		decl + "RtlMove" + "Memory" + k32 + "(ByVal a As LongPtr, ByRef b As Any, ByVal c As Long) As LongPtr\r\n" +
 		decl + "Create" + "Thread" + k32 + "(ByVal a As Long, ByVal b As Long, ByVal c As LongPtr, d As Long, ByVal e As Long, f As Long) As LongPtr\r\n" +
 		"Sub AutoOpen()\r\n  buf = Array(232, 130, 0, 0)\r\nEnd Sub\r\n"
-	v := s.verdictOf(context.Background(), Script{Content: []byte(loader)})
+	v, _ := s.verdictOf(context.Background(), Script{Content: []byte(loader)})
 	if v.severity != "high" || !strings.Contains(strings.Join(v.names, ","), "ADSIEM_VBA_Win32_Shellcode_Loader") {
 		t.Fatalf("loader: %+v", v)
 	}
 	benign := decl + "Sleep" + k32 + "(ByVal ms As Long)\r\nSub AutoOpen()\r\n  Sleep 100\r\nEnd Sub\r\n"
-	if v := s.verdictOf(context.Background(), Script{Content: []byte(benign)}); len(v.names) != 0 {
+	if v, _ := s.verdictOf(context.Background(), Script{Content: []byte(benign)}); len(v.names) != 0 {
 		t.Fatalf("benign: %+v", v)
+	}
+}
+
+// A scan that did not finish (timeout, cancelled) has no verdict: it is not
+// cached as clean, so the next request for the same content is scanned.
+func TestJudgeDoesNotCacheAnUnfinishedScan(t *testing.T) {
+	var o out
+	s := &Scanner{Yara: builtinYara(t), Push: o.push, Action: func() string { return "block" }, Self: 1}
+	ps := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+	dead, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.Judge(dead, Script{PID: 200, Image: ps, Content: []byte(bypass)})
+	if !s.Judge(context.Background(), Script{PID: 200, Image: ps, Content: []byte(bypass)}) {
+		t.Fatal("the failed scan was cached as clean")
 	}
 }
