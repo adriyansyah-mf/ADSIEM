@@ -1,0 +1,21 @@
+title: Malicious Script Blocked Before It Ran
+id: rule-script-scan-blocked
+description: >-
+  Windows handed a script, macro or in-memory .NET assembly to the agent's
+  AMSI provider before running it, the content matched a high or critical
+  YARA rule (script.rules), and the agent refused it: it never ran (group
+  policy amsi_provider on, script_scan block). The process that tried
+  (process.executable, script.app) and where the script came from are worth
+  a look (T1059).
+logsource:
+  product: script
+  service: scan
+detection:
+  selection:
+    event.action: script_scan
+    script.action: blocked
+  condition: selection
+level: high
+tags:
+  - attack.execution
+  - attack.t1059.001

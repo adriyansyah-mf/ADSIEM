@@ -155,6 +155,21 @@ def test_vulnerable_drivers_validation():
         agent_policy.PolicySettings.model_validate({"vulnerable_drivers": "on"})
 
 
+def test_amsi_provider_validation():
+    assert agent_policy.PolicySettings.model_validate({}).amsi_provider == "off"
+    assert agent_policy.PolicySettings.model_validate({"amsi_provider": "on"}).amsi_provider == "on"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"amsi_provider": "block"})
+
+
+def test_credential_protection_validation():
+    assert agent_policy.PolicySettings.model_validate({}).credential_protection == "off"
+    assert agent_policy.PolicySettings.model_validate(
+        {"credential_protection": "enforce"}).credential_protection == "enforce"
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"credential_protection": "block"})
+
+
 def test_yara_action_and_exec_scan_validation():
     # a YARA match is only reported unless a group quarantines; critical is the default threshold
     d = agent_policy.PolicySettings.model_validate({})
@@ -426,3 +441,13 @@ async def test_simulate_counts_the_alerts_new_exclusions_would_hide(api):
     assert out["exclusions_added"] == 1 and out["alerts"]["hidden"] == 1 and out["alerts"]["scanned"] == 2
     assert out["alerts"]["samples"][0]["title"] == "Backup tool" and out["rings"]["2"] == 1
     assert (await c.post("/api/policies/blue/simulate", json={})).json()["unchanged"] is True
+
+
+def test_device_control_validation():
+    d = agent_policy.PolicySettings.model_validate({})
+    assert d.usb_storage == "audit" and d.portable_devices == "off" and d.bluetooth == "off"
+    s = agent_policy.PolicySettings.model_validate({"usb_storage": "read_only", "portable_devices": "block",
+                                                    "bluetooth": "audit"})
+    assert (s.usb_storage, s.portable_devices, s.bluetooth) == ("read_only", "block", "audit")
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"bluetooth": "block"})

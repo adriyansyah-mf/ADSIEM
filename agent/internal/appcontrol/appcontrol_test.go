@@ -58,7 +58,8 @@ func TestScriptsParse(t *testing.T) {
 	}
 	for name, script := range map[string]string{
 		"apply": ApplyScript(NewPlan(ModeEnforce, [][2]string{{"path", `C:\a b\x.exe`}, {"dir", `C:\d`}, {"signer", "Proton AG"}},
-			[]string{`C:\l.exe`}, map[string]string{"proton ag": `C:\s.exe`}), `C:\w`),
+			[]string{`C:\l.exe`}, map[string]string{"proton ag": `C:\s.exe`}).WithHashes([]HashRule{
+			{Name: "O'Brien.exe", SHA1: strings.Repeat("A", 40), SHA256: strings.Repeat("B", 64)}}), `C:\w`),
 		"remove":   RemoveScript(),
 		"fragment": FragmentScript(`C:\Users\a\O'Brien\vpn.exe`, `C:\state\publishers\x.xml`),
 	} {

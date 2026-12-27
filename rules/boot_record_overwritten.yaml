@@ -1,0 +1,23 @@
+title: Disk Boot Record Overwritten
+id: rule-boot-record-overwritten
+description: >-
+  The start of a physical disk was rewritten in a way no boot loader or
+  partitioning tool does (boot_record.why: boot code of no known loader, a
+  wiped partition table or boot signature). This is what disk wipers
+  (WhisperGate, HermeticWiper) and boot-sector ransomware (Petya,
+  NotPetya) do just before forcing a reboot. boot_record.action restored
+  means the agent put the previous sector back (ransomware_mode stop);
+  changed means it is still overwritten: do not reboot the host, isolate it.
+logsource:
+  product: boot
+  service: record
+detection:
+  selection:
+    event.action: boot_record
+    boot_record.suspicious: 'true'
+  condition: selection
+level: critical
+tags:
+  - attack.impact
+  - attack.t1561.002
+  - attack.t1542.003

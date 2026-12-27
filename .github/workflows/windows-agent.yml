@@ -92,7 +92,7 @@ jobs:
           go test ./agent/internal/appcontrol -count=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:APPCONTROL_E2E = '1'
-          go test ./agent/internal/appcontrol -run 'TestAppControlEnforcesAPathRule|TestAppControlEnforcesAPublisherRule' -count=1 -v
+          go test ./agent/internal/appcontrol -run 'TestAppControlEnforcesAPathRule|TestAppControlEnforcesAPublisherRule|TestAppControlEnforcesAHashRule' -count=1 -v
 
       # Exploit Protection on the disposable runner: the real
       # Set-ProcessMitigation sets audit then enforce mitigations for a dummy
@@ -107,6 +107,19 @@ jobs:
 
       # DNS sinkhole through NRPT and the DNS Client: a subdomain of the routed
       # domain resolves to the sink, other names as before, off removes the rule.
+      # AMSI provider: the DLL (MinGW-w64) loaded in-process through its COM
+      # entry points against the agent's pipe server (verdicts, fail open on a
+      # slow or absent agent, the pipe name cannot be taken over), then
+      # registered in HKLM so a real powershell.exe refuses the test marker and
+      # runs it again once the provider is removed.
+      - name: AMSI provider end-to-end
+        shell: pwsh
+        run: |
+          bash agent/internal/amsi/provider/build.sh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:AMSI_E2E = '1'
+          go test ./agent/internal/amsi ./agent/internal/scriptscan -count=1 -v
+
       - name: DNS sinkhole end-to-end
         shell: pwsh
         env:
@@ -183,7 +196,7 @@ jobs:
 
       - name: Build the zip with a signed exe
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q osslsigncode zip
+          sudo apt-get update -q && sudo apt-get install -y -q osslsigncode zip gcc-mingw-w64-x86-64
           d="$RUNNER_TEMP/sign"; mkdir -p "$d"
           openssl req -x509 -newkey rsa:3072 -nodes -days 2 -subj "/CN=SIEM Agent CI" \
             -addext "extendedKeyUsage=codeSigning" -keyout "$d/key.pem" -out "$d/cert.pem"

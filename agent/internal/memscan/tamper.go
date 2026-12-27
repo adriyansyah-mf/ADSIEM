@@ -290,3 +290,15 @@ func (s *TamperSweeper) emit(events []TamperEvent) int {
 	}
 	return n
 }
+
+// guarded runs one process's check. The check parses memory that process
+// can write, so a parser bug it trips is logged and costs that check only.
+func guarded(pid int, image string, check func() []TamperEvent) (ev []TamperEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("memscan: check failed", "pid", pid, "image", image, "panic", fmt.Sprint(r))
+			ev = nil
+		}
+	}()
+	return check()
+}

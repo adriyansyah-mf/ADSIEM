@@ -1,0 +1,20 @@
+title: Agent AMSI Provider Registration Was Removed
+id: rule-amsi-provider-tampered
+description: >-
+  The agent's AMSI provider registration was deleted or pointed at another
+  DLL while the group policy has it on, and the agent put it back
+  (amsi_provider.action reregistered). Removing security providers from
+  HKLM\SOFTWARE\Microsoft\AMSI\Providers is how attackers with administrator
+  rights blind script scanning before running PowerShell tooling.
+logsource:
+  product: amsi
+  service: provider
+detection:
+  selection:
+    event.action: amsi_provider
+    amsi_provider.action: reregistered
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001

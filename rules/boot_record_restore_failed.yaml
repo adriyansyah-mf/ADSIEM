@@ -1,0 +1,18 @@
+title: Agent Could Not Put A Boot Record Back
+id: rule-boot-record-restore-failed
+description: >-
+  A disk's boot record was overwritten suspiciously and the agent could not
+  write the previous one back (error.message). The host may not boot again:
+  isolate it and do not restart it before the disk is imaged.
+logsource:
+  product: boot
+  service: record
+detection:
+  selection:
+    event.action: boot_record
+    boot_record.action: failed
+  condition: selection
+level: critical
+tags:
+  - attack.impact
+  - attack.t1561.002

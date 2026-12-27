@@ -1,0 +1,19 @@
+# The agent's AMSI provider (agent/internal/amsi, group policy amsi_provider,
+# Windows): action registered, reregistered (the registration had been
+# removed or changed and was put back), unregistered, unavailable (a build
+# without the DLL), failed (error: the pipe name taken, registry access).
+# Verdicts are script_scan lines (action blocked / detected).
+name: amsi_provider
+log_type: amsi_provider
+type: kv
+priority: 10
+enabled: true
+match: 'event=amsi_provider '
+fields:
+  amsi_provider.action: action
+  amsi_provider.mode: mode
+  amsi_provider.why: why
+  error.message: error
+static_fields:
+  event.category: configuration
+  event.action: amsi_provider

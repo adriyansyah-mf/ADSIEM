@@ -132,6 +132,8 @@ func Kind(data []byte) string {
 		return "onenote"
 	case isCAB(data):
 		return "cab"
+	case isCHM(data):
+		return "chm"
 	case is7z(data):
 		return "7z"
 	case isRAR(data):
@@ -170,6 +172,8 @@ func (s *state) open(prefix string, data []byte, depth int) {
 		s.onenote(prefix, data, depth)
 	case "cab":
 		s.cab(prefix, data, depth)
+	case "chm":
+		s.chm(prefix, data, depth)
 	case "7z":
 		s.sevenZip(prefix, data, depth)
 	case "rar":

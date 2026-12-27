@@ -172,7 +172,8 @@ func TestOfficeDropThenRun(t *testing.T) {
 	h.wait(time.Minute)
 	// run by someone else (explorer: the user double-clicked it), path case differs
 	h.feed(winProc(400, 60, strings.ToUpper(drop[:3])+drop[3:], drop, expl))
-	if got := h.rules(); len(got) != 1 || got[0] != "ioa_office_drop_exec" {
+	// the write alone is ioa_office_writes_program; running it is the drop chain
+	if got := h.rules(); len(got) != 2 || got[0] != "ioa_office_writes_program" || got[1] != "ioa_office_drop_exec" {
 		t.Fatalf("rules = %v", got)
 	}
 }

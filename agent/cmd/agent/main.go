@@ -23,6 +23,7 @@ import (
 	"github.com/siem-platform/agent/internal/agentcfg"
 	"github.com/siem-platform/agent/internal/appcontrol"
 	"github.com/siem-platform/agent/internal/browserpolicy"
+	"github.com/siem-platform/agent/internal/bootguard"
 	"github.com/siem-platform/agent/internal/buffer"
 	"github.com/siem-platform/agent/internal/client"
 	"github.com/siem-platform/agent/internal/config"
@@ -53,6 +54,7 @@ import (
 	"github.com/siem-platform/agent/internal/procexec"
 	"github.com/siem-platform/agent/internal/projscan"
 	"github.com/siem-platform/agent/internal/ransomguard"
+	"github.com/siem-platform/agent/internal/reputation"
 	"github.com/siem-platform/agent/internal/rollback"
 	"github.com/siem-platform/agent/internal/rootkit"
 	"github.com/siem-platform/agent/internal/samples"
@@ -140,6 +142,9 @@ func main() {
 			}
 			stateDir = d
 		}
+		amsiCleanup() // the AMSI provider registration (MSI uninstall runs this)
+		// USB read-only, phones blocked, credential settings: as found
+		policyCleanup(stateDir)
 		if err := webblock.Cleanup(stateDir); err != nil || cfgErr != nil {
 			os.Exit(1)
 		}
@@ -444,6 +449,8 @@ func run(configPath string, stop <-chan struct{}) {
 	flowCtx, stopFlows := context.WithCancel(context.Background())
 	defer stopFlows()
 	startExploitGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
+	startCredGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
+	startDeviceControl(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 
 	// Persistence guard (internal/persist): new Run keys, services, tasks and
 	// startup files on Windows, cron entries, units, init scripts, profiles,
@@ -522,6 +529,19 @@ func run(configPath string, stop <-chan struct{}) {
 		Push:      func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		In:        appcontrol.Inputs{Mode: func() string { return polStore.Current().Settings.AppControl }},
 	}
+	if runtime.GOOS == "windows" {
+		// every quarantined program (ML, YARA, known-malware set, an
+		// analyst's task) is denied by its Authenticode hash, so the same
+		// file cannot start again; a restore lifts it. Files Windows trusts
+		// the signature of are never hash-denied (a copy of a system binary).
+		ctlTrust := &filetrust.Checker{}
+		appCtl.Trusted = func(p string) bool {
+			st, _ := ctlTrust.PathSignature(p)
+			return st == filetrust.StatusVerified || st == filetrust.StatusCatalog
+		}
+		task.OnQuarantine = func(p string) { appCtl.LearnFile(p, "quarantine") }
+		task.OnRestored = appCtl.ForgetFile
+	}
 	if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && !cfg.Prevention.Disabled {
 		if pm, err := prevent.Start(prevent.Options{
 			Push:         func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
@@ -584,8 +604,16 @@ func run(configPath string, stop <-chan struct{}) {
 		}
 	}
 	if !cfg.Ransomware.Disabled {
+		// the last confirmed ransomware detection: the boot record guard writes
+		// over unknown boot code only around one
+		var lastRansom atomic.Int64
 		opts := ransomguard.Options{
-			Push:          func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+			Push: func(logType, line string) {
+				if strings.Contains(line, "confirmed=true") {
+					lastRansom.Store(time.Now().UnixNano())
+				}
+				buf.Push(tailer.Encode(logType, line))
+			},
 			CanaryDirs:    cfg.Ransomware.CanaryDirs,
 			CanaryNames:   cfg.Ransomware.CanaryNames,
 			CanaryVisible: cfg.Ransomware.CanaryVisible,
@@ -597,6 +625,16 @@ func run(configPath string, stop <-chan struct{}) {
 			opts.Isolate = isolate
 		}
 		opts.IsolateFunc = isolate
+		// Encryption of this host's shares from another computer (the writer
+		// is System, the SMB server): its sessions are dropped and the
+		// client's address blocked for an hour (Windows).
+		opts.StopRemote = ransomguard.SMBStopper(func(ip string) error {
+			cidr := ip + "/32"
+			if strings.Contains(ip, ":") {
+				cidr = ip + "/128"
+			}
+			return fwEngine.BlockFromDetection("ransomware-smb-client", cidr, 3600)
+		})
 		// Rollback (group policy ransomware_rollback): hourly snapshots of the
 		// user data folders; a stopped process's changes are put back.
 		rb := &rollback.Controller{
@@ -609,6 +647,28 @@ func run(configPath string, stop <-chan struct{}) {
 		go rb.Run(flowCtx)
 		guard = ransomguard.New(opts)
 		go guard.Run(flowCtx)
+		// Boot records (MBR, GPT) of the physical disks, every 10 s: a wiper's
+		// or Petya's overwrite is reported, and put back in stop mode before
+		// the forced reboot reads it.
+		boot := &bootguard.Guard{Disks: bootguard.Physical{}, Dir: filepath.Join(task.StateDir(cfg), "bootguard"),
+			Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+			Mode: func() string { return polStore.Current().Settings.RansomwareMode },
+			RecentAttack: func() bool {
+				t := lastRansom.Load()
+				return t != 0 && time.Since(time.Unix(0, t)) < 30*time.Minute
+			}}
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				boot.Check()
+				select {
+				case <-flowCtx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
 		checkSafeMode()
 	}
 
@@ -998,6 +1058,12 @@ func run(configPath string, stop <-chan struct{}) {
 			},
 			Trust: trust.Lookup,
 		}
+		// the fleet's say on unsigned files scoring malicious: run nowhere else
+		// in the group, they are quarantined in ml_action block
+		rep := &reputation.Client{Post: c.PostContext}
+		ml.Prevalence = func(sha string) (int, bool) { return rep.Hosts(flowCtx, sha) }
+		// starts there are not hashed, so there are no sightings to count
+		ml.Sighted = func(path string) bool { return !yarascan.SystemProgram(path) }
 		mlFiles = ml.Check
 	}
 
@@ -1073,6 +1139,7 @@ func run(configPath string, stop <-chan struct{}) {
 		})
 	scripts.Yara = yaraScanner
 	go scripts.Run(flowCtx)
+	startAMSIProvider(flowCtx, polStore, scripts, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 	if projects != nil {
 		projectFiles = yaraScanner // before Run: the worker reads it
 		go projects.Run(flowCtx)

@@ -9,12 +9,13 @@
 // runs except what the rules name, so it cannot lock a host out. Path and
 // dir rules become FilePath deny rules; hash rules cannot be translated
 // (WDAC matches Authenticode hashes, the rules hold file SHA-256), so a file a
-// hash rule (or the known-malware set) stopped is learned and denied by its
-// Authenticode hash from then on.
+// hash rule (or the known-malware set) stopped, and every file the agent
+// quarantines, is denied by its Authenticode hash from then on (hashrules.go).
 package appcontrol
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -49,6 +50,8 @@ type Plan struct {
 	// names, each a deny at WDAC's Publisher level built once from a sample
 	// file (FragmentScript): everything that publisher signed is denied.
 	Signers []string `json:"signers,omitempty"`
+	// Hashes: files denied by their Authenticode digests (WithHashes).
+	Hashes []HashRule `json:"hashes,omitempty"`
 }
 
 var winAbs = regexp.MustCompile(`^[A-Za-z]:\\`)
@@ -103,7 +106,9 @@ func NewPlan(mode string, rules [][2]string, learned []string, signers map[strin
 }
 
 // Rules is how many deny rules the plan holds.
-func (p Plan) Rules() int { return len(p.Paths) + len(p.Dirs) + len(p.Learned) + len(p.Signers) }
+func (p Plan) Rules() int {
+	return len(p.Paths) + len(p.Dirs) + len(p.Learned) + len(p.Signers) + len(p.Hashes)
+}
 
 // Key identifies the plan: the policy is rebuilt only when it changes.
 func (p Plan) Key() string {
@@ -112,8 +117,18 @@ func (p Plan) Key() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// psQuote is a PowerShell single-quoted string literal.
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// psQuote is a PowerShell string expression for s. Its content may come from
+// an attacker (a quarantined file's name) and the script runs as SYSTEM.
+// PowerShell ends a single-quoted string on U+2018..U+201B as well as on the
+// ASCII apostrophe, and a doubled one comes out as an ASCII apostrophe: a
+// string holding one of them is passed as base64 instead, unchanged.
+func psQuote(s string) string {
+	if !strings.ContainsAny(s, "‘’‚‛") {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
+	return "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+		base64.StdEncoding.EncodeToString([]byte(s)) + "')))"
+}
 
 // ApplyScript builds the policy in workDir and activates it. It prints the
 // activation method ("citool" or "cim") on success and throws on failure.
@@ -162,6 +177,7 @@ func ApplyScript(p Plan, workDir string) string {
 	w("[xml]$doc = Get-Content -LiteralPath $xml -Raw")
 	w("if ($doc.SiPolicy.PolicyID) { $doc.SiPolicy.PolicyID = $id }")
 	w("if ($doc.SiPolicy.BasePolicyID) { $doc.SiPolicy.BasePolicyID = $id }")
+	b.WriteString(hashScript(p))
 	w("$doc.Save($xml)")
 	w("Set-CIPolicyIdInfo -FilePath $xml -PolicyName %s", psQuote(PolicyName))
 	// 0 user mode code integrity, 6 unsigned policy, 16 update without reboot,

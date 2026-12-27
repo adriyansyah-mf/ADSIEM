@@ -1,0 +1,23 @@
+title: Boot Into Safe Mode Was Set
+id: rule-win-safeboot-reboot
+description: >-
+  bcdedit set the next boot to Safe Mode. Ransomware (REvil, BlackMatter,
+  AvosLocker) does this before rebooting so security software does not
+  start and the encryption runs unopposed (ASR: Block rebooting machine in
+  Safe Mode). Administrators rarely need it outside a support session.
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: '\bcdedit.exe'
+    CommandLine|contains: 'safeboot'
+  removal:
+    CommandLine|contains: 'deletevalue'
+  condition: selection and not removal
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.009
+  - attack.impact
+  - attack.t1490

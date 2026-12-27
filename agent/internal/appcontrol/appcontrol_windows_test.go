@@ -182,3 +182,57 @@ func TestAppControlEnforcesAPublisherRule(t *testing.T) {
 		t.Logf("blocked as expected (%s): %v", publisher, err)
 	}
 }
+
+// On a real elevated Windows host (APPCONTROL_E2E=1): a program learned by
+// its Authenticode hash (what a quarantine does) is refused under any name
+// and path, even though no rule names a path.
+func TestAppControlEnforcesAHashRule(t *testing.T) {
+	if os.Getenv("APPCONTROL_E2E") != "1" {
+		t.Skip("set APPCONTROL_E2E=1 on a disposable Windows host")
+	}
+	dir := longPath(t, t.TempDir())
+	src := filepath.Join(dir, "main.go")
+	// an unsigned program of its own: denying a copy of a Windows binary by
+	// hash would deny the original too
+	os.WriteFile(src, []byte("package main\nfunc main() { println(\"siem appcontrol hash test\") }\n"), 0o644)
+	exe := filepath.Join(dir, "siem-hash-test.exe")
+	build := exec.Command("go", "build", "-o", exe, src)
+	build.Env = append(os.Environ(), "GOFLAGS=", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	if err := exec.Command(exe).Run(); err != nil {
+		t.Fatalf("the program must run before the policy: %v", err)
+	}
+	c := &Controller{Dir: filepath.Join(dir, "state"), Run: PowerShell(), In: Inputs{Mode: func() string { return ModeEnforce }}}
+	t.Cleanup(func() {
+		c.In.Mode = func() string { return ModeOff }
+		c.Reconcile(context.Background())
+		t.Logf("removal: %+v", c.Health())
+	})
+	if !c.LearnFile(exe, "test") {
+		t.Fatal("LearnFile refused an unsigned program")
+	}
+	// the file goes (a quarantine locks it; here it is renamed away)
+	moved := filepath.Join(dir, "renamed", "other-name.exe")
+	os.MkdirAll(filepath.Dir(moved), 0o755)
+	if err := os.Rename(exe, moved); err != nil {
+		t.Fatal(err)
+	}
+	c.Reconcile(context.Background())
+	if h := c.Health(); h.Error != "" || h.Rules != 1 {
+		t.Fatalf("apply: %+v", h)
+	}
+	if err := exec.Command(moved).Run(); err == nil {
+		diagnose(t)
+		t.Fatal("App Control enforce must refuse the program by its hash")
+	} else {
+		t.Logf("blocked as expected: %v", err)
+	}
+	// restored: the deny is lifted
+	c.ForgetFile(moved)
+	c.Reconcile(context.Background())
+	if h := c.Health(); h.Error != "" || h.Rules != 0 {
+		t.Fatalf("after forget: %+v", h)
+	}
+}

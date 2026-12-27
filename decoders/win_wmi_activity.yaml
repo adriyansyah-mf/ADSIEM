@@ -1,0 +1,24 @@
+# Microsoft-Windows-WMI-Activity/Operational: 5861 a permanent event
+# subscription (filter bound to a consumer) was registered, 5860 a temporary
+# one, 5857/5858 provider loads and errors.
+# Input: the Windows agent's EventID=... key=value line (agent/internal/winevent).
+name: win_wmi_activity
+log_type: windows_wmi_activity
+type: kv
+priority: 85
+enabled: true
+match: EventID=
+fields:
+  EventID: EventID
+  winlog.event_id: EventID
+  winlog.channel: Channel
+  winlog.provider_name: Provider
+  host.hostname: Computer
+  winlog.record_id: RecordID
+  wmi.namespace: Namespace
+  wmi.filter: ESS
+  wmi.consumer: CONSUMER
+  wmi.possible_cause: PossibleCause
+static_fields:
+  event.category: configuration
+  event.action: wmi_activity

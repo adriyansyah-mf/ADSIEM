@@ -21,6 +21,7 @@ type cabFolder struct {
 	dataOff  int
 	nData    int
 	compress uint16
+	window   int // LZX: log2 of the window size
 }
 
 func (s *state) cab(prefix string, data []byte, depth int) {
@@ -62,6 +63,7 @@ func (s *state) cab(prefix string, data []byte, depth int) {
 			dataOff:  int(binary.LittleEndian.Uint32(data[p:])),
 			nData:    int(binary.LittleEndian.Uint16(data[p+4:])),
 			compress: binary.LittleEndian.Uint16(data[p+6:]) & 0x0F,
+			window:   int(binary.LittleEndian.Uint16(data[p+6:])>>8) & 0x1F,
 		})
 		p += 8 + folderRes
 	}
@@ -102,8 +104,11 @@ func (s *state) cab(prefix string, data []byte, depth int) {
 // cabFolder decodes one folder's data blocks; nil when its compression is
 // not supported or the data is broken.
 func (s *state) cabFolder(data []byte, f cabFolder, dataRes int) []byte {
+	if f.compress == 3 {
+		return s.cabLZX(data, f, dataRes)
+	}
 	if f.compress != 0 && f.compress != 1 {
-		s.note("cab: folder compressed with %s, not opened", map[uint16]string{2: "Quantum", 3: "LZX"}[f.compress])
+		s.note("cab: folder compressed with Quantum, not opened")
 		return nil
 	}
 	var out []byte
@@ -138,6 +143,37 @@ func (s *state) cabFolder(data []byte, f cabFolder, dataRes int) []byte {
 			return out
 		}
 		out = append(out, b[:min(len(b), ucb)]...)
+	}
+	return out
+}
+
+// cabLZX joins an LZX folder's data blocks (one 32 KiB frame each) and
+// inflates them (lzx.go).
+func (s *state) cabLZX(data []byte, f cabFolder, dataRes int) []byte {
+	var in []byte
+	total := 0
+	p := f.dataOff
+	for i := 0; i < f.nData; i++ {
+		if p+8 > len(data) {
+			break
+		}
+		cb := int(binary.LittleEndian.Uint16(data[p+4:]))
+		ucb := int(binary.LittleEndian.Uint16(data[p+6:]))
+		p += 8 + dataRes
+		if p+cb > len(data) {
+			break
+		}
+		in = append(in, data[p:p+cb]...)
+		total += ucb
+		p += cb
+	}
+	if int64(total) > s.lim.EntrySize {
+		s.note("cab: LZX folder larger than %d bytes", s.lim.EntrySize)
+		return nil
+	}
+	out, err := lzxDecode(in, f.window, total)
+	if err != nil {
+		s.note("cab: LZX folder: %v after %d of %d bytes", err, len(out), total)
 	}
 	return out
 }

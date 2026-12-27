@@ -1,0 +1,18 @@
+title: "IOA: Office app wrote a program into a user folder"
+id: rule-ioa-office-writes-program
+description: >-
+  An Office application wrote an executable, DLL or script into a user-writable folder (temp, AppData, Downloads, Public): a document dropping its payload (ASR: Block Office applications from creating executable content). If the file is then run, ioa_office_drop_exec follows. Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_office_writes_program
+  condition: selection
+level: medium
+tags:
+  - attack.execution
+  - attack.t1204.002

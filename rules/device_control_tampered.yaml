@@ -1,0 +1,19 @@
+title: Device Control Policy Was Removed
+id: rule-device-control-tampered
+description: >-
+  A Removable Storage Access policy value the agent set (USB read-only,
+  portable devices blocked) was deleted or changed by someone with
+  administrator rights, and the agent set it again
+  (device_control.setting). Done before copying data to a stick or phone.
+logsource:
+  product: device
+  service: control
+detection:
+  selection:
+    event.action: device_control
+    device_control.action: reapplied
+  condition: selection
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1112

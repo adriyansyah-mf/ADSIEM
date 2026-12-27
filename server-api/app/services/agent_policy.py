@@ -82,6 +82,10 @@ class PolicySettings(BaseModel):
     # scripts scanned with the YARA rules as they run (Windows: AMSI content; Linux: interpreters'
     # code); block stops the process on a high or critical match
     script_scan: Literal["off", "detect", "block"] = "detect"
+    # the agent's own AMSI provider (agent/internal/amsi, Windows): on registers a small DLL Windows hands every
+    # script, macro and in-memory .NET assembly to before it runs, deobfuscated; the agent judges it with the
+    # script scan rules, and script_scan block refuses high and critical ones so they never run. off removes it.
+    amsi_provider: Literal["off", "on"] = "off"
     # static ML on scanned files (EMBER model for PE, heuristic for ELF):
     # block quarantines files over the malicious threshold
     ml_action: Literal["off", "detect", "block"] = "detect"
@@ -117,10 +121,24 @@ class PolicySettings(BaseModel):
     # audit reports weak ones, enforce raises them. What the agent changed is put back on off.
     exploit_protection: Literal["off", "audit", "enforce"] = "off"
     exploit_protection_apps: list[str] = Field(default_factory=list, max_length=MAX_EXPLOIT_APPS)
+    # credential protection (agent/internal/credguard, Windows), the OS's own protection of LSASS, no driver:
+    # audit reports WDigest cleartext caching, and LSA protection or Credential Guard left off where the host
+    # could run them, and turns on LSASS audit mode (CodeIntegrity 3065/3066 name plug-ins LSA protection would
+    # refuse); enforce sets LSA protection (RunAsPPL 2, no UEFI lock, Windows 11 22H2+), WDigest off and
+    # Credential Guard (only where virtualization-based security already runs). A restart applies them; what
+    # the agent changed is put back on off, and a setting weakened while in enforce is set again and reported.
+    credential_protection: Literal["off", "audit", "enforce"] = "off"
     # USB mass storage (agent/internal/usbguard): audit reports every stick or external disk
     # plugged in; block cuts off those not on usb_allow (Linux: USB authorization, Windows:
     # eject). Keyboards, mice and other USB classes are never touched.
-    usb_storage: Literal["off", "audit", "block"] = "audit"
+    # read_only (agent/internal/devcontrol): reported like audit, and every USB disk plugged in after it is set
+    # can be read but not written (Windows Removable Storage Access policy, Linux udev blockdev --setro)
+    usb_storage: Literal["off", "audit", "read_only", "block"] = "audit"
+    # phones, cameras and media players over MTP/PTP (Windows Portable Devices, agent/internal/devcontrol):
+    # audit reports each one connected; block denies reading and writing them (Windows policy, no driver)
+    portable_devices: Literal["off", "audit", "block"] = "off"
+    # Bluetooth (Windows): audit reports each newly paired device; never blocked (keyboards, mice)
+    bluetooth: Literal["off", "audit"] = "off"
     # VID:PID (every unit of a model) or VID:PID:SERIAL (one unit), hex as lsusb / Device Manager show it
     usb_allow: list[str] = Field(default_factory=list, max_length=MAX_USB_ALLOW)
     # lateral movement (agent/internal/lateral): the remote administration ports (lateral_ports, empty:

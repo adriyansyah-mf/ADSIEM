@@ -64,6 +64,11 @@ type Settings struct {
 	RollbackPaths      []string `json:"rollback_paths"`
 	NotifyUser         bool     `json:"notify_user"`
 	ScriptScan         string   `json:"script_scan"` // off, detect, block
+	// AMSIProvider: "on" registers the agent's AMSI provider on Windows
+	// (internal/amsi), so scripts are judged before they run and
+	// script_scan block refuses them; "off" (default, and empty from an
+	// older server) removes it.
+	AMSIProvider string `json:"amsi_provider"`
 	// MLAction: the static ML check of scanned files (internal/mlscan):
 	// off, detect or block (quarantine malicious files); empty (a server
 	// from before it) is detect.
@@ -91,6 +96,10 @@ type Settings struct {
 	// names) for the per-program mitigations.
 	ExploitProtection     string   `json:"exploit_protection"`
 	ExploitProtectionApps []string `json:"exploit_protection_apps"`
+	// CredentialProtection: Windows' protection of LSASS credentials
+	// (internal/credguard: LSA protection, Credential Guard, WDigest off):
+	// off, audit or enforce; empty (a server from before it) is off.
+	CredentialProtection string `json:"credential_protection"`
 	// LateralMovement: the remote administration ports (internal/lateral):
 	// off, audit (report inbound connections from outside LateralAllow) or
 	// block (drop them; needs LateralAllow); empty (a server from before
@@ -107,7 +116,16 @@ type Settings struct {
 	// USBStorage: USB mass storage (internal/usbguard): off, audit (report
 	// every device) or block (cut off what USBAllow does not name); empty
 	// (a server from before it) is audit.
+	// read_only (internal/devcontrol) reports like audit and lets every USB
+	// disk be read but not written (Windows Removable Storage policy, Linux
+	// udev blockdev --setro), for devices plugged in after it is set.
 	USBStorage string `json:"usb_storage"`
+	// PortableDevices: phones, cameras, players over MTP/PTP (Windows):
+	// off, audit (report each) or block (no read or write); empty is off.
+	PortableDevices string `json:"portable_devices"`
+	// Bluetooth: off or audit (report each newly paired device, Windows);
+	// never blocked (keyboards and mice). Empty is off.
+	Bluetooth string `json:"bluetooth"`
 	// BrowserPolicy: "on" puts managed browser policies in place
 	// (internal/browserpolicy: DNS over HTTPS off, proxy extensions blocked)
 	// so the web block cannot be bypassed from the browser; "off" (default,

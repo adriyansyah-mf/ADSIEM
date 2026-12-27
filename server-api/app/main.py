@@ -36,6 +36,7 @@ from app.api.routes.malware_hashes import router as malware_hashes_router, agent
 from app.api.routes.malware_samples import router as malware_samples_router, agent_router as malware_samples_agent_router
 from app.api.routes.web_protection import router as web_protection_router, agent_router as web_protection_agent_router
 from app.api.routes.ip_blocks import router as ip_blocks_router, agent_router as ip_blocks_agent_router
+from app.api.routes.prevalence import agent_router as prevalence_agent_router
 from app.api.routes.entity_risk import router as entity_risk_router
 from app.api.routes.lateral import router as lateral_router
 from app.api.routes.netflow import router as netflow_router
@@ -841,7 +842,7 @@ for router in [
     reports_router, assistant_router, mitre_router, compliance_router, ws_router, stream_router, elastic_router,
     investigations_router, investigation_chat_router, yara_drafts_router, knowledge_router, evidence_router,
     iocs_router, ai_skills_router, retro_hunts_router, intel_router, rule_quality_router, incident_reports_router,
-    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, malware_samples_router, malware_samples_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, entity_risk_router, lateral_router, netflow_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router,
+    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, malware_samples_router, malware_samples_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, prevalence_agent_router, entity_risk_router, lateral_router, netflow_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router,
 ]:
     app.include_router(router)
 from app.api.routes.vulnerabilities import router as vulnerabilities_router  # noqa: E402

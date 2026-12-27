@@ -1,0 +1,18 @@
+title: Bluetooth Device Paired
+id: rule-device-control-bluetooth
+description: >-
+  A Bluetooth device was paired with the host (group policy bluetooth
+  audit; device.name, device.id is its address). Phones paired to servers
+  or kiosks can carry files off over OBEX.
+logsource:
+  product: device
+  service: control
+detection:
+  selection:
+    event.action: device_control
+    device_control.class: bluetooth
+  condition: selection
+level: low
+tags:
+  - attack.exfiltration
+  - attack.t1011.001

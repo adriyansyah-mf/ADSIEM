@@ -52,7 +52,13 @@ func (r *Runner) handleRestoreFile(params map[string]any) (any, error) {
 	if path == "" {
 		return nil, fmt.Errorf("restore_file: path is required")
 	}
-	return restoreFile(path)
+	rec, err := restoreFile(path)
+	if err == nil && OnRestored != nil {
+		if abs, aerr := filepath.Abs(filepath.Clean(path)); aerr == nil {
+			OnRestored(abs)
+		}
+	}
+	return rec, err
 }
 
 func (r *Runner) handleAgentIntegrity() (any, error) {

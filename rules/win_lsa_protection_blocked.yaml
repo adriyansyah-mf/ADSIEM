@@ -1,0 +1,22 @@
+title: LSA Protection Refused A Plug-in
+id: rule-win-lsa-protection-blocked
+description: >-
+  LSASS runs as a protected process and refused to load a plug-in or driver
+  that does not meet the signing level (CodeIntegrity 3033/3063 for
+  lsass.exe). Either a legitimate package needs a signed update, or someone
+  tried to load a security package into LSASS to capture passwords.
+logsource:
+  product: windows
+  service: codeintegrity-operational
+detection:
+  selection:
+    EventID:
+      - 3033
+      - 3063
+    process.executable|endswith: '\lsass.exe'
+  condition: selection
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1547.005
+  - attack.credential_access

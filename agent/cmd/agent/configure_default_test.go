@@ -28,6 +28,13 @@ func TestDefaultConfigMatchesThePackagedTemplates(t *testing.T) {
 		if !found {
 			t.Fatalf("windows default must collect CodeIntegrity/Operational: %+v", cfg.Logs)
 		}
+		wmi := false
+		for _, l := range cfg.Logs {
+			wmi = wmi || (l.Path == "eventlog:Microsoft-Windows-WMI-Activity/Operational" && l.Type == "windows_wmi_activity")
+		}
+		if !wmi {
+			t.Fatalf("windows default must collect WMI-Activity/Operational (5861: permanent subscriptions): %+v", cfg.Logs)
+		}
 		if cfg.Netwatch.Enabled {
 			t.Fatal("netwatch is Linux only")
 		}

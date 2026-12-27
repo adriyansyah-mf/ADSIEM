@@ -1,0 +1,18 @@
+title: "IOA: Office app opened another process to inject code"
+id: rule-ioa-office-injection
+description: >-
+  An Office application opened another program with write and thread rights, or started a thread in it: a macro injecting shellcode into a process that looks harmless (ASR: Block Office applications from injecting code into other processes). Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_office_injection
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055

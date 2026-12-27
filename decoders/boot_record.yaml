@@ -1,0 +1,22 @@
+# The agent's boot record guard (agent/internal/bootguard): the MBR and GPT
+# of each physical disk against the baseline. action changed (regions:
+# boot_code, partition_table, signature, gpt; suspicious=true with why),
+# restored (ransomware_mode stop put the baseline back), failed (error).
+name: boot_record
+log_type: boot_record
+type: kv
+priority: 10
+enabled: true
+match: 'event=boot_record '
+fields:
+  boot_record.action: action
+  boot_record.disk: disk
+  boot_record.regions: regions
+  boot_record.suspicious: suspicious
+  boot_record.why: why
+  boot_record.sha256: sha256
+  boot_record.previous: previous
+  error.message: error
+static_fields:
+  event.category: host
+  event.action: boot_record

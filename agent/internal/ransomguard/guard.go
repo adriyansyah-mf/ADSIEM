@@ -47,6 +47,11 @@ type Options struct {
 	// OnStopped, when set, is called (on its own goroutine) after a process
 	// was killed: rollback restores the folders it wrote in.
 	OnStopped func(Stopped)
+	// StopRemote, when set, answers a confirmed detection whose writer is
+	// System (PID 4: the SMB server writing for another computer): it drops
+	// the SMB sessions holding the damaged paths and blocks those clients
+	// (smb.go), returning what it did.
+	StopRemote func(paths []string) (string, error)
 }
 
 // Stopped is a process the guard killed: when it first wrote, renamed or
@@ -370,6 +375,19 @@ type detection struct {
 	source        string
 	downgraded    string
 	removed       string
+	// remote: the SMB writers stopped for a System (PID 4) detection
+	remote string
+}
+
+// paths are the files a detection is about (canary, sample).
+func (d detection) paths() []string {
+	var out []string
+	for _, p := range []string{d.canary, d.sample} {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // protectedImages are never killed (basenames, lower case). On Windows
@@ -410,6 +428,12 @@ func (g *Guard) respond(d *detection, pid uint32, image string) bool {
 	// canary encrypted) has nothing to kill: isolating is the only response.
 	switch {
 	case pid == 0:
+	case pid == 4 && g.opts.StopRemote != nil:
+		desc, err := g.opts.StopRemote(d.paths())
+		d.remote, d.response = desc, "remote_stopped"
+		if err != nil {
+			d.response, d.err = "remote_failed", err.Error()
+		}
 	case g.response == nil:
 		d.response = "unsupported"
 	case pid == 1 || protectedImages[strings.ToLower(filepath.Base(image))]:
@@ -495,6 +519,9 @@ func (d detection) line() string {
 	}
 	if d.removed != "" {
 		fmt.Fprintf(&sb, " Removed=%s", kv(d.removed))
+	}
+	if d.remote != "" {
+		fmt.Fprintf(&sb, " Remote=%s", kv(d.remote))
 	}
 	if d.err != "" {
 		fmt.Fprintf(&sb, " Error=%s", kv(d.err))

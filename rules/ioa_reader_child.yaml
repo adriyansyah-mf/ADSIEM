@@ -1,0 +1,18 @@
+title: "IOA: PDF reader started a script host or system tool"
+id: rule-ioa-reader-child
+description: >-
+  A PDF reader (Acrobat, Foxit, SumatraPDF) started PowerShell, mshta, regsvr32, rundll32 or another system tool directly: an exploit or an embedded action in a document running code (ASR: Block Adobe Reader from creating child processes). Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_reader_child
+  condition: selection
+level: high
+tags:
+  - attack.execution
+  - attack.t1203

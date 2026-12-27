@@ -25,6 +25,10 @@
 #                             driver deleted; Reverted=service:<name> services deleted (BYOVD).
 #                             confirmed=false Precursor=byovd: a kernel service on a driver in
 #                             System32\drivers the initiator did not bring (logged, no alert).
+#           remote_stopped / remote_failed: the writer was System (PID 4), i.e. another computer
+#           over SMB; Remote= the SMB users, clients and blocked addresses (sessions dropped)
+#           remote_stopped / remote_failed: the writer was System (PID 4), i.e. another computer
+#           over SMB; Remote= the SMB users, clients and blocked addresses (sessions dropped)
 # response: killed, kill_refused, kill_failed, isolated (confirmed, no process to kill),
 #           trusted (a trusted sync client among a destroyed canary's writers: not killed),
 #           none (report only / not confirmed),
@@ -55,6 +59,7 @@ fields:
   ransomware.source: Source
   ransomware.downgraded: downgraded
   ransomware.removed: Removed
+  ransomware.remote: Remote
   file.path: TargetFilename
   file.action: FileAction
   Image: Image

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/siem-platform/agent/internal/apicap"
 	"github.com/siem-platform/agent/internal/filetrust"
 	"github.com/siem-platform/agent/internal/mlscore"
 )
@@ -81,6 +82,18 @@ type Verdict struct {
 	Certain bool
 }
 
+// explain adds what a flagged PE's imports let it do (internal/apicap) to
+// its reasons, so an analyst sees why the file may matter. It never changes
+// the level or the score: imports show capability, not behaviour.
+func explain(v *Verdict, imports []string) {
+	if v.Level == "clean" {
+		return
+	}
+	for _, c := range apicap.Match(imports) {
+		v.Reasons = append(v.Reasons, c.Reason())
+	}
+}
+
 var levelRank = map[string]int{"clean": 0, "suspicious": 1, "malicious": 2}
 
 func byThresholds(m *mlscore.Model, score float64) (level string, threshold float64, certain bool) {
@@ -125,6 +138,9 @@ func ClassifyAt(m, elf *mlscore.Model, data []byte, path string) (v Verdict, ok 
 			v.Engine = "ember2024_lgbm"
 		}
 		v.Level, v.Threshold, v.Certain = byThresholds(m, score)
+		if v.Level != "clean" {
+			explain(&v, apicap.Imports(data))
+		}
 		return v, true
 	}
 	// HTML pages (phishing kits, redirectors, HTML smuggling): the HTML
@@ -223,6 +239,23 @@ func Weigh(v Verdict, in filetrust.Info) Verdict {
 	return v
 }
 
+// Rare is the fleet's say, the way cloud protection blocks a file at first
+// sight: an unsigned PE that already scores malicious (after Weigh) but under
+// the model's own quarantine bar becomes certain when it ran on at most one
+// host of the agent's group (this one). A file the fleet knows, a signed
+// one, an unknown answer (ok false) and a merely suspicious file stay as
+// they are.
+func Rare(v Verdict, in filetrust.Info, hosts int, ok bool) Verdict {
+	if v.Kind != "pe" || v.Level != "malicious" || v.Certain || !ok || hosts > 1 ||
+		!in.PE || in.Status != filetrust.StatusUnsigned {
+		return v
+	}
+	v.Reasons = append(append([]string(nil), v.Reasons...),
+		fmt.Sprintf("unsigned and run on no other host of the fleet (%d host): certain enough to quarantine", hosts))
+	v.Certain = true
+	return v
+}
+
 // Event is one file over a threshold.
 type Event struct {
 	Verdict
@@ -279,6 +312,14 @@ type Checker struct {
 	// Trust, when set, gives the signature and origin of a flagged file
 	// (internal/filetrust), which Weigh folds into the verdict.
 	Trust func(path, sha string, data []byte) filetrust.Info
+	// Prevalence, when set, says on how many hosts of the group the hash
+	// ran (internal/reputation; ok false: unknown), which Rare folds in.
+	Prevalence func(sha string) (hosts int, ok bool)
+	// Sighted, when set, says whether a program at path has its starts
+	// reported (program_seen). Elsewhere (Program Files, the system folders)
+	// the server counts 0 hosts for every file, which says nothing, so the
+	// fleet is not asked.
+	Sighted func(path string) bool
 
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -307,6 +348,13 @@ func (c *Checker) Check(path, sha string, data []byte, trigger string) bool {
 		trust = c.Trust(path, sha, data)
 		if v = Weigh(v, trust); v.Level == "clean" {
 			return false
+		}
+		// asked only for what Rare could change: an unsigned file over the
+		// malicious threshold but under the quarantine bar
+		if c.Prevalence != nil && v.Kind == "pe" && v.Level == "malicious" && !v.Certain &&
+			trust.Status == filetrust.StatusUnsigned && (c.Sighted == nil || c.Sighted(path)) {
+			hosts, ok := c.Prevalence(sha)
+			v = Rare(v, trust, hosts, ok)
 		}
 	}
 	if !c.first(path + "|" + sha) {
