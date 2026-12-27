@@ -63,7 +63,8 @@ func windowsMBR() []byte {
 
 func newGuard(t *testing.T, disks *memDisks, mode string) (*Guard, *lines) {
 	var out lines
-	return &Guard{Disks: disks, Dir: t.TempDir(), Push: out.push, Mode: func() string { return mode }}, &out
+	return &Guard{Disks: disks, Dir: t.TempDir(), Push: out.push, Mode: func() string { return mode },
+		RecentAttack: func() bool { return true }}, &out
 }
 
 func TestFirstLookIsTheBaseline(t *testing.T) {
@@ -196,5 +197,41 @@ func TestProtectiveMBRWithEmptyBootCodeIsKnown(t *testing.T) {
 	b[446+4] = 0x07
 	if knownBootCode(b) {
 		t.Fatal("empty boot code on an MBR disk is not")
+	}
+}
+
+// Unknown boot code without a ransomware detection around it is reported,
+// never written over: a full-disk encryption product's pre-boot loader
+// looks just as unknown, and putting Windows' MBR back would leave the
+// disk unbootable.
+func TestForeignBootCodeWithoutAnAttackIsOnlyReported(t *testing.T) {
+	d := &memDisks{data: map[string][]byte{"disk0": windowsMBR()}}
+	g, out := newGuard(t, d, "stop")
+	g.RecentAttack = func() bool { return false }
+	g.Check()
+	copy(d.data["disk0"], bytes.Repeat([]byte{0xCC}, 446))
+	g.Check()
+	if d.writes != 0 || len(out.got) != 1 || !strings.Contains(out.got[0], "action=changed") ||
+		!strings.Contains(out.got[0], "suspicious=true") {
+		t.Fatalf("writes %d lines %q", d.writes, out.got)
+	}
+	// a wiped partition table is restored with or without one
+	for i := 446; i < 512; i++ {
+		d.data["disk0"][i] = 0
+	}
+	g.Check()
+	if d.writes != 1 {
+		t.Fatalf("wiped table not restored: writes %d", d.writes)
+	}
+}
+
+func TestEncryptionLoadersAreKnown(t *testing.T) {
+	for _, m := range []string{"VeraCrypt Boot Loader", "TrueCrypt Boot Loader", "DiskCryptor", "BOOTMGR is missing", "NTLDR"} {
+		b := make([]byte, 512)
+		copy(b[40:], m)
+		b[510], b[511] = 0x55, 0xAA
+		if !knownBootCode(b) {
+			t.Errorf("%q not known", m)
+		}
 	}
 }

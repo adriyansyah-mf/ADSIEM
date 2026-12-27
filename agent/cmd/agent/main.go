@@ -602,8 +602,16 @@ func run(configPath string, stop <-chan struct{}) {
 		}
 	}
 	if !cfg.Ransomware.Disabled {
+		// the last confirmed ransomware detection: the boot record guard writes
+		// over unknown boot code only around one
+		var lastRansom atomic.Int64
 		opts := ransomguard.Options{
-			Push:          func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+			Push: func(logType, line string) {
+				if strings.Contains(line, "confirmed=true") {
+					lastRansom.Store(time.Now().UnixNano())
+				}
+				buf.Push(tailer.Encode(logType, line))
+			},
 			CanaryDirs:    cfg.Ransomware.CanaryDirs,
 			CanaryNames:   cfg.Ransomware.CanaryNames,
 			CanaryVisible: cfg.Ransomware.CanaryVisible,
@@ -642,7 +650,11 @@ func run(configPath string, stop <-chan struct{}) {
 		// the forced reboot reads it.
 		boot := &bootguard.Guard{Disks: bootguard.Physical{}, Dir: filepath.Join(task.StateDir(cfg), "bootguard"),
 			Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
-			Mode: func() string { return polStore.Current().Settings.RansomwareMode }}
+			Mode: func() string { return polStore.Current().Settings.RansomwareMode },
+			RecentAttack: func() bool {
+				t := lastRansom.Load()
+				return t != 0 && time.Since(time.Unix(0, t)) < 30*time.Minute
+			}}
 		go func() {
 			t := time.NewTicker(10 * time.Second)
 			defer t.Stop()

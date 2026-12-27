@@ -57,6 +57,11 @@ type Guard struct {
 	Dir   string // baselines: <Dir>/<disk>.bin
 	Push  func(logType, line string)
 	Mode  func() string // the group policy's ransomware_mode: off, report, stop
+	// RecentAttack reports a confirmed ransomware detection on this host in
+	// the last half hour: only then is unknown boot code written over (a
+	// disk encryption product's pre-boot loader is unknown too). Wiped
+	// partition tables and signatures are restored regardless. nil: never.
+	RecentAttack func() bool
 
 	mu       sync.Mutex
 	reported map[string]string // disk -> hash of the change last reported
@@ -82,6 +87,9 @@ func (g *Guard) push(format string, args ...any) {
 var markers = [][]byte{
 	[]byte("Invalid partition table"), []byte("Error loading operating system"), []byte("Missing operating system"),
 	[]byte("GRUB"), []byte("Geom"), []byte("SYSLINUX"), []byte("ISOLINUX"), []byte("LILO"),
+	[]byte("BOOTMGR"), []byte("NTLDR"),
+	// full-disk encryption pre-boot loaders
+	[]byte("VeraCrypt"), []byte("TrueCrypt"), []byte("DiskCryptor"), []byte("PGPGUARD"), []byte("SafeGuard"),
 }
 
 // knownBootCode: sector 0's boot code is a known loader's, or empty on a GPT
@@ -114,6 +122,8 @@ func changedRegions(old, cur []byte) []string {
 	return out
 }
 
+const whyForeign = "boot code of no known boot loader"
+
 // suspicious says why a change looks like a wiper or boot-sector
 // ransomware ("" when it does not).
 func suspicious(old, cur []byte, regions []string) string {
@@ -132,7 +142,7 @@ func suspicious(old, cur []byte, regions []string) string {
 		bytes.Count(old[446:510], []byte{0}) != 64:
 		return "partition table wiped"
 	case has("boot_code") && !knownBootCode(cur):
-		return "boot code of no known boot loader"
+		return whyForeign
 	}
 	return ""
 }
@@ -180,7 +190,9 @@ func (g *Guard) check(disk, mode string) {
 	why := suspicious(old, cur, regions)
 	sum := short(cur)
 	sector0Changed := regions[0] != "gpt"
-	if why != "" && sector0Changed && mode == "stop" {
+	wiped := why != "" && why != whyForeign
+	attack := g.RecentAttack != nil && g.RecentAttack()
+	if why != "" && sector0Changed && mode == "stop" && (wiped || attack) {
 		if err := g.Disks.Write(disk, old[:restoreSize]); err != nil {
 			g.push("action=failed disk=%s regions=%s suspicious=true why=%q sha256=%s previous=%s error=%q",
 				disk, strings.Join(regions, ","), why, sum, short(old), err.Error())
