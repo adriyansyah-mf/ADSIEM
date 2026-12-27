@@ -1060,6 +1060,8 @@ func run(configPath string, stop <-chan struct{}) {
 		// in the group, they are quarantined in ml_action block
 		rep := &reputation.Client{Post: c.PostContext}
 		ml.Prevalence = func(sha string) (int, bool) { return rep.Hosts(flowCtx, sha) }
+		// starts there are not hashed, so there are no sightings to count
+		ml.Sighted = func(path string) bool { return !yarascan.SystemProgram(path) }
 		mlFiles = ml.Check
 	}
 

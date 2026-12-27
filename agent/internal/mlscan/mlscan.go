@@ -315,6 +315,11 @@ type Checker struct {
 	// Prevalence, when set, says on how many hosts of the group the hash
 	// ran (internal/reputation; ok false: unknown), which Rare folds in.
 	Prevalence func(sha string) (hosts int, ok bool)
+	// Sighted, when set, says whether a program at path has its starts
+	// reported (program_seen). Elsewhere (Program Files, the system folders)
+	// the server counts 0 hosts for every file, which says nothing, so the
+	// fleet is not asked.
+	Sighted func(path string) bool
 
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -347,7 +352,7 @@ func (c *Checker) Check(path, sha string, data []byte, trigger string) bool {
 		// asked only for what Rare could change: an unsigned file over the
 		// malicious threshold but under the quarantine bar
 		if c.Prevalence != nil && v.Kind == "pe" && v.Level == "malicious" && !v.Certain &&
-			trust.Status == filetrust.StatusUnsigned {
+			trust.Status == filetrust.StatusUnsigned && (c.Sighted == nil || c.Sighted(path)) {
 			hosts, ok := c.Prevalence(sha)
 			v = Rare(v, trust, hosts, ok)
 		}

@@ -86,3 +86,31 @@ func TestCheckerAsksTheFleet(t *testing.T) {
 		t.Fatalf("a signed file must not be asked about: asked=%d", asked)
 	}
 }
+
+// Programs in folders whose starts are not hashed (Program Files, the
+// system folders) never have sightings: 0 hosts there means unknown, and
+// the fleet is not asked.
+func TestCheckerDoesNotAskForUnsightedPaths(t *testing.T) {
+	pe := readPE(t)
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	fmt.Fprintf(w, `{"format":1,"dim":%d,"trees":[{"root":-1,"v":[4]}],"thresholds":{"fpr_1pct":0.5,"fpr_0_1pct":0.9,"fpr_0_01pct":0.99}}`, mlscore.Dim)
+	w.Close()
+	model, err := mlscore.LoadModel(gz.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	var p pushed
+	var q []string
+	ch := &Checker{Model: model, Push: p.push,
+		Quarantine: func(path string) error { q = append(q, path); return nil },
+		Mode:       func(string, string) string { return ModeBlock },
+		Trust:      func(string, string, []byte) filetrust.Info { return filetrust.Info{PE: true, Status: filetrust.StatusUnsigned} },
+		Prevalence: func(string) (int, bool) { asked++; return 0, true },
+		Sighted:    func(path string) bool { return !strings.HasPrefix(path, `C:\Program Files\`) }}
+	ch.Check(`C:\Program Files\InHouse\tool.exe`, "t1", pe, "")
+	if asked != 0 || len(q) != 0 || !strings.Contains(p.lines[0], "action=detected") {
+		t.Fatalf("asked=%d q=%q lines=%q", asked, q, p.lines)
+	}
+}
