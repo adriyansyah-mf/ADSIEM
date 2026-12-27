@@ -99,6 +99,31 @@ static BOOL finish(HANDLE h, OVERLAPPED *ov, BOOL started, DWORD *done, DWORD de
     return GetOverlappedResult(h, ov, done, FALSE);
 }
 
+/* trusted_server: the pipe belongs to SYSTEM or Administrators (the agent
+ * service), or to this process's own user. Anyone else who took the name
+ * while the agent was down would receive every script of this process and
+ * decide what may run; a process's own user can already patch its AMSI. The
+ * agent's DACL grants clients READ_CONTROL, so the owner can be read. */
+static int trusted_server(HANDLE pipe) {
+    unsigned char sdbuf[512], tokbuf[256];
+    PSECURITY_DESCRIPTOR sd = (PSECURITY_DESCRIPTOR)sdbuf;
+    PSID owner = NULL;
+    BOOL defaulted = FALSE;
+    DWORD need = 0;
+    HANDLE tok;
+    int ok = 0;
+
+    if (!GetKernelObjectSecurity(pipe, OWNER_SECURITY_INFORMATION, sd, sizeof(sdbuf), &need)) return 0;
+    if (!GetSecurityDescriptorOwner(sd, &owner, &defaulted) || !owner || !IsValidSid(owner)) return 0;
+    if (IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid)) return 1;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+        if (GetTokenInformation(tok, TokenUser, tokbuf, sizeof(tokbuf), &need))
+            ok = EqualSid(owner, ((TOKEN_USER *)tokbuf)->User.Sid) != 0;
+        CloseHandle(tok);
+    }
+    return ok;
+}
+
 /* sends the request; returns 1 when the agent answered "detected" */
 static int ask_agent(const unsigned char *req, DWORD len) {
     HANDLE h, ev;
@@ -115,6 +140,10 @@ static int ask_agent(const unsigned char *req, DWORD len) {
         h = CreateFileW(SIEM_PIPE, SIEM_ACCESS, 0, NULL, OPEN_EXISTING,
                         FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
+    if (!trusted_server(h)) {
+        CloseHandle(h);
+        return 0;
+    }
     SetNamedPipeHandleState(h, &mode, NULL, NULL);
     ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!ev) {

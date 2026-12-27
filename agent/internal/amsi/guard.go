@@ -46,6 +46,10 @@ type Guard struct {
 	running   bool
 	installed bool   // registered by this agent run
 	reported  string // the last failure line, sent once
+	// squatted: the last server found its name taken. The registration is
+	// removed then, and comes back only on a check that finds the next
+	// server still running.
+	squatted bool
 }
 
 func kv(s string) string {
@@ -102,8 +106,9 @@ func (g *Guard) Apply(ctx context.Context, mode string) {
 	if !g.running {
 		sctx, cancel := context.WithCancel(ctx)
 		g.cancel, g.running = cancel, true
+		serve := g.Serve
 		go func() {
-			err := g.Serve(sctx)
+			err := serve(sctx)
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			if sctx.Err() == nil {
@@ -113,15 +118,27 @@ func (g *Guard) Apply(ctx context.Context, mode string) {
 					slog.Warn("amsi: provider pipe stopped", "err", err)
 					g.once(fmt.Sprintf("action=failed mode=on error=%s", kv(err.Error())))
 				}
+				if errors.Is(err, ErrSquatted) {
+					// whoever holds the name would get every script
+					g.squatted = true
+					if removed, uerr := g.Inst.Uninstall(); uerr == nil && removed {
+						g.push("action=unregistered why=\"another process holds the pipe name\"")
+					}
+					g.installed = false
+				}
 			}
 			cancel()
 		}()
+		if g.squatted {
+			return // register on the next check, if this server is still up
+		}
 	}
 	changed, err := g.Inst.Install()
 	if err != nil {
 		g.once(fmt.Sprintf("action=failed mode=on error=%s", kv(err.Error())))
 		return
 	}
+	g.squatted = false
 	if changed {
 		g.reported = ""
 		if g.installed {

@@ -19,5 +19,5 @@ if [ -z "$CC" ]; then
 fi
 "$CC" -O2 -Wall -Wextra -Werror -shared -s -static-libgcc \
   -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va \
-  -o siem_amsi.dll siem_amsi.c siem_amsi.def -lole32
+  -o siem_amsi.dll siem_amsi.c siem_amsi.def -lole32 -ladvapi32
 echo "built $(pwd)/siem_amsi.dll"

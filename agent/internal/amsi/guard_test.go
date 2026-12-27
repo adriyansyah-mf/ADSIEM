@@ -10,13 +10,22 @@ import (
 )
 
 type fakeInst struct {
+	mu        sync.Mutex
 	installed bool
 	missing   bool // someone deleted the registration
 	err       error
 	installs  int
 }
 
+func (f *fakeInst) isInstalled() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.installed
+}
+
 func (f *fakeInst) Install() (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return false, f.err
 	}
@@ -27,6 +36,8 @@ func (f *fakeInst) Install() (bool, error) {
 }
 
 func (f *fakeInst) Uninstall() (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	was := f.installed
 	f.installed = false
 	return was, nil
@@ -69,7 +80,7 @@ func TestGuardRegistersServesAndRemoves(t *testing.T) {
 	ctx := context.Background()
 	g.Apply(ctx, "on")
 	<-serving
-	if !inst.installed || len(out.snapshot()) != 1 || !strings.Contains(out.snapshot()[0], "event=amsi_provider action=registered") {
+	if !inst.isInstalled() || len(out.snapshot()) != 1 || !strings.Contains(out.snapshot()[0], "event=amsi_provider action=registered") {
 		t.Fatalf("on: %q", out.take())
 	}
 	out.take()
@@ -84,7 +95,7 @@ func TestGuardRegistersServesAndRemoves(t *testing.T) {
 		t.Fatalf("tamper: %q", l)
 	}
 	g.Apply(ctx, "off")
-	if l := out.take(); inst.installed || len(l) != 1 || !strings.Contains(l[0], "action=unregistered") || g.serving() {
+	if l := out.take(); inst.isInstalled() || len(l) != 1 || !strings.Contains(l[0], "action=unregistered") || g.serving() {
 		t.Fatalf("off: %q", l)
 	}
 	g.Apply(ctx, "off")
@@ -119,6 +130,10 @@ func TestGuardReportsSquattingAndRetries(t *testing.T) {
 	if g.serving() {
 		t.Fatal("a server that failed is not serving")
 	}
+	// whoever holds the name would get every script: the provider is removed
+	if inst.isInstalled() {
+		t.Fatal("the provider stays registered while the pipe is squatted")
+	}
 	out.take()
 	g.Apply(context.Background(), "on") // the next check starts it again
 	time.Sleep(50 * time.Millisecond)
@@ -128,6 +143,24 @@ func TestGuardReportsSquattingAndRetries(t *testing.T) {
 	if n < 2 {
 		t.Fatalf("serve calls = %d", n)
 	}
+	if inst.isInstalled() {
+		t.Fatal("registered again while the pipe is still squatted")
+	}
+	// the squatter is gone: the server starts, and the registration comes
+	// back on the check after it has kept running
+	g.mu.Lock()
+	g.Serve = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+	g.mu.Unlock()
+	g.Apply(context.Background(), "on")
+	if inst.isInstalled() {
+		t.Fatal("registered before the server proved it holds the name")
+	}
+	time.Sleep(20 * time.Millisecond)
+	g.Apply(context.Background(), "on")
+	if !inst.isInstalled() {
+		t.Fatal("not registered once the server runs")
+	}
+	g.Apply(context.Background(), "off")
 }
 
 func TestGuardWithoutTheDLL(t *testing.T) {
@@ -136,7 +169,7 @@ func TestGuardWithoutTheDLL(t *testing.T) {
 	g := &Guard{Inst: inst, Push: out.push, Serve: func(context.Context) error { return nil }}
 	g.Apply(context.Background(), "on")
 	g.Apply(context.Background(), "on")
-	if l := out.take(); inst.installed || len(l) != 1 || !strings.Contains(l[0], "action=unavailable") {
+	if l := out.take(); inst.isInstalled() || len(l) != 1 || !strings.Contains(l[0], "action=unavailable") {
 		t.Fatalf("lines: %q", l)
 	}
 }

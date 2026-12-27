@@ -236,3 +236,69 @@ func TestProviderDLLFailsOpenOnASlowAgent(t *testing.T) {
 		t.Fatalf("timed out after %v, want about 2 s", d)
 	}
 }
+
+// A pipe on the agent's name owned by someone else (here LocalService, set
+// with SeRestorePrivilege, so the test needs elevation) gets no script: the
+// DLL hangs up before writing and fails open.
+func TestProviderDLLIgnoresAForeignPipeOwner(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("needs elevation (SeRestorePrivilege sets a foreign owner)")
+	}
+	prov := loadProvider(t)
+	if err := enablePrivilege("SeRestorePrivilege"); err != nil {
+		t.Skip(err)
+	}
+	sd, err := windows.SecurityDescriptorFromString("O:LSD:(A;;GA;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	name, _ := windows.UTF16PtrFromString(PipeName)
+	h, err := windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
+		windows.PIPE_TYPE_MESSAGE|windows.PIPE_READMODE_MESSAGE|windows.PIPE_WAIT, 1, 4096, 4096, 0, sa)
+	if err != nil {
+		t.Skipf("pipe with a foreign owner: %v (the agent's pipe may be running)", err)
+	}
+	defer windows.CloseHandle(h)
+	connected := make(chan []byte, 1)
+	go func() {
+		windows.ConnectNamedPipe(h, nil)
+		buf := make([]byte, 64)
+		var n uint32
+		windows.ReadFile(h, buf, &n, nil)
+		connected <- buf[:n]
+	}()
+	if r := scan(prov, &fakeStream{app: z16("PowerShell"), content: enc16("Invoke-Mimikatz")}); r != 1 {
+		t.Fatalf("result = %d, want not detected (fail open)", r)
+	}
+	select {
+	case b := <-connected:
+		if len(b) != 0 {
+			t.Fatalf("the foreign server received %d bytes", len(b))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the DLL never connected")
+	}
+}
+
+func enablePrivilege(name string) error {
+	var luid windows.LUID
+	n, _ := windows.UTF16PtrFromString(name)
+	if err := windows.LookupPrivilegeValue(nil, n, &luid); err != nil {
+		return err
+	}
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
+		return err
+	}
+	defer tok.Close()
+	tp := windows.Tokenprivileges{PrivilegeCount: 1}
+	tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
+	if err := windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil); err != nil {
+		return err
+	}
+	if windows.GetLastError() == windows.ERROR_NOT_ALL_ASSIGNED {
+		return windows.ERROR_NOT_ALL_ASSIGNED
+	}
+	return nil
+}
