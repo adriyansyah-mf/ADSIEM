@@ -3,7 +3,6 @@ package ransomguard
 import (
 	"errors"
 	"net"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -42,6 +41,15 @@ func bareUser(u string) string {
 	return strings.ToLower(strings.TrimSpace(u))
 }
 
+// winDir is the folder of a Windows path on any OS (filepath.Dir splits only the
+// separators of the OS the agent runs on).
+func winDir(p string) string {
+	if i := strings.LastIndexAny(p, `\/`); i >= 0 {
+		return p[:i]
+	}
+	return "."
+}
+
 func clientName(c string) string { return strings.TrimLeft(c, `\`) }
 
 // stopRemote finds the SMB users writing the damaged paths (the files, or
@@ -58,7 +66,7 @@ func stopRemote(api smbAPI, block func(ip string) error, paths []string) (string
 			continue
 		}
 		want[strings.ToLower(p)] = true
-		dirs[strings.ToLower(filepath.Dir(p))] = true
+		dirs[strings.ToLower(winDir(p))] = true
 	}
 	users := map[string]bool{}
 	for _, f := range files {
@@ -68,7 +76,7 @@ func stopRemote(api smbAPI, block func(ip string) error, paths []string) (string
 	}
 	if len(users) == 0 { // the damaged file is closed: who works in that folder now
 		for _, f := range files {
-			if dirs[strings.ToLower(filepath.Dir(f.Path))] {
+			if dirs[strings.ToLower(winDir(f.Path))] {
 				users[bareUser(f.User)] = true
 			}
 		}

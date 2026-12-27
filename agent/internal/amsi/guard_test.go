@@ -46,6 +46,12 @@ func (r *rec) push(lt, line string) {
 	r.mu.Unlock()
 }
 
+func (r *rec) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.l...)
+}
+
 func (r *rec) take() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -63,7 +69,7 @@ func TestGuardRegistersServesAndRemoves(t *testing.T) {
 	ctx := context.Background()
 	g.Apply(ctx, "on")
 	<-serving
-	if !inst.installed || len(out.l) != 1 || !strings.Contains(out.l[0], "event=amsi_provider action=registered") {
+	if !inst.installed || len(out.snapshot()) != 1 || !strings.Contains(out.snapshot()[0], "event=amsi_provider action=registered") {
 		t.Fatalf("on: %q", out.take())
 	}
 	out.take()
@@ -101,7 +107,7 @@ func TestGuardReportsSquattingAndRetries(t *testing.T) {
 	g.Apply(context.Background(), "on")
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		l := strings.Join(out.l, "\n")
+		l := strings.Join(out.snapshot(), "\n")
 		if strings.Contains(l, "action=failed") && strings.Contains(l, "pipe name is held") {
 			break
 		}
