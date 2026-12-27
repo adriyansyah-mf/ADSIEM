@@ -1,0 +1,18 @@
+title: "IOA: Office app started a script host or system tool"
+id: rule-ioa-office-child-launcher
+description: >-
+  An Office application started mshta, wscript, regsvr32, rundll32, certutil, msbuild or another system tool as its own child: a macro or exploit running its next stage (ASR: Block all Office applications from creating child processes). cmd and PowerShell are judged by the internet and download chains instead. Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_office_child_launcher
+  condition: selection
+level: high
+tags:
+  - attack.execution
+  - attack.t1204.002

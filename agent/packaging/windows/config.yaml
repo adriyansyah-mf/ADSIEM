@@ -44,6 +44,10 @@ logs:
   # process start, only CodeIntegrity 3077 (3076 in audit mode)
   - path: eventlog:Microsoft-Windows-CodeIntegrity/Operational
     type: windows_codeintegrity
+  # WMI permanent event subscriptions (5861): persistence that survives
+  # reboots without a file in any autostart location
+  - path: eventlog:Microsoft-Windows-WMI-Activity/Operational
+    type: windows_wmi_activity
 
 # AI investigations can ask to run commands on this host once an analyst
 # approves them on the server (Settings → ai_command_execution). To refuse

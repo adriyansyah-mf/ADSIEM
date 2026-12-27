@@ -1,0 +1,18 @@
+title: "IOA: Web server wrote a server-side script (web shell)"
+id: rule-ioa-webserver-writes-script
+description: >-
+  A web server process (IIS w3wp, Apache, nginx, PHP-FPM, Tomcat) wrote an .aspx, .php, .jsp or similar file outside update and cache folders: an upload or exploit planting a web shell (ASR: Block Webshell creation for Servers). Content management systems installing plugins can do this: check the path. Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_webserver_writes_script
+  condition: selection
+level: medium
+tags:
+  - attack.persistence
+  - attack.t1505.003

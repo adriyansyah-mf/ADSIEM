@@ -1,0 +1,25 @@
+title: WMI Permanent Event Subscription Registered
+id: rule-win-wmi-permanent-subscription
+description: >-
+  A WMI event filter was bound to a consumer (WMI-Activity 5861): from now on
+  Windows runs the consumer (a command line, a script) whenever the filter
+  fires, at boot, at logon or on a timer, with no file in any autostart
+  location. A favourite persistence of fileless malware and APT tooling
+  (ASR: Block persistence through WMI event subscription). wmi.consumer and
+  wmi.possible_cause hold what it runs. Windows' own SCM Event Log Consumer
+  is left out.
+logsource:
+  product: windows
+  service: wmi_activity
+detection:
+  selection:
+    EventID: 5861
+  builtin:
+    wmi.consumer|contains:
+      - 'SCM Event Log Consumer'
+      - 'BVTConsumer'
+  condition: selection and not builtin
+level: high
+tags:
+  - attack.persistence
+  - attack.t1546.003

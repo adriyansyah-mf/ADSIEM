@@ -1,0 +1,18 @@
+title: "IOA: A copy of a Windows tool ran from a user folder and acted"
+id: rule-ioa-copied-system-tool
+description: >-
+  A program named like a Windows tool (certutil, rundll32, powershell, whoami ...) ran from a user-writable folder, then started a program, reached the internet or wrote a program: a copied or renamed system tool used to slip past rules written for the real path (ASR: Block use of copied or impersonated system tools). Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_copied_system_tool
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1036.003

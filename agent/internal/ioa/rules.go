@@ -425,8 +425,126 @@ func Rules() []*Rule {
 				}},
 			},
 		},
+		// ─── attack surface reduction (Defender ASR rules, as chains) ───
+		{
+			ID: "ioa_reader_child", Title: "PDF reader started a script host or system tool",
+			Severity: "high", Tactic: "execution", Technique: "T1203", OS: "windows", Window: 5 * time.Minute,
+			Steps: []Step{
+				{Name: "pdf reader", Kinds: KindProc, Match: func(ev *Event, _ *proc) bool { return in(pdfReaders, ev.Image) }},
+				{Name: "child launcher", Kinds: KindProc, Match: func(ev *Event, p *proc) bool {
+					return in(pdfReaders, parentImage(ev, p)) && in(winLaunchers, ev.Image)
+				}},
+			},
+		},
+		{
+			ID: "ioa_office_child_launcher", Title: "Office app started a script host or system tool",
+			Severity: "high", Tactic: "execution", Technique: "T1204.002", OS: "windows", Window: 5 * time.Minute,
+			Steps: []Step{
+				officeAnchor,
+				{Name: "child launcher", Kinds: KindProc, Match: func(ev *Event, p *proc) bool {
+					return in(officeApps, parentImage(ev, p)) && in(winLaunchers, ev.Image) && !in(officeChildOK, ev.Image)
+				}},
+			},
+		},
+		{
+			ID: "ioa_office_writes_program", Title: "Office app wrote a program into a user folder",
+			Severity: "medium", Tactic: "execution", Technique: "T1204.002", OS: "windows", Window: 10 * time.Minute,
+			Steps: []Step{
+				officeAnchor,
+				{Name: "wrote a program", Kinds: KindFile, Match: func(ev *Event, _ *proc) bool {
+					return in(officeApps, ev.Image) && execFile(ev.Path) && userWritable(ev.Path)
+				}},
+			},
+		},
+		{
+			ID: "ioa_office_injection", Title: "Office app opened another process to inject code",
+			Severity: "high", Tactic: "defense-evasion", Technique: "T1055", OS: "windows", Window: 30 * time.Minute,
+			Steps: []Step{
+				officeAnchor,
+				{Name: "injection", Kinds: KindThread | KindAccess, Match: func(ev *Event, _ *proc) bool {
+					if !in(officeApps, ev.Image) || ev.TargetImage == "" || in(officeApps, ev.TargetImage) {
+						return false
+					}
+					if ev.Kind == KindThread {
+						return true
+					}
+					return ev.Access&(procVMWrite|procCreateThread) == procVMWrite|procCreateThread
+				}},
+			},
+		},
+		{
+			ID: "ioa_wmi_child", Title: "WMI started a shell or system tool (remote execution)",
+			Severity: "medium", Tactic: "execution", Technique: "T1047", OS: "windows", Window: 5 * time.Minute,
+			Steps: []Step{
+				{Name: "wmi provider host", Kinds: KindProc, Match: func(ev *Event, _ *proc) bool { return baseName(ev.Image) == "wmiprvse.exe" }},
+				{Name: "child launcher", Kinds: KindProc, Match: func(ev *Event, p *proc) bool {
+					return baseName(parentImage(ev, p)) == "wmiprvse.exe" && in(winLaunchers, ev.Image)
+				}},
+			},
+		},
+		{
+			ID: "ioa_psexec_child", Title: "PsExec-style service started a program",
+			Severity: "medium", Tactic: "execution", Technique: "T1569.002", OS: "windows", Window: 5 * time.Minute,
+			Steps: []Step{
+				{Name: "remote exec service", Kinds: KindProc, Match: func(ev *Event, _ *proc) bool { return in(remoteExecServices, ev.Image) }},
+				{Name: "started", Kinds: KindProc, Match: func(ev *Event, p *proc) bool {
+					return in(remoteExecServices, parentImage(ev, p)) && baseName(ev.Image) != "conhost.exe"
+				}},
+			},
+		},
+		{
+			ID: "ioa_copied_system_tool", Title: "A copy of a Windows tool ran from a user folder and acted",
+			Severity: "high", Tactic: "defense-evasion", Technique: "T1036.003", OS: "windows", Window: 10 * time.Minute,
+			Steps: []Step{
+				{Name: "copied tool", Kinds: KindProc, Match: func(ev *Event, _ *proc) bool {
+					return userWritable(ev.Image) && (in(winLaunchers, ev.Image) || in(reconTools, ev.Image))
+				}},
+				{Name: "started, connected or wrote a program", Kinds: KindProc | KindNet | KindFile, Match: func(ev *Event, _ *proc) bool {
+					switch ev.Kind {
+					case KindNet:
+						return ev.Public
+					case KindFile:
+						return execFile(ev.Path)
+					}
+					return baseName(ev.Image) != "conhost.exe"
+				}},
+			},
+		},
+		{
+			ID: "ioa_webserver_writes_script", Title: "Web server wrote a server-side script (web shell)",
+			Severity: "medium", Tactic: "persistence", Technique: "T1505.003", Window: 30 * time.Minute,
+			Steps: []Step{
+				{Name: "web server", Kinds: KindProc, Match: func(ev *Event, _ *proc) bool { return in(webServers, ev.Image) }},
+				{Name: "wrote a script", Kinds: KindFile, Match: func(ev *Event, _ *proc) bool {
+					l := strings.ToLower(strings.ReplaceAll(ev.Path, `\`, "/"))
+					if hasAny(l, "/wp-content/upgrade/", "/wp-content/plugins/", "/wp-content/themes/", "/cache/",
+						"/temporary asp.net files/", "/vendor/", "/node_modules/") {
+						return false // updates and caches
+					}
+					for _, x := range serverScriptExts {
+						if strings.HasSuffix(l, x) {
+							return true
+						}
+					}
+					return false
+				}},
+			},
+		},
 	}
 }
+
+var (
+	pdfReaders = set("acrord32.exe", "acrobat.exe", "foxitpdfreader.exe", "foxitreader.exe", "foxitphantompdf.exe",
+		"foxitpdfeditor.exe", "sumatrapdf.exe", "pdfxedit.exe")
+	// Office children left to other chains: cmd (macros shell out with it every
+	// day), installers, and PowerShell, whose Office-started runs
+	// ioa_office_child_internet and ioa_powershell_download_child judge by what
+	// they do
+	officeChildOK      = set("cmd.exe", "msiexec.exe", "schtasks.exe", "curl.exe", "powershell.exe", "pwsh.exe")
+	remoteExecServices = set("psexesvc.exe", "paexec.exe", "remcomsvc.exe", "csexecsvc.exe", "xcmdsvc.exe")
+	serverScriptExts   = []string{".aspx", ".ashx", ".asmx", ".asp", ".cshtml", ".php", ".phtml", ".php5", ".php7",
+		".jsp", ".jspx", ".cfm"}
+)
 
 // ─── the detection line ──────────────────────────────────────────────
 

@@ -1,0 +1,18 @@
+title: "IOA: WMI started a shell or system tool (remote execution)"
+id: rule-ioa-wmi-child
+description: >-
+  The WMI provider host (WmiPrvSE.exe) started cmd, PowerShell or another system tool: how wmiexec, Impacket and many worms run commands remotely (ASR: Block process creations originating from PSExec and WMI commands). Configuration management tools do this too: check the command line. Reported by the agent's IOA engine (ioa.chain lists each step); in IOA
+  block mode a high chain's processes are stopped. One of the chains that
+  cover Microsoft Defender's attack surface reduction rules.
+logsource:
+  product: ioa
+  service: detection
+detection:
+  selection:
+    event.action: ioa
+    ioa.rule: ioa_wmi_child
+  condition: selection
+level: medium
+tags:
+  - attack.execution
+  - attack.t1047

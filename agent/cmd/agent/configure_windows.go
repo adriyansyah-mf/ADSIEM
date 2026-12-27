@@ -22,6 +22,9 @@ func defaultLogSources() []config.LogSource {
 		// App Control (WDAC) blocks: a program refused before it runs leaves no
 		// process start, only CodeIntegrity 3077 (3076 in audit mode)
 		{Path: "eventlog:Microsoft-Windows-CodeIntegrity/Operational", Type: "windows_codeintegrity", Enabled: true},
+		// WMI permanent event subscriptions (5861): persistence that survives
+		// reboots without a file in any autostart location
+		{Path: "eventlog:Microsoft-Windows-WMI-Activity/Operational", Type: "windows_wmi_activity", Enabled: true},
 	}
 }
 

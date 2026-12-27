@@ -45,3 +45,29 @@ rule ADSIEM_Script_Reverse_Shell_OneLiner
     condition:
         filesize < 1MB and ($b or $n or $s or $pl or ($p1 and ($p2 or $p3)))
 }
+
+rule ADSIEM_VBA_Win32_Shellcode_Loader
+{
+    meta:
+        description = "Office macro declaring Win32 memory APIs to run shellcode inside the Office process: an allocation, a copy and a thread or callback, as the Cobalt Strike and Metasploit macro templates do (Defender ASR: Block Win32 API calls from Office macros)"
+        severity = "high"
+        mitre = "T1059.005"
+    strings:
+        $declare = /Declare\s+(PtrSafe\s+)?(Function|Sub)/ nocase
+        $lib = /Lib\s+"kernel32(\.dll)?"/ nocase
+        $alloc1 = "VirtualAlloc" nocase
+        $alloc2 = "VirtualProtect" nocase
+        $alloc3 = "NtAllocateVirtualMemory" nocase
+        $copy1 = "RtlMoveMemory" nocase
+        $copy2 = "RtlCopyMemory" nocase
+        $copy3 = "WriteProcessMemory" nocase
+        $run1 = "CreateThread" nocase
+        $run2 = "CreateRemoteThread" nocase
+        $run3 = "QueueUserAPC" nocase
+        $run4 = "EnumSystemCodePages" nocase
+        $run5 = "EnumWindows" nocase
+        $run6 = "CallWindowProc" nocase
+        $run7 = "EnumDateFormats" nocase
+    condition:
+        filesize < 4MB and $declare and $lib and any of ($alloc*) and any of ($copy*) and any of ($run*)
+}

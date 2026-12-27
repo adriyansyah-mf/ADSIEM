@@ -42,10 +42,46 @@ folder) are reported only, in block mode too.
 | `ioa_dev_project_dropper` | node / npm / python / bun / deno runs a project → writes a script or program into a hidden home folder (`~/.n2/`) or temp → it runs (as a program or the interpreter's argument) | both | high |
 | `ioa_dev_odd_port` | project interpreter → public address on a port projects rarely use (not web, git, DNS, common databases) | both | medium |
 | `ioa_dev_credential_read` | project interpreter or user-folder program → opens a credential store it does not own | both | high |
+| `ioa_reader_child` | PDF reader (Acrobat, Foxit, SumatraPDF) → its own child is a script host / LOLBin | Windows | high |
+| `ioa_office_child_launcher` | Office app → its own child is mshta, wscript, regsvr32, rundll32, certutil, msbuild, … (not cmd, PowerShell, msiexec: other chains judge those) | Windows | high |
+| `ioa_office_writes_program` | Office app writes an executable or script into a user-writable folder | Windows | medium |
+| `ioa_office_injection` | Office app → write+thread access or a remote thread into another program | Windows | high |
+| `ioa_wmi_child` | WmiPrvSE.exe → its own child is a shell / LOLBin (wmiexec, Impacket) | Windows | medium |
+| `ioa_psexec_child` | PSEXESVC / PAExec / RemCom / CSExec → starts a program | Windows | medium |
+| `ioa_copied_system_tool` | a program named like a Windows tool runs from a user folder → starts a program, connects out or writes a program | Windows | high |
+| `ioa_webserver_writes_script` | web server → writes .aspx / .php / .jsp / … outside update and cache folders | both | medium |
 
 Each rule has a time window from its first step (2–30 minutes). One alert per
 rule and program pair every 15 minutes per agent. The alert's `ioa.chain`
 lists each step with the process, pid and what it did.
+
+## ASR coverage
+
+Microsoft Defender's attack surface reduction (ASR) rules and what covers each one in ADSIEM without Defender:
+
+| ASR rule | ADSIEM |
+|---|---|
+| Block abuse of exploited vulnerable signed drivers | [vulnerable drivers](vulnerable-drivers.md) (`block`) |
+| Block Adobe Reader from creating child processes | `ioa_reader_child` |
+| Block all Office applications from creating child processes | `ioa_office_child_launcher`, `ioa_office_child_internet` |
+| Block credential stealing from LSASS | [credential protection](credential-protection.md) (LSA protection), `ioa_lsass_access_from_shell` |
+| Block executable content from email client and webmail | `ioa_office_writes_program` and `ioa_office_drop_exec` (Outlook is an Office app); attachments are scanned on access |
+| Block executable files unless they meet a prevalence, age, or trusted list criterion | static ML's [fleet prevalence](static-ml.md#the-fleets-say-first-sight): unsigned, malicious, run nowhere else → quarantined in `ml_action: block` |
+| Block execution of potentially obfuscated scripts | script scanning's obfuscation heuristic (reported, medium) |
+| Block JavaScript or VBScript from launching downloaded executable content | `ioa_script_host_download_exec` |
+| Block Office applications from creating executable content | `ioa_office_writes_program` |
+| Block Office applications from injecting code into other processes | `ioa_office_injection` |
+| Block Office communication application from creating child processes | `ioa_office_child_launcher` (Outlook included) |
+| Block persistence through WMI event subscription | rule **WMI Permanent Event Subscription Registered** (WMI-Activity 5861, collected by default) |
+| Block process creations originating from PSExec and WMI commands | `ioa_wmi_child`, `ioa_psexec_child` |
+| Block rebooting machine in Safe Mode | rule **Boot Into Safe Mode Was Set** (bcdedit safeboot) |
+| Block untrusted and unsigned processes that run from USB | not covered by a program check: USB storage control (`usb_storage`, [device control](device-control.md)) blocks or write-protects the device instead |
+| Block use of copied or impersonated system tools | `ioa_copied_system_tool` |
+| Block Webshell creation for Servers | `ioa_webserver_writes_script`, `ioa_webserver_shell` |
+| Block Win32 API calls from Office macros | YARA `ADSIEM_VBA_Win32_Shellcode_Loader` on macro source (documents are unpacked), and through the [AMSI provider](amsi-provider.md) before it runs |
+| Use advanced protection against ransomware | RansomGuard and rollback |
+
+The difference that remains: ASR rules refuse before the action, and Windows enforces them in the kernel. An IOA chain sees the action after it happened. In `ioa: block` mode it stops the chain's processes, for high and critical chains only. The medium chains (`ioa_wmi_child`, `ioa_psexec_child`, `ioa_office_writes_program`, `ioa_webserver_writes_script`) report only, because administrators and content management systems do the same things.
 
 ## Developer compromise (fake job interviews)
 

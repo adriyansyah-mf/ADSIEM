@@ -72,3 +72,25 @@ func TestJudgeBlocksBeforeTheScriptRuns(t *testing.T) {
 		t.Fatal("off judges nothing")
 	}
 }
+
+// A macro declaring Win32 memory APIs to run shellcode (the Cobalt Strike /
+// Metasploit macro template shape) matches the built-in VBA rule; a macro
+// that only declares Sleep does not. Built from pieces so this file itself
+// is not a sample.
+func TestBuiltinVBAShellcodeLoaderRule(t *testing.T) {
+	s := &Scanner{Yara: builtinYara(t)}
+	decl := "Private Declare " + "PtrSafe Function "
+	k32 := ` Lib "kern` + `el32" `
+	loader := decl + "Virtual" + "Alloc" + k32 + "(ByVal a As LongPtr, ByVal b As Long, ByVal c As Long, ByVal d As Long) As LongPtr\r\n" +
+		decl + "RtlMove" + "Memory" + k32 + "(ByVal a As LongPtr, ByRef b As Any, ByVal c As Long) As LongPtr\r\n" +
+		decl + "Create" + "Thread" + k32 + "(ByVal a As Long, ByVal b As Long, ByVal c As LongPtr, d As Long, ByVal e As Long, f As Long) As LongPtr\r\n" +
+		"Sub AutoOpen()\r\n  buf = Array(232, 130, 0, 0)\r\nEnd Sub\r\n"
+	v := s.verdictOf(context.Background(), Script{Content: []byte(loader)})
+	if v.severity != "high" || !strings.Contains(strings.Join(v.names, ","), "ADSIEM_VBA_Win32_Shellcode_Loader") {
+		t.Fatalf("loader: %+v", v)
+	}
+	benign := decl + "Sleep" + k32 + "(ByVal ms As Long)\r\nSub AutoOpen()\r\n  Sleep 100\r\nEnd Sub\r\n"
+	if v := s.verdictOf(context.Background(), Script{Content: []byte(benign)}); len(v.names) != 0 {
+		t.Fatalf("benign: %+v", v)
+	}
+}
