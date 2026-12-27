@@ -51,3 +51,4 @@ The CodeIntegrity events arrive through the `Microsoft-Windows-CodeIntegrity/Ope
 - LSA protection stops user-mode dumpers. A kernel driver can still remove the protection; [vulnerable drivers](vulnerable-drivers.md) blocks the known ones.
 - Credential Guard does not protect cleartext passwords typed into a fake prompt, or tickets after they leave LsaIso.
 - The IOA rule for LSASS reads (`internal/ioa`) and `credwatch` still report attempts, whether or not they succeed.
+- Uninstalling the agent (MSI, `uninstall.ps1`, deb or rpm) restores the values it found, as `off` does. LSA protection and Credential Guard changes take effect at the next restart.

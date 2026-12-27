@@ -143,6 +143,8 @@ func main() {
 			stateDir = d
 		}
 		amsiCleanup() // the AMSI provider registration (MSI uninstall runs this)
+		// USB read-only, phones blocked, credential settings: as found
+		policyCleanup(stateDir)
 		if err := webblock.Cleanup(stateDir); err != nil || cfgErr != nil {
 			os.Exit(1)
 		}

@@ -19,6 +19,8 @@ The agent checks every 15 seconds:
 
 The policies apply to devices connected after they are set. A device already plugged in keeps the access it had until it is reconnected.
 
+Uninstalling the agent (MSI, `uninstall.ps1`, deb or rpm) puts the values back as they were before the agent set them, and removes the Linux udev rule. A value someone changed since is left alone.
+
 ## Alerts
 
 | Alert | Level | When |
