@@ -215,13 +215,46 @@ func TestForeignBootCodeWithoutAnAttackIsOnlyReported(t *testing.T) {
 		!strings.Contains(out.got[0], "suspicious=true") {
 		t.Fatalf("writes %d lines %q", d.writes, out.got)
 	}
-	// a wiped partition table is restored with or without one
+	// nor is a wiped partition table: a disk swapped or reinitialised by an
+	// admin looks the same, and the baseline would overwrite its data
 	for i := 446; i < 512; i++ {
 		d.data["disk0"][i] = 0
 	}
 	g.Check()
-	if d.writes != 1 {
-		t.Fatalf("wiped table not restored: writes %d", d.writes)
+	if d.writes != 0 {
+		t.Fatalf("wiped table restored without an attack: writes %d", d.writes)
+	}
+}
+
+// A whole disk formatted as a volume (LUKS, LVM, a filesystem) has no boot
+// signature and no partition table; it is the new normal even during an
+// attack, never written over.
+func TestVolumeHeaderOnTheWholeDiskBecomesTheBaseline(t *testing.T) {
+	headers := map[string]func(b []byte){
+		"luks":  func(b []byte) { copy(b, "LUKS\xba\xbe\x00\x02") },
+		"lvm":   func(b []byte) { copy(b[512:], "LABELONE") },
+		"ext4":  func(b []byte) { b[1024+56], b[1024+57] = 0x53, 0xEF },
+		"xfs":   func(b []byte) { copy(b, "XFSB") },
+		"ntfs":  func(b []byte) { copy(b[3:], "NTFS    ") },
+		"fat32": func(b []byte) { copy(b[82:], "FAT32   ") },
+	}
+	for name, write := range headers {
+		t.Run(name, func(t *testing.T) {
+			d := &memDisks{data: map[string][]byte{"disk0": windowsMBR()}}
+			g, out := newGuard(t, d, "stop")
+			g.Check()
+			b := make([]byte, Size)
+			write(b)
+			d.data["disk0"] = b
+			g.Check()
+			if d.writes != 0 || len(out.got) != 1 || !strings.Contains(out.got[0], "suspicious=false") {
+				t.Fatalf("writes %d lines %q", d.writes, out.got)
+			}
+			g.Check()
+			if len(out.got) != 1 {
+				t.Fatalf("the volume must be the baseline now: %q", out.got)
+			}
+		})
 	}
 }
 

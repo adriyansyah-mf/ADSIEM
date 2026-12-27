@@ -10,14 +10,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Physical are \.\PhysicalDrive0..31 (raw access needs Administrators;
+// Physical are \\.\PhysicalDrive0..31 (raw access needs Administrators;
 // sector 0 lies outside every volume, so writing it needs no volume lock).
 type Physical struct{}
 
 func (Physical) List() ([]string, error) {
 	var out []string
 	for i := 0; i < 32; i++ {
-		name := fmt.Sprintf(`\.\PhysicalDrive%d`, i)
+		name := fmt.Sprintf(`\\.\PhysicalDrive%d`, i)
 		p, _ := windows.UTF16PtrFromString(name)
 		h, err := windows.CreateFile(p, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
 		if err != nil {

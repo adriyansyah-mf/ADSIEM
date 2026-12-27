@@ -6,7 +6,8 @@
 // the sector back before the reboot reads it.
 //
 // The first look at a disk is its baseline, kept in the state directory.
-// A change is reported; with the group policy's ransomware_mode stop, a
+// A change is reported; with the group policy's ransomware_mode stop and a
+// confirmed ransomware detection on the host in the last half hour, a
 // suspicious one is reverted:
 //
 //   - boot code that carries none of the strings of a known boot loader
@@ -14,7 +15,8 @@
 //     GPT protective MBR;
 //   - a partition table or boot signature wiped.
 //
-// Anything else (a boot loader installed, a partition resized) becomes the
+// Anything else (a boot loader installed, a partition resized, the whole
+// disk formatted as a LUKS, LVM or filesystem volume) becomes the
 // new baseline after it is reported. GPT changes are reported, never
 // written back: Windows and Linux repair a damaged GPT from its backup copy
 // at the end of the disk.
@@ -58,9 +60,10 @@ type Guard struct {
 	Push  func(logType, line string)
 	Mode  func() string // the group policy's ransomware_mode: off, report, stop
 	// RecentAttack reports a confirmed ransomware detection on this host in
-	// the last half hour: only then is unknown boot code written over (a
-	// disk encryption product's pre-boot loader is unknown too). Wiped
-	// partition tables and signatures are restored regardless. nil: never.
+	// the last half hour: only then is anything written back. Unknown boot
+	// code is also a disk encryption product's pre-boot loader, and a wiped
+	// table is also a disk swapped or reinitialised by an admin (baselines
+	// are kept per device name). nil: never.
 	RecentAttack func() bool
 
 	mu       sync.Mutex
@@ -124,9 +127,35 @@ func changedRegions(old, cur []byte) []string {
 
 const whyForeign = "boot code of no known boot loader"
 
+// volumeHeader names the volume or filesystem a whole disk now starts with
+// ("" for none): an admin's cryptsetup luksFormat, pvcreate or mkfs on the
+// whole disk, which drops the partition table and the boot signature.
+func volumeHeader(b []byte) string {
+	switch {
+	case bytes.HasPrefix(b, []byte("LUKS\xba\xbe")):
+		return "luks"
+	case bytes.HasPrefix(b, []byte("XFSB")):
+		return "xfs"
+	case bytes.Equal(b[512:520], []byte("LABELONE")):
+		return "lvm"
+	case b[1024+56] == 0x53 && b[1024+57] == 0xEF:
+		return "ext"
+	case bytes.Equal(b[3:11], []byte("NTFS    ")):
+		return "ntfs"
+	case bytes.Equal(b[82:87], []byte("FAT32")), bytes.Equal(b[54:59], []byte("FAT16")), bytes.Equal(b[54:59], []byte("FAT12")):
+		return "fat"
+	case bytes.Equal(b[3:11], []byte("EXFAT   ")):
+		return "exfat"
+	}
+	return ""
+}
+
 // suspicious says why a change looks like a wiper or boot-sector
 // ransomware ("" when it does not).
 func suspicious(old, cur []byte, regions []string) string {
+	if volumeHeader(cur) != "" {
+		return ""
+	}
 	has := func(r string) bool {
 		for _, x := range regions {
 			if x == r {
@@ -190,9 +219,8 @@ func (g *Guard) check(disk, mode string) {
 	why := suspicious(old, cur, regions)
 	sum := short(cur)
 	sector0Changed := regions[0] != "gpt"
-	wiped := why != "" && why != whyForeign
 	attack := g.RecentAttack != nil && g.RecentAttack()
-	if why != "" && sector0Changed && mode == "stop" && (wiped || attack) {
+	if why != "" && sector0Changed && mode == "stop" && attack {
 		if err := g.Disks.Write(disk, old[:restoreSize]); err != nil {
 			g.push("action=failed disk=%s regions=%s suspicious=true why=%q sha256=%s previous=%s error=%q",
 				disk, strings.Join(regions, ","), why, sum, short(old), err.Error())

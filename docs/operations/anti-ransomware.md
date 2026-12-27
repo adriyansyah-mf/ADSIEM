@@ -191,12 +191,13 @@ On Linux, a Samba server's writes come from `smbd`, which the guard handles like
 
 ## Boot records (MBR and GPT)
 
-Disk wipers and boot-sector ransomware (Petya, NotPetya, WhisperGate, HermeticWiper) overwrite the start of the disk and force a reboot. The agent reads the first 32 KiB of every physical disk every 10 seconds (`agent/internal/bootguard`; `\.\PhysicalDriveN` on Windows, `/dev/sd*`, `nvme*`, `vd*` on Linux). It compares them with a baseline kept in `<state>/bootguard/`.
+Disk wipers and boot-sector ransomware (Petya, NotPetya, WhisperGate, HermeticWiper) overwrite the start of the disk and force a reboot. The agent reads the first 32 KiB of every physical disk every 10 seconds (`agent/internal/bootguard`; `\\.\PhysicalDriveN` on Windows, `/dev/sd*`, `nvme*`, `vd*` on Linux). It compares them with a baseline kept in `<state>/bootguard/`.
 
 | Change | `ransomware_mode: report` | `ransomware_mode: stop` |
 |---|---|---|
 | Boot code with none of the strings of a known boot loader (Windows, GRUB, SYSLINUX, LILO, and the VeraCrypt, TrueCrypt, DiskCryptor, PGP and SafeGuard pre-boot loaders), not the empty code of a GPT protective MBR | reported (**Disk Boot Record Overwritten**, critical); the baseline is kept | written back (the first 4 KiB of the baseline, `action=restored`) only when a confirmed ransomware detection came in the last 30 minutes; otherwise reported like `report`, because a disk encryption product the agent does not know looks the same and putting the old MBR back would leave the disk unbootable |
 | Partition table or boot signature wiped | same | same |
+| The whole disk formatted as a volume (LUKS, LVM, ext, XFS, NTFS, FAT, exFAT header in place of the MBR) | reported (**Disk Boot Record Changed**, low), becomes the new baseline; never written over, even during an attack | same |
 | A boot loader installed, a partition changed | reported (**Disk Boot Record Changed**, low), becomes the new baseline | same |
 | GPT header or entries | reported, never written back (the OS repairs the GPT from its backup at the end of the disk) | same |
 
