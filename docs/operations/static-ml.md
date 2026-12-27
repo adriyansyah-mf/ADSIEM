@@ -42,6 +42,12 @@ The model does not see Authenticode signatures (see [Features](#features)), and 
 
 Nothing goes from clean to flagged and nothing becomes quarantinable here: quarantine still needs the model's own 0.01% threshold. Revocation is not checked online, so a scan never waits on the network. A file inside an archive gets its container's Mark of the Web, and its signature is only read, not verified; on Linux signatures are only read. `ml.reasons` says what changed the level. The lines (and YARA match lines) carry `file.code_signature.status`, `file.code_signature.subject_name`, `file.zone_id`, `file.origin_url` and `file.origin_referrer_url`. Archives, disk images and documents with a Mark of the Web from the internet are also scanned ahead of other files.
 
+### The fleet's say (first sight)
+
+Cloud protection products block an unknown file the first time any customer sees it. ADSIEM does the same within your fleet. When an **unsigned** PE file scores `malicious` but stays under the 0.01% quarantine bar, the agent asks the server on how many hosts of its group that SHA-256 ever ran (`POST /api/ingest/prevalence`, `agent/internal/reputation`; the counts come from the worker's 90-day `program_seen` baselines that also drive *Rare program hash*). With at most one host (this one), the verdict becomes quarantinable: in `ml_action: block` the file is quarantined, and `ml.reasons` says `unsigned and run on no other host of the fleet`. A file the fleet already runs on two or more hosts stays reported only.
+
+Signed files, merely `suspicious` files, ELF files and an unreachable server (answers are cached for an hour; a failure is retried after a minute) never change. Quarantining also denies the file by its Authenticode hash in App Control ([App Control](app-control.md)).
+
 ### What the imports allow (Windows programs)
 
 A flagged PE file also gets, in `ml.reasons`, the capabilities its import table covers (`agent/internal/apicap`): for example `imports for process injection (T1055): VirtualAllocEx, WriteProcessMemory, CreateRemoteThread`. A capability counts only when every step of its pattern is imported; single APIs are left out because ordinary software calls them every day. Patterns: process injection, thread hijacking, process hollowing, keylogging, screen capture, clipboard hijacking, LSASS dumping, token theft, debugger detection, download-and-run, file encryption across directories, service creation, killing other processes, driver loading.

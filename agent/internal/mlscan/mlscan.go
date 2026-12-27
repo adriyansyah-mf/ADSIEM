@@ -239,6 +239,23 @@ func Weigh(v Verdict, in filetrust.Info) Verdict {
 	return v
 }
 
+// Rare is the fleet's say, the way cloud protection blocks a file at first
+// sight: an unsigned PE that already scores malicious (after Weigh) but under
+// the model's own quarantine bar becomes certain when it ran on at most one
+// host of the agent's group (this one). A file the fleet knows, a signed
+// one, an unknown answer (ok false) and a merely suspicious file stay as
+// they are.
+func Rare(v Verdict, in filetrust.Info, hosts int, ok bool) Verdict {
+	if v.Kind != "pe" || v.Level != "malicious" || v.Certain || !ok || hosts > 1 ||
+		!in.PE || in.Status != filetrust.StatusUnsigned {
+		return v
+	}
+	v.Reasons = append(append([]string(nil), v.Reasons...),
+		fmt.Sprintf("unsigned and run on no other host of the fleet (%d host): certain enough to quarantine", hosts))
+	v.Certain = true
+	return v
+}
+
 // Event is one file over a threshold.
 type Event struct {
 	Verdict
@@ -295,6 +312,9 @@ type Checker struct {
 	// Trust, when set, gives the signature and origin of a flagged file
 	// (internal/filetrust), which Weigh folds into the verdict.
 	Trust func(path, sha string, data []byte) filetrust.Info
+	// Prevalence, when set, says on how many hosts of the group the hash
+	// ran (internal/reputation; ok false: unknown), which Rare folds in.
+	Prevalence func(sha string) (hosts int, ok bool)
 
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -323,6 +343,13 @@ func (c *Checker) Check(path, sha string, data []byte, trigger string) bool {
 		trust = c.Trust(path, sha, data)
 		if v = Weigh(v, trust); v.Level == "clean" {
 			return false
+		}
+		// asked only for what Rare could change: an unsigned file over the
+		// malicious threshold but under the quarantine bar
+		if c.Prevalence != nil && v.Kind == "pe" && v.Level == "malicious" && !v.Certain &&
+			trust.Status == filetrust.StatusUnsigned {
+			hosts, ok := c.Prevalence(sha)
+			v = Rare(v, trust, hosts, ok)
 		}
 	}
 	if !c.first(path + "|" + sha) {

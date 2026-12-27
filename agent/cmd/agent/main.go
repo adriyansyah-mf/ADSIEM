@@ -53,6 +53,7 @@ import (
 	"github.com/siem-platform/agent/internal/procexec"
 	"github.com/siem-platform/agent/internal/projscan"
 	"github.com/siem-platform/agent/internal/ransomguard"
+	"github.com/siem-platform/agent/internal/reputation"
 	"github.com/siem-platform/agent/internal/rollback"
 	"github.com/siem-platform/agent/internal/rootkit"
 	"github.com/siem-platform/agent/internal/samples"
@@ -1013,6 +1014,10 @@ func run(configPath string, stop <-chan struct{}) {
 			},
 			Trust: trust.Lookup,
 		}
+		// the fleet's say on unsigned files scoring malicious: run nowhere else
+		// in the group, they are quarantined in ml_action block
+		rep := &reputation.Client{Post: c.PostContext}
+		ml.Prevalence = func(sha string) (int, bool) { return rep.Hosts(flowCtx, sha) }
 		mlFiles = ml.Check
 	}
 
