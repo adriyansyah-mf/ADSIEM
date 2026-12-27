@@ -61,6 +61,21 @@ func e2eRequireRedirect(t *testing.T) {
 	t.Logf("block page redirect backend: %T", r)
 }
 
+// e2eWildcardBusy names a wildcard port that another service already holds
+// before web protection starts, or "" when 0.0.0.0:80 and :443 are free. The
+// runner can have such a service (seen in CI on 443); then the check below
+// cannot tell our page server from it, so the caller skips that check.
+func e2eWildcardBusy() string {
+	for _, a := range []string{"0.0.0.0:80", "0.0.0.0:443"} {
+		ln, err := net.Listen("tcp", a)
+		if err != nil {
+			return a + ": " + err.Error()
+		}
+		ln.Close()
+	}
+	return ""
+}
+
 // e2eAssertWildcardBindable: the page server must not hold 80/443 on any
 // address, so 0.0.0.0:80 and :443 bind (then close).
 func e2eAssertWildcardBindable(t *testing.T) {

@@ -33,5 +33,6 @@ func e2eAssertTrustGone(t *testing.T, _ []byte) {
 }
 
 func e2eRequireRedirect(t *testing.T)        {}
+func e2eWildcardBusy() string                { return "" }
 func e2eAssertWildcardBindable(t *testing.T) {}
 func e2eAssertRedirectGone(t *testing.T)     {}
