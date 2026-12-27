@@ -104,6 +104,10 @@ func vtable() *[5]uintptr {
 	return &streamVt
 }
 
+// call: callers pass &x converted to uintptr in the argument list; the
+// directive moves those variables to the heap for the call's duration.
+//
+//go:uintptrescapes
 func call(fn uintptr, args ...uintptr) uintptr {
 	r, _, _ := syscall.SyscallN(fn, args...)
 	return r

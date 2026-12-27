@@ -43,9 +43,13 @@ func enum(proc *windows.LazyProc, level uintptr, each func(buf unsafe.Pointer, n
 	for {
 		var buf unsafe.Pointer
 		var read, total uint32
-		args := []uintptr{0, 0, 0, level, uintptr(unsafe.Pointer(&buf)), maxPreferredLength,
-			uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&resume))}
-		r, _, _ := proc.Call(args...)
+		// the conversions stay in the call's own argument list: Call is
+		// //go:uintptrescapes, which moves these variables to the heap and
+		// keeps them alive; a []uintptr built beforehand does neither, and a
+		// stack move during the call would leave Windows writing to stale
+		// addresses
+		r, _, _ := proc.Call(0, 0, 0, level, uintptr(unsafe.Pointer(&buf)), maxPreferredLength,
+			uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&resume)))
 		if buf != nil {
 			each(buf, read)
 			procNetBufferFree.Call(uintptr(buf))
