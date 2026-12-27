@@ -66,7 +66,8 @@ Most malware arrives wrapped, so on-access scanning also opens what a file conta
 |---|---|
 | ZIP (also docx, xlsx, jar, apk) | every entry; nested archives too. ZipCrypto entries are tried with a few common passwords (`infected`, `malware`, `1234`, `password`...); others stay closed |
 | 7-Zip, RAR (1.5 to 5) | every entry (LZMA, LZMA2, BCJ, deflate, bzip2...; RAR's own compression). Encrypted archives stay closed |
-| Cabinet (.cab, and inside MSI) | every file of stored and MSZIP folders; LZX and Quantum folders stay closed |
+| Cabinet (.cab, and inside MSI) | every file of stored, MSZIP and LZX folders (LZX windows 32 KiB to 2 MiB, Intel E8 translation undone); Quantum folders stay closed |
+| Compiled HTML Help (.chm) | every file, stored or in the LZX-compressed section (resets honoured), except the format's own metadata (`::`, `/#`, `/$` names) |
 | ISO 9660 disk images | every file (ISO names) |
 | VHD, VHDX, UDF-only ISO, raw disk images (.img: MBR, FAT, exFAT, NTFS) | carved: programs (sized from their PE headers), shortcuts and scripts found at 512-byte sector boundaries (`carved-0x<offset>.exe/.lnk/.txt`). The file system is not read, so a compressed or fragmented file is missed |
 | Compound files: .doc, .xls, .ppt, vbaProject.bin (inside .docm/.xlsm), MSI, .msg | VBA macro source, one text file per module (`vba/<module>.bas`); packages embedded with *Insert object* (Ole10Native: the file under its own name); streams holding a program, a cabinet, a shortcut or a script (MSI custom action DLLs) |
