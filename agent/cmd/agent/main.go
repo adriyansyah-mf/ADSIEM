@@ -23,6 +23,7 @@ import (
 	"github.com/siem-platform/agent/internal/agentcfg"
 	"github.com/siem-platform/agent/internal/appcontrol"
 	"github.com/siem-platform/agent/internal/browserpolicy"
+	"github.com/siem-platform/agent/internal/bootguard"
 	"github.com/siem-platform/agent/internal/buffer"
 	"github.com/siem-platform/agent/internal/client"
 	"github.com/siem-platform/agent/internal/config"
@@ -613,6 +614,16 @@ func run(configPath string, stop <-chan struct{}) {
 			opts.Isolate = isolate
 		}
 		opts.IsolateFunc = isolate
+		// Encryption of this host's shares from another computer (the writer
+		// is System, the SMB server): its sessions are dropped and the
+		// client's address blocked for an hour (Windows).
+		opts.StopRemote = ransomguard.SMBStopper(func(ip string) error {
+			cidr := ip + "/32"
+			if strings.Contains(ip, ":") {
+				cidr = ip + "/128"
+			}
+			return fwEngine.BlockFromDetection("ransomware-smb-client", cidr, 3600)
+		})
 		// Rollback (group policy ransomware_rollback): hourly snapshots of the
 		// user data folders; a stopped process's changes are put back.
 		rb := &rollback.Controller{
@@ -625,6 +636,24 @@ func run(configPath string, stop <-chan struct{}) {
 		go rb.Run(flowCtx)
 		guard = ransomguard.New(opts)
 		go guard.Run(flowCtx)
+		// Boot records (MBR, GPT) of the physical disks, every 10 s: a wiper's
+		// or Petya's overwrite is reported, and put back in stop mode before
+		// the forced reboot reads it.
+		boot := &bootguard.Guard{Disks: bootguard.Physical{}, Dir: filepath.Join(task.StateDir(cfg), "bootguard"),
+			Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+			Mode: func() string { return polStore.Current().Settings.RansomwareMode }}
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				boot.Check()
+				select {
+				case <-flowCtx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
 		checkSafeMode()
 	}
 

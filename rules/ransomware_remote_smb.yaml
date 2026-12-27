@@ -1,0 +1,24 @@
+title: Ransomware Encrypting Shares From Another Computer
+id: rule-ransomware-remote-smb
+description: >-
+  Files on this host's shares were encrypted through SMB: the writer was
+  the SMB server (System), so the encryptor runs on another computer. The
+  agent found who had the files open, dropped those SMB sessions and blocked
+  the clients' addresses for an hour (ransomware.remote: users, clients,
+  blocked). Go to the client computer next: it is the infected one.
+logsource:
+  product: ransomware
+  service: activity
+detection:
+  selection:
+    event.action: ransomware
+    ransomware.response:
+      - remote_stopped
+      - remote_failed
+  condition: selection
+level: critical
+tags:
+  - attack.impact
+  - attack.t1486
+  - attack.lateral_movement
+  - attack.t1021.002

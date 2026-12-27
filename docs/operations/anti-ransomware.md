@@ -172,6 +172,40 @@ To allow them, either:
 - add a ransomware-scope exclusion to the group's policy. A `command_line` exclusion with the script's path (`/usr/local/sbin/rotate-snapshots.sh`) or the exact command (`vssadmin delete shadows /for=E: /quiet`) matches when that script runs the command or that command runs. This works only when the tool runs from a system or program location: a script started by cron, a service or a scheduled task, or a tool in Program Files, `/usr/local/bin` or `/opt`. An `image` exclusion by full path allows a whole program. Keep command-line values specific: an exclusion matches any command line that contains it.
 - or set the group's `ransomware_mode` to `report`, for servers whose admins run these routinely.
 
+## Encryption from another computer (SMB)
+
+Ransomware often encrypts file servers from a workstation it already owns. On the server, the writes then come from the SMB server inside System (PID 4), which cannot be killed. When a confirmed detection's writer is System, the guard (in stop mode, Windows):
+
+1. Asks Windows which SMB users have the damaged files open (`NetFileEnum`). If the encrypted file is already closed, it looks for files open in the same folder.
+2. Drops those users' SMB sessions (`NetSessionDel`). The encryptor loses its handles and its connection.
+3. Blocks each client that is an IP address in the agent's firewall for an hour (`local:ransomware-smb-client`).
+
+The detection line says `response=remote_stopped` and `Remote="users=... clients=... blocked=..."`. That raises **Ransomware Encrypting Shares From Another Computer** (critical) next to **Ransomware Activity On Endpoint**. The infected computer is the client: go there next.
+
+**Limits:**
+- NetFileEnum needs the agent's SYSTEM rights.
+- A client given as a NetBIOS name is reported but not blocked.
+- A writer that closed every file before the detection is not found (`remote_failed`, *no SMB client holds the damaged files*).
+
+On Linux, a Samba server's writes come from `smbd`, which the guard handles like any other process.
+
+## Boot records (MBR and GPT)
+
+Disk wipers and boot-sector ransomware (Petya, NotPetya, WhisperGate, HermeticWiper) overwrite the start of the disk and force a reboot. The agent reads the first 32 KiB of every physical disk every 10 seconds (`agent/internal/bootguard`; `\.\PhysicalDriveN` on Windows, `/dev/sd*`, `nvme*`, `vd*` on Linux). It compares them with a baseline kept in `<state>/bootguard/`.
+
+| Change | `ransomware_mode: report` | `ransomware_mode: stop` |
+|---|---|---|
+| Boot code with none of the strings of a known boot loader (Windows, GRUB, SYSLINUX, LILO), not the empty code of a GPT protective MBR | reported (**Disk Boot Record Overwritten**, critical); the baseline is kept | the first 4 KiB of the baseline are written back (`action=restored`) |
+| Partition table or boot signature wiped | same | same |
+| A boot loader installed, a partition changed | reported (**Disk Boot Record Changed**, low), becomes the new baseline | same |
+| GPT header or entries | reported, never written back (the OS repairs the GPT from its backup at the end of the disk) | same |
+
+A write that fails raises **Agent Could Not Put A Boot Record Back** (critical): do not restart that host. Without a kernel driver the write itself cannot be refused. The race is between the 10-second check and the forced reboot; most families encrypt or wait before rebooting.
+
+## Shadow copies
+
+Deleting shadow copies (`vssadmin`, `wmic shadowcopy`, `Win32_ShadowCopy`, `wbadmin delete catalog`) is a precursor. In stop mode the initiator is killed with its tree as soon as the command starts. A command that has already finished is not undone. [Rollback](#rollback) keeps its own snapshots (hard links in the agent's state directory, not VSS), so files come back even when every shadow copy is gone.
+
 ## Configuration
 
 ```yaml

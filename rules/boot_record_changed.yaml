@@ -1,0 +1,21 @@
+title: Disk Boot Record Changed
+id: rule-boot-record-changed
+description: >-
+  A boot loader or partition table changed on a physical disk
+  (boot_record.regions) in a way that looks like ordinary maintenance: a
+  boot loader installed, a partition resized. The agent took it as the new
+  baseline. Unexpected on a server, worth a look anywhere (bootkits change
+  the boot code too).
+logsource:
+  product: boot
+  service: record
+detection:
+  selection:
+    event.action: boot_record
+    boot_record.action: changed
+    boot_record.suspicious: 'false'
+  condition: selection
+level: low
+tags:
+  - attack.persistence
+  - attack.t1542.003
