@@ -1,0 +1,19 @@
+title: Phone Or Camera Connected
+id: rule-device-control-portable
+description: >-
+  A phone, camera or media player was connected over MTP/PTP (group policy
+  portable_devices audit or block; device.name, device.id). With block,
+  Windows lets nobody read or write its files. A way to carry data off a
+  host that USB storage control does not see.
+logsource:
+  product: device
+  service: control
+detection:
+  selection:
+    event.action: device_control
+    device_control.class: portable
+  condition: selection
+level: low
+tags:
+  - attack.exfiltration
+  - attack.t1052.001

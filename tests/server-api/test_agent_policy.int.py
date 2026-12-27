@@ -441,3 +441,13 @@ async def test_simulate_counts_the_alerts_new_exclusions_would_hide(api):
     assert out["exclusions_added"] == 1 and out["alerts"]["hidden"] == 1 and out["alerts"]["scanned"] == 2
     assert out["alerts"]["samples"][0]["title"] == "Backup tool" and out["rings"]["2"] == 1
     assert (await c.post("/api/policies/blue/simulate", json={})).json()["unchanged"] is True
+
+
+def test_device_control_validation():
+    d = agent_policy.PolicySettings.model_validate({})
+    assert d.usb_storage == "audit" and d.portable_devices == "off" and d.bluetooth == "off"
+    s = agent_policy.PolicySettings.model_validate({"usb_storage": "read_only", "portable_devices": "block",
+                                                    "bluetooth": "audit"})
+    assert (s.usb_storage, s.portable_devices, s.bluetooth) == ("read_only", "block", "audit")
+    with pytest.raises(ValidationError):
+        agent_policy.PolicySettings.model_validate({"bluetooth": "block"})

@@ -37,7 +37,9 @@ interface Settings {
   exploit_protection?: 'off' | 'audit' | 'enforce'
   exploit_protection_apps?: string[]
   credential_protection?: 'off' | 'audit' | 'enforce'
-  usb_storage: 'off' | 'audit' | 'block'
+  usb_storage: 'off' | 'audit' | 'read_only' | 'block'
+  portable_devices?: 'off' | 'audit' | 'block'
+  bluetooth?: 'off' | 'audit'
   browser_policy: 'off' | 'on'
   dns_sinkhole: 'off' | 'on'
   vulnerable_drivers: 'off' | 'detect' | 'block'
@@ -453,6 +455,7 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
           <select id="usb-storage" value={s.usb_storage ?? 'audit'} onChange={e => set({ usb_storage: e.target.value as Settings['usb_storage'] })}
             className="cv-select w-full">
             <option value="audit">Audit: alert on sticks and external disks not on the allow list</option>
+            <option value="read_only">Read-only: every USB disk can be read, not written</option>
             <option value="block">Block: cut off every device not on the allow list</option>
             <option value="off">Off</option>
           </select>
@@ -466,8 +469,36 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
             className="cv-textarea w-full font-mono" />
           <span className="block text-xs cv-muted">
             Linux refuses the device at the USB layer (no driver binds); Windows ejects it, again on every re-plug. Keyboards, mice and other USB devices are never touched. Every plug-in is reported with vendor, product and serial.
+            Read-only applies to every USB disk plugged in after it is set, allowed ones included (Windows' Removable
+            Storage policy; a udev rule on Linux).
           </span>
         </div>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">Phones and cameras (Windows)</span>
+          <select value={s.portable_devices ?? 'off'} onChange={e => set({ portable_devices: e.target.value as Settings['portable_devices'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="audit">Audit: alert on each phone, camera or player connected</option>
+            <option value="block">Block: no reading or writing them</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            Devices that connect over MTP or PTP (Android and iPhone file transfer, cameras, media players) rather than
+            as a USB disk. Block uses Windows' own Removable Storage Access policy: the device shows up but its files
+            cannot be opened or copied. Charging is not affected.
+          </span>
+        </label>
+        <label className="cv-card">
+          <span className="block text-sm font-medium">Bluetooth devices (Windows)</span>
+          <select value={s.bluetooth ?? 'off'} onChange={e => set({ bluetooth: e.target.value as Settings['bluetooth'] })}
+            className="cv-select w-full">
+            <option value="off">Off</option>
+            <option value="audit">Audit: alert on each newly paired device</option>
+          </select>
+          <span className="block text-xs cv-muted">
+            Reports every Bluetooth device paired with the host (name and address). Bluetooth is never blocked: keyboards
+            and mice depend on it.
+          </span>
+        </label>
         <label className="cv-card">
           <span className="block text-sm font-medium">Scheduled quick scan</span>
           <input value={s.quick_scan_time ?? ''} onChange={e => set({ quick_scan_time: e.target.value })} placeholder="12:30 (empty: off)"

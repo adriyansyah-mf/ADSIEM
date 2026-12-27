@@ -1,0 +1,22 @@
+# The agent's device control (agent/internal/devcontrol): action applied /
+# reapplied (someone removed the policy value) / restored / failed for a
+# setting (usb_read_only, portable_block); connected / blocked for a device
+# (class portable: MTP/PTP phones, cameras, players; class bluetooth: a
+# paired device).
+name: device_control
+log_type: device_control
+type: kv
+priority: 10
+enabled: true
+match: 'event=device_control '
+fields:
+  device_control.action: action
+  device_control.setting: setting
+  device_control.class: class
+  device_control.why: why
+  device.name: name
+  device.id: id
+  error.message: error
+static_fields:
+  event.category: host
+  event.action: device_control

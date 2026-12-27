@@ -131,7 +131,14 @@ class PolicySettings(BaseModel):
     # USB mass storage (agent/internal/usbguard): audit reports every stick or external disk
     # plugged in; block cuts off those not on usb_allow (Linux: USB authorization, Windows:
     # eject). Keyboards, mice and other USB classes are never touched.
-    usb_storage: Literal["off", "audit", "block"] = "audit"
+    # read_only (agent/internal/devcontrol): reported like audit, and every USB disk plugged in after it is set
+    # can be read but not written (Windows Removable Storage Access policy, Linux udev blockdev --setro)
+    usb_storage: Literal["off", "audit", "read_only", "block"] = "audit"
+    # phones, cameras and media players over MTP/PTP (Windows Portable Devices, agent/internal/devcontrol):
+    # audit reports each one connected; block denies reading and writing them (Windows policy, no driver)
+    portable_devices: Literal["off", "audit", "block"] = "off"
+    # Bluetooth (Windows): audit reports each newly paired device; never blocked (keyboards, mice)
+    bluetooth: Literal["off", "audit"] = "off"
     # VID:PID (every unit of a model) or VID:PID:SERIAL (one unit), hex as lsusb / Device Manager show it
     usb_allow: list[str] = Field(default_factory=list, max_length=MAX_USB_ALLOW)
     # lateral movement (agent/internal/lateral): the remote administration ports (lateral_ports, empty:

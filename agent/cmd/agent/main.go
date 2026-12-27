@@ -448,6 +448,7 @@ func run(configPath string, stop <-chan struct{}) {
 	defer stopFlows()
 	startExploitGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 	startCredGuard(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
+	startDeviceControl(flowCtx, cfg, polStore, func(logType, line string) { buf.Push(tailer.Encode(logType, line)) })
 
 	// Persistence guard (internal/persist): new Run keys, services, tasks and
 	// startup files on Windows, cron entries, units, init scripts, profiles,

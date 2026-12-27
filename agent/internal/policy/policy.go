@@ -116,7 +116,16 @@ type Settings struct {
 	// USBStorage: USB mass storage (internal/usbguard): off, audit (report
 	// every device) or block (cut off what USBAllow does not name); empty
 	// (a server from before it) is audit.
+	// read_only (internal/devcontrol) reports like audit and lets every USB
+	// disk be read but not written (Windows Removable Storage policy, Linux
+	// udev blockdev --setro), for devices plugged in after it is set.
 	USBStorage string `json:"usb_storage"`
+	// PortableDevices: phones, cameras, players over MTP/PTP (Windows):
+	// off, audit (report each) or block (no read or write); empty is off.
+	PortableDevices string `json:"portable_devices"`
+	// Bluetooth: off or audit (report each newly paired device, Windows);
+	// never blocked (keyboards and mice). Empty is off.
+	Bluetooth string `json:"bluetooth"`
 	// BrowserPolicy: "on" puts managed browser policies in place
 	// (internal/browserpolicy: DNS over HTTPS off, proxy extensions blocked)
 	// so the web block cannot be bypassed from the browser; "off" (default,
