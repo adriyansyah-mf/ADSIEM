@@ -1,0 +1,22 @@
+title: Module Stomping In Process
+id: rule-evasion-module-stomping
+description: >-
+  The code of a DLL loaded in a script host or LOLBin (evasion.function is
+  the module's file) no longer matches the file it was loaded from: a long
+  stretch of it was overwritten (evasion.detail). Loaders write their
+  payload over a legitimate module so it runs from memory that looks backed
+  by a signed image (module stomping / overloading). Hooks other products
+  place are a few bytes each and are not reported; a DLL updated on disk
+  after the process loaded it is recognised by its header and skipped.
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action: module_stomping
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1055.001
+  - attack.t1620

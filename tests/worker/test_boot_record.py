@@ -58,3 +58,17 @@ def test_remote_smb_encryption(engines):
     event, _, fired = titles(engines, "ransomware_activity", REMOTE)
     assert event["ransomware.remote"].startswith("users=mallory")
     assert "Ransomware Encrypting Shares From Another Computer" in fired
+
+
+STOMP = ('event=module_stomping pid=4242 image="C:\\Windows\\System32\\rundll32.exe" '
+         'function="C:\\Windows\\System32\\xpsservices.dll" '
+         'detail="code section at +0x1000: 699 bytes differ, 700 in one stretch" trigger=sweep')
+WOW = ('event=etw_patch pid=77 image="C:\\Windows\\SysWOW64\\rundll32.exe" '
+       'function="ntdll.dll!EtwEventWrite (32-bit)" shape=early_return bytes=33c0c21400 expected=8bff55 trigger=sweep')
+
+
+def test_module_stomping_and_wow64(engines):
+    event, _, fired = titles(engines, "evasion_detection", STOMP)
+    assert event["evasion.function"].endswith("xpsservices.dll")
+    assert "Module Stomping In Process" in fired
+    assert "User-Mode ETW Function Patched In Process" in titles(engines, "evasion_detection", WOW)[2]

@@ -100,6 +100,14 @@ func (s *TamperSweeper) Run(ctx context.Context) {
 				}
 				s.emit(checkProcess(p.PID, p.Image, funcs, wantThreads(p.Image), "sweep"))
 			}
+			// module stomping, in the script hosts and LOLBins payloads hide in
+			budget := stompBudget
+			for _, p := range procs {
+				if p.PID == self || ctx.Err() != nil || !wantThreads(p.Image) {
+					continue
+				}
+				s.emit(stomp.checkStomping(p.PID, p.Image, "sweep", &budget))
+			}
 		}
 	}
 }
@@ -127,7 +135,9 @@ func checkProcess(pid int, image string, funcs []ownFunc, threads bool, trigger 
 	}
 	defer windows.CloseHandle(h)
 	if !native64(h) {
-		return nil // WOW64 (32-bit) processes: other modules and contexts, not covered
+		// WOW64 (32-bit): the SysWOW64 DLLs on disk are the reference (the
+		// agent cannot load them); thread contexts are not read there
+		return checkWow64(h, pid, image, trigger)
 	}
 	bases := moduleBases(h)
 	var out []TamperEvent

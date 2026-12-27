@@ -8,6 +8,10 @@
 # set_thread_context (the ETW sensor saw the process set a thread context).
 # From the memory sweep (inject.go): injected_pe / injected_elf (a program
 # header at the start of private memory that is or precedes executable
+# module_stomping (a script host's DLL whose code no longer matches its file:
+# evasion.function the module, evasion.detail where and how much). The patch
+# checks also cover 32-bit (WOW64) processes, against the SysWOW64 DLLs
+# (evasion.function ends in " (32-bit)").
 # memory), unbacked_thread (Windows: a thread started in private executable
 # memory); evasion.function is then the region's address.
 # Linux (agent/internal/rootkit): hidden_process, a pid alive by signal but
