@@ -1,0 +1,21 @@
+title: User-Mode ETW Function Modified In Process
+id: rule-evasion-etw-modified
+description: >-
+  A few bytes inside EtwEventWrite, EtwEventWriteFull or NtTraceEvent differ from the agent's own copy in a running
+  process, while the rest of the function is identical (evasion.shape
+  modified): a bypass that flips a check inside the function rather than
+  its first instruction. A system DLL updated on disk after the process
+  started changes many bytes and is not reported. Compare evasion.bytes and
+  evasion.expected, then investigate the process (process.executable).
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action: etw_patch
+    evasion.shape: modified
+  condition: selection
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001

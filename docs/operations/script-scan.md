@@ -19,6 +19,12 @@ Why not an AMSI provider DLL: Windows 10 1903+ loads only Authenticode-signed pr
 
 Log type `script_scan`: `script.action` (detected, terminated), `script.severity`, `script.app`, `script.rules`, `script.excerpt`, `script.name`, `file.hash.sha256`, `process.executable`, `process.pid`. Rules: Malicious Script Content (critical: high / critical match not stopped), Malicious Script Stopped (high), Suspicious Script Content (medium).
 
+### Obfuscation without a rule
+
+A script no rule matches is scored for obfuscation (`agent/internal/scriptscan/obfuscation.go`): code built from character codes (`[char]73`, `Chr(73)`, `String.fromCharCode`), backticks before letters they do not escape (`Invo`ke`), keywords split into chains of short quoted pieces, reordered format strings (`"{2}{0}{1}" -f`), a compressed or long base64 payload decoded in the script, XOR decoding, PowerShell/JavaScript string reversal, AMSI or ETW internals (`AmsiUtils`, `amsiInitFailed`, `EtwEventWrite`, also when split as `'Amsi'+'Utils'`), dense high-entropy text, a line over 5000 characters, and dynamic execution (counted only next to another trait). A score of 0.6 or more with at least two traits is reported as `script.rules: heuristic/obfuscation`, `script.severity: medium`, with `script.obfuscation_score` and `script.obfuscation_reasons`; rule *Obfuscated Script Ran* (medium). It is never stopped, in block mode either. PowerShell signature blocks are ignored.
+
+The weights are hand-set (no labelled script corpus ships with the agent). On 12,807 known-good scripts of a Windows workstation (the PowerShell module folders, a Python 3.15 standard library and site-packages, a React project's `node_modules`) the first version flagged 20 (0.15%: Python tests building strings from `\x` escapes and `chr()`, minified JavaScript with template literals, PowerShell DSC); after excluding escapes, Python's `[::-1]`, in-order format strings and JavaScript backticks, none. That corpus was used to tune the traits, so it is not an independent false-positive rate: `SCRIPT_SURVEY_DIRS=<dirs> go test -run TestObfuscationSurvey ./internal/scriptscan` measures it on other machines.
+
 ## Tests
 
 - `agent/internal/scriptscan`: the built-in pack against a download cradle (detect), an AMSI bypass (block: killed), a reverse shell; harmless PowerShell stays quiet; dedupe, exclusions, off; interpreter argument parsing; the excerpt is short and clean.

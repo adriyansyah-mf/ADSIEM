@@ -123,6 +123,14 @@ type Options struct {
 	// process that wrote it when a sensor saw that (zero Writer otherwise);
 	// it reports whether it stopped that writer (the dropper).
 	OnQuarantined func(path string, w Writer) (writerStopped bool)
+	// Annotate, when set, adds fields to the lines of a file that matched
+	// (internal/filetrust: its signature and Mark of the Web), " key=value"
+	// each. data is the matched content (a part of a large file).
+	Annotate func(path, sha string, data []byte) string
+	// FromInternet, when set, reports a file with a Mark of the Web from the
+	// internet: a container or document with one goes on the high-priority
+	// queue. Asked only for carriers (archives, disk images, documents).
+	FromInternet func(path string) bool
 	// RescanAge: when the rules or known-malware hashes change, files in the
 	// roots changed within this long are scanned again (default 7 days;
 	// negative: never).
@@ -262,6 +270,13 @@ func (s *Scanner) current() (*yara.Rules, string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.rules, s.hash
+}
+
+// Rules is the compiled rule set in use (nil before the first set): the
+// memory watcher scans new risky processes with the same rules.
+func (s *Scanner) Rules() *yara.Rules {
+	r, _ := s.current()
+	return r
 }
 
 // Lost is the number of files the scanner had to leave unscanned since it
@@ -625,9 +640,13 @@ func (s *Scanner) matchAndReport(ctx context.Context, rules *yara.Rules, path, d
 			}
 		}
 	}
+	extra := ""
+	if s.opts.Annotate != nil {
+		extra = s.opts.Annotate(path, digest, data)
+	}
 	for _, m := range res.Matches {
 		s.opts.Push(LogType, MatchLine(m, s.ref(m.Namespace), path, digest, size, meta.trigger)+
-			outcome(action, qErr, meta, stopped))
+			outcome(action, qErr, meta, stopped)+extra)
 		slog.Warn("yara: match", "rule", m.Rule, "namespace", m.Namespace, "path", path, "action", action)
 	}
 	return res.Matches, action == "quarantined", nil

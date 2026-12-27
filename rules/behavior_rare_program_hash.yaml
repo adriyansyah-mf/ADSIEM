@@ -1,0 +1,22 @@
+title: Unsigned Program Seen On No Other Host
+id: rule-behavior-rare-program-hash
+description: >-
+  A program started whose SHA-256 this host never ran and no other host of
+  the group runs, with no signature Windows verifies (file.code_signature.status:
+  unsigned, untrusted, invalid, or unknown on Linux), from outside the
+  user-writable folders (those raise New Rare Executable instead): a tool
+  dropped in C:\Tools or /opt, a payload run from a mounted ISO or VHD
+  (E:\...), a renamed copy of something seen nowhere else. In-house builds
+  and fresh updates of unsigned tools look the same: check the path, the
+  signer and the hash (file.hash.sha256) in threat intelligence.
+logsource:
+  product: siem
+  service: behavior
+detection:
+  selection:
+    event.action: behavior_rare_program_hash
+  condition: selection
+level: medium
+tags:
+  - attack.execution
+  - attack.t1204.002

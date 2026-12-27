@@ -27,6 +27,11 @@ const (
 	// DesiredAccess, ReturnCode).
 	auditAPIProvider = "{E02A841C-75A3-4FA7-AFC8-AE09CF9B7F23}"
 	auditOpenProcess = 5
+	// event 4 is NtSetContextThread (PspSetContextThreadInternal), logged in
+	// the caller; its only property is ReturnCode (the manifest, checked
+	// with TdhGetManifestEventInformation). No line of its own: debuggers
+	// and runtimes set contexts all day, so it only asks for a memory check.
+	auditSetContext = 4
 	// Kernel-Process ThreadStart, logged in the creating thread's process
 	// (ProcessID is the process the thread runs in).
 	threadStartEvent = 3
@@ -122,6 +127,18 @@ func (a *accessTracker) openProcess(ev *etw.Event, now time.Time) string {
 		return ""
 	}
 	return build(a.j.owner(src))
+}
+
+// setContext returns the caller of a successful NtSetContextThread, 0 for
+// any other event or a caller the sensor leaves out.
+func (a *accessTracker) setContext(ev *etw.Event) uint32 {
+	if ev.ID != auditSetContext || a.skipSource(ev.PID) {
+		return 0
+	}
+	if rc, ok := number(ev, "ReturnCode"); ok && rc != 0 {
+		return 0
+	}
+	return ev.PID
 }
 
 // tick returns the deferred opens whose source is now known or that waited

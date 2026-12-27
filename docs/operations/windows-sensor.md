@@ -27,7 +27,7 @@ Like the Linux sensor, one process ships at most 30 file lines a minute; the res
 
 ## Image and driver loads
 
-Every DLL load would bury everything else, so a (process image, DLL) pair is reported once a day: after warm-up only loads not seen before arrive (a new tool, or a known process loading something it never did). Driver loads are reported once a day per path. ETW carries no signature or hashes, so `Signed`, `Signature` and `Hashes` are empty: rules that need them do not fire on these lines. Driver classification (PID 0/4) follows the provider's documentation; the runner loaded no driver during the tests, so it is not measured.
+Every DLL load would bury everything else, so a (process image, DLL) pair is reported once a day: after warm-up only loads not seen before arrive (a new tool, or a known process loading something it never did). Driver loads are reported once a day per path. ETW carries no signature or hashes. For a DLL loaded from outside `%SystemRoot%` (Temp excepted) and Program Files the agent verifies the signature itself (`WinVerifyTrust`, embedded or catalog, cached per path, size and modification time) and adds Sysmon's `Signed`, `Signature` and `SignatureStatus` (`Valid`, `Invalid`, `Untrusted`, `Unavailable`), plus `ImageSignatureStatus` for the loading program when it also runs from outside those folders and `SameDirectory="true"` when both sit in one folder. SigmaHQ image_load rules that test `Signed` therefore work for such DLLs; system DLLs carry no signature fields (they are not verified, to keep the cost off every load), and `Hashes` stays empty. Rule *Signed Program In A Download Or Temp Folder Loads An Unsigned DLL Beside It* (high) is DLL sideloading as lures deliver it. Driver classification (PID 0/4) follows the provider's documentation; the runner loaded no driver during the tests, so it is not measured.
 
 ## Process access, remote threads and registry persistence (agent 1.13)
 
@@ -42,6 +42,12 @@ Watched keys: HKLM and each signed-in user's Run, RunOnce, Policies\Explorer\Run
 The same source, target and access (or source and target for threads) is sent once per 10 minutes. Process access and remote threads also appear in the alert's Process tree.
 
 Rules (`rules/win_proc_access_*`, `win_remote_thread_untrusted`, `win_registry_*`, `win_proc_office_child_shell`, `win_proc_lolbin_download`): LSASS memory read by an untrusted program or LOLBin (critical), injection rights into a system process from a user folder, remote thread from outside Windows / Program Files, Run key to a script or user folder (high) and any Run key set (low), IFEO debugger / silent exit monitor, Winlogon shell, service from a user folder or script, AppInit DLLs, logon script, Office starting a shell, built-in tools downloading. SigmaHQ rules for these categories apply too once imported.
+
+The same session also takes Kernel-Audit-API-Calls event 4 (`NtSetContextThread`, logged in the caller, no other property): it sends no line, it asks the memory checks to look at that process at once for a hardware-breakpoint AMSI/ETW bypass (see [memory scan](memory-scan.md#amsi-and-etw-bypasses-windows)).
+
+### .NET assemblies loaded from memory
+
+`windows_etw_dotnet` (`decoders/win_etw_dotnet_assembly.yaml`): Microsoft-Windows-DotNETRuntime, Loader keyword, event 152 *ModuleLoad*. A module whose `ModuleILPath` is a bare name with no directory is an assembly loaded from bytes (`Assembly.Load(byte[])`, execute-assembly, an in-memory loader); one line per program and assembly a day, `dotnet.assembly` is the name. Dynamic (Reflection.Emit) modules are left out. Rules: from memory in a script host, LOLBin or Office app (high), in PowerShell (medium), with the name of a well-known offensive tool such as Seatbelt, Rubeus or SharpHound (critical). Field semantics come from the provider manifest and published execute-assembly research; .NET 5+ hosts may report an empty path for such modules, which is not counted.
 
 `etw.disabled_events`: `access` turns off process access and remote threads, `thread` only remote threads, `registry` the watcher. Not measured yet: ThreadStart volume on a busy desktop (it is filtered in the agent, not the kernel); the sensor reports drops as `windows_etw_status`.
 

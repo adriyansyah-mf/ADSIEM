@@ -29,7 +29,7 @@ interface Settings {
   yara_action: 'detect' | 'quarantine'
   yara_quarantine_level: 'high' | 'critical'
   exec_scan: 'on' | 'off'
-  ioa: 'off' | 'detect'
+  ioa: 'off' | 'detect' | 'block'
   persistence?: 'off' | 'detect' | 'block'
   ip_ioc: 'off' | 'detect' | 'block'
   app_control: 'off' | 'audit' | 'enforce'
@@ -274,10 +274,11 @@ function Editor({ group, onClose }: { group: string; onClose: () => void }) {
           <select value={s.ioa ?? 'detect'} onChange={e => set({ ioa: e.target.value as Settings['ioa'] })}
             className="cv-select w-full">
             <option value="detect">Detect: alert only</option>
+            <option value="block">Block: stop high and critical chains</option>
             <option value="off">Off</option>
           </select>
           <span className="block text-xs cv-muted">
-            Follows a process tree for attack chains (Office starting PowerShell that reaches the internet, a web server's shell running recon, a downloaded file being run). Nothing is stopped yet. Exclude false positives with the Behaviour (IOA) scope.
+            Follows a process tree for attack chains (Office starting PowerShell that reaches the internet, a web server's shell running recon, a downloaded file being run). Block stops the processes of a high or critical chain (never Office, web servers or system processes) and quarantines a program from a user folder that did the last step. Exclude false positives with the Behaviour (IOA) scope.
           </span>
         </label>
         <label className="cv-card">

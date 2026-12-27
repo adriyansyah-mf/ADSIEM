@@ -20,6 +20,10 @@ fields:
   Image: image
   process.pid: pid
   error.message: error
+  # no rule matched but the script is obfuscated (scriptscan obfuscation.go):
+  # script.rules heuristic/obfuscation, the score and the traits found
+  script.obfuscation_score: score
+  script.obfuscation_reasons: reasons
 static_fields:
   event.category: malware
   event.action: script_scan

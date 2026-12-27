@@ -22,6 +22,16 @@ fields:
   dll.path: ImageLoaded
   file.path: ImageLoaded
   user.name: User
+  # DLLs loaded from outside the system and Program Files folders: Sysmon 7's
+  # signature fields, verified by the agent, plus the loading program's own
+  # status and whether both sit in one folder (DLL sideloading)
+  Signed: Signed
+  Signature: Signature
+  SignatureStatus: SignatureStatus
+  ImageSignatureStatus: ImageSignatureStatus
+  SameDirectory: SameDirectory
+  dll.code_signature.subject_name: Signature
+  dll.code_signature.status: SignatureStatus
 static_fields:
   event.category: library
   event.action: image_loaded

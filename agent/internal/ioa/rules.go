@@ -2,6 +2,7 @@ package ioa
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -442,6 +443,10 @@ type Detection struct {
 	AnchorCommandLine string
 	ParentImage       string // the anchor's parent
 	Chain             []string
+	// block mode: the processes stopped, the file quarantined, what failed
+	Stopped     []uint32
+	Quarantined string
+	Error       string
 }
 
 // kv quotes a value for the server's kv parser: \" and \\ escaped, line
@@ -466,5 +471,18 @@ func Line(d Detection) string {
 	fmt.Fprintf(&sb, " anchor_image=%s anchor_pid=%d anchor_command_line=%s parent_image=%s",
 		kv(d.AnchorImage), d.AnchorPID, kv(d.AnchorCommandLine), kv(d.ParentImage))
 	fmt.Fprintf(&sb, " chain=%s", kv(strings.Join(d.Chain, " > ")))
+	if len(d.Stopped) > 0 {
+		pids := make([]string, len(d.Stopped))
+		for i, p := range d.Stopped {
+			pids[i] = strconv.FormatUint(uint64(p), 10)
+		}
+		fmt.Fprintf(&sb, " stopped_pids=%s", kv(strings.Join(pids, ",")))
+	}
+	if d.Quarantined != "" {
+		fmt.Fprintf(&sb, " quarantined=%s", kv(d.Quarantined))
+	}
+	if d.Error != "" {
+		fmt.Fprintf(&sb, " error=%s", kv(d.Error))
+	}
 	return sb.String()
 }

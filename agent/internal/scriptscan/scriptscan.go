@@ -141,7 +141,16 @@ func (s *Scanner) scan(ctx context.Context, sc Script) {
 		return
 	}
 	matches, err := s.Yara.ScanBytes(ctx, sc.Content)
-	if err != nil || len(matches) == 0 {
+	if err != nil {
+		return
+	}
+	if len(matches) == 0 {
+		// no rule names it: is it hiding what it does? (medium, never stopped)
+		if score, reasons := ObfuscationScore(sc.Content); score >= ObfuscationThreshold && len(reasons) >= 2 {
+			slog.Warn("scriptscan: obfuscated script", "app", sc.App, "pid", sc.PID, "score", score, "reasons", reasons)
+			s.Push(LogType, Line(sc, sha, "detected", "medium", []string{"heuristic/obfuscation"},
+				excerpt(sc.Content, nil), "")+fmt.Sprintf(" score=%.2f reasons=%s", score, kv(strings.Join(reasons, "; "))))
+		}
 		return
 	}
 	severity, names := worst(matches), make([]string, 0, len(matches))

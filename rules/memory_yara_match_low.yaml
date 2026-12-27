@@ -1,0 +1,19 @@
+title: YARA Rule (Low Or Medium) Matched In A New Process's Memory
+id: rule-memory-yara-match-low
+description: >-
+  A low or medium severity YARA rule matched the private memory of a new
+  risky process (see the high rule). Often a hacktool or admin utility
+  signature: check yara.rule and the process.
+logsource:
+  product: memory
+  service: yara
+detection:
+  selection:
+    event.action: memory_yara_match
+    yara.severity:
+      - low
+      - medium
+  condition: selection
+level: medium
+tags:
+  - attack.execution

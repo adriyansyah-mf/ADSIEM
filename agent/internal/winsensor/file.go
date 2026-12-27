@@ -139,6 +139,15 @@ type Options struct {
 	// (the vulnerable driver check). It runs on the sensor's goroutine and
 	// must not block.
 	OnDriver func(path string)
+	// OnSetContext, if set, gets the pid of each process that set a thread's
+	// context (Kernel-Audit-API-Calls event 4): a hardware-breakpoint AMSI or
+	// ETW bypass needs it, so the memory checks look at that process at once.
+	// Runs on the sensor's goroutine and must not block.
+	OnSetContext func(pid uint32)
+	// Signer, if set, verifies a file's signature (internal/filetrust): image
+	// loads from outside the system folders carry it. It runs on the sensor's
+	// goroutine and should cache.
+	Signer func(path string) (status, publisher string)
 }
 
 // FileEvent is one file create, rename or delete, before rate limiting, or a
@@ -175,6 +184,9 @@ type fileTracker struct {
 	onFile func(FileEvent)
 	// onDriver, when set, gets each driver load that is reported.
 	onDriver func(path string)
+	// signer, when set, verifies the signature of a DLL or program outside
+	// the system and Program Files folders (image loads: DLL sideloading).
+	signer func(path string) (status, publisher string)
 
 	objects map[string]string      // FileObject -> device path of its open
 	writes  map[writeKey]time.Time // a write reported to onFile -> when
@@ -603,12 +615,79 @@ func (t *fileTracker) image(ev *etw.Event) []out {
 		if !t.firstSeen(strings.ToLower(image) + "|" + strings.ToLower(loaded)) {
 			return ""
 		}
-		return line(7, [][2]string{
+		fields := [][2]string{
 			{"Channel", "ETW"}, {"Provider", "Microsoft-Windows-Kernel-Process"},
 			{"ProcessId", strconv.FormatUint(uint64(pid), 10)}, {"Image", image}, {"User", user},
 			{"ImageLoaded", loaded},
-		})
+		}
+		return line(7, append(fields, t.sideloadFields(image, loaded)...))
 	})
+}
+
+// sideloadFields: for a DLL loaded from outside the system and Program
+// Files folders, Sysmon 7's Signed / Signature / SignatureStatus, the
+// loading program's own signature status when it runs from such a folder
+// too (ImageSignatureStatus), and SameDirectory when both sit in one folder:
+// a signed program copied next to an unsigned DLL is how sideloading works.
+func (t *fileTracker) sideloadFields(image, loaded string) [][2]string {
+	if t.signer == nil || !outsideSystem(loaded) {
+		return nil
+	}
+	status, publisher := t.signer(loaded)
+	if status == "" {
+		return nil
+	}
+	signed, verdict := sysmonSignature(status)
+	out := [][2]string{{"Signed", signed}, {"Signature", publisher}, {"SignatureStatus", verdict}}
+	if outsideSystem(image) {
+		if st, _ := t.signer(image); st != "" {
+			_, v := sysmonSignature(st)
+			out = append(out, [2]string{"ImageSignatureStatus", v})
+		}
+	}
+	if strings.EqualFold(winDir(image), winDir(loaded)) {
+		out = append(out, [2]string{"SameDirectory", "true"})
+	}
+	return out
+}
+
+// sysmonSignature maps a filetrust status to Sysmon's Signed and
+// SignatureStatus values.
+func sysmonSignature(status string) (signed, verdict string) {
+	switch status {
+	case "verified", "catalog":
+		return "true", "Valid"
+	case "invalid":
+		return "true", "Invalid"
+	case "untrusted":
+		return "true", "Untrusted"
+	case "unverified":
+		return "true", "Unverified"
+	}
+	return "false", "Unavailable"
+}
+
+func winDir(p string) string {
+	if i := strings.LastIndexAny(p, `\/`); i >= 0 {
+		return p[:i]
+	}
+	return ""
+}
+
+// outsideSystem: not under the Windows folder (WinSxS, System32...) or
+// Program Files, where installers and Windows Update put signed files.
+func outsideSystem(p string) bool {
+	l := strings.ToLower(strings.ReplaceAll(p, "/", `\`))
+	if len(l) < 3 || l[1] != ':' {
+		return false
+	}
+	rest := l[2:]
+	for _, pre := range []string{`\windows\`, `\program files\`, `\program files (x86)\`, `\programdata\microsoft\windows defender\`} {
+		if strings.HasPrefix(rest, pre) {
+			return strings.HasPrefix(rest, `\windows\temp\`)
+		}
+	}
+	return true
 }
 
 // firstSeen reports whether key was not reported within imageDedupe, and

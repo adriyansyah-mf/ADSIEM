@@ -1,0 +1,51 @@
+title: Known Offensive .NET Tool Loaded From Memory
+id: rule-win-dotnet-memory-assembly-offensive
+description: >-
+  A process loaded, from memory, a .NET assembly named like a well-known
+  offensive tool (GhostPack, SharpHound, the Potato family, Certify,
+  Whisker...): execute-assembly from a C2 implant or an in-memory loader.
+  The name is chosen by whoever built the assembly, so a renamed tool is
+  not caught here; the other in-memory rules still apply.
+logsource:
+  product: windows
+  service: etw_dotnet
+detection:
+  selection:
+    event.action: dotnet_memory_assembly
+    dotnet.assembly:
+      - Seatbelt
+      - Rubeus
+      - SharpHound
+      - SharpUp
+      - Certify
+      - SafetyKatz
+      - SharpKatz
+      - SharpDPAPI
+      - SharpChrome
+      - Watson
+      - SharpView
+      - SharpWMI
+      - Snaffler
+      - SharpRDP
+      - Whisker
+      - SharpGPOAbuse
+      - SweetPotato
+      - GodPotato
+      - BadPotato
+      - SharpEfsPotato
+      - Inveigh
+      - SharpLAPS
+      - StandIn
+      - KrbRelayUp
+      - ADCollector
+      - SharpSCCM
+      - SharpMapExec
+      - SharpPersist
+      - SharpSecDump
+      - Koh
+  condition: selection
+level: critical
+tags:
+  - attack.execution
+  - attack.t1620
+  - attack.credential_access

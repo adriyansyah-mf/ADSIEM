@@ -3,8 +3,8 @@
 rule ADSIEM_Script_PowerShell_Download_Cradle
 {
     meta:
-        description = "PowerShell download-and-execute cradle (IEX of a downloaded string), as droppers and loaders use"
-        severity = "high"
+        description = "PowerShell download-and-execute cradle (IEX of a downloaded string), as droppers and loaders use. Medium: official installers (Chocolatey) use the same line"
+        severity = "medium"
         mitre = "T1059.001"
     strings:
         $iex = /(IEX|Invoke-Expression)\s*\(?\s*\(?\s*New-Object\s+(System\.)?Net\.WebClient\)?\s*\.\s*Download(String|Data)\s*\(/ nocase

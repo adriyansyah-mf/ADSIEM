@@ -31,6 +31,7 @@ import (
 	"github.com/siem-platform/agent/internal/dnssink"
 	"github.com/siem-platform/agent/internal/drivers"
 	"github.com/siem-platform/agent/internal/enrollment"
+	"github.com/siem-platform/agent/internal/filetrust"
 	"github.com/siem-platform/agent/internal/fim"
 	"github.com/siem-platform/agent/internal/firewall"
 	"github.com/siem-platform/agent/internal/fullscan"
@@ -53,6 +54,7 @@ import (
 	"github.com/siem-platform/agent/internal/projscan"
 	"github.com/siem-platform/agent/internal/ransomguard"
 	"github.com/siem-platform/agent/internal/rollback"
+	"github.com/siem-platform/agent/internal/rootkit"
 	"github.com/siem-platform/agent/internal/samples"
 	"github.com/siem-platform/agent/internal/scriptscan"
 	"github.com/siem-platform/agent/internal/sensorstat"
@@ -62,6 +64,7 @@ import (
 	"github.com/siem-platform/agent/internal/usbguard"
 	"github.com/siem-platform/agent/internal/webblock"
 	"github.com/siem-platform/agent/internal/winsensor"
+	"github.com/siem-platform/agent/internal/yara"
 	"github.com/siem-platform/agent/internal/yarascan"
 )
 
@@ -337,6 +340,9 @@ func run(configPath string, stop <-chan struct{}) {
 	ioaEngine := ioa.New(ioa.Options{
 		Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
 		Mode: func() string { return polStore.Current().Settings.IOA },
+		// block mode: stop the chain's processes, quarantine a dropped program
+		Kill:       scriptscan.KillProcess,
+		Quarantine: func(path string) error { return task.QuarantineFile(path) },
 		Excluded: func(image, commandLine string) bool {
 			return polStore.Current().Settings.Excluded(policy.ScopeIOA,
 				policy.Match{Image: image, Path: image, CommandLine: commandLine})
@@ -475,6 +481,30 @@ func run(configPath string, stop <-chan struct{}) {
 	// written, every program that starts, and on Linux checks programs before
 	// they run: scanFiles is set once it exists (nil until then: allowed).
 	var scanFiles atomic.Pointer[yarascan.Scanner]
+	// New processes from script hosts, LOLBins, Office or user-writable
+	// folders get their private memory scanned with the same YARA rules a
+	// little after they start (unpacked payloads exist only in memory).
+	var memWatch *memscan.ProcWatcher
+	if !cfg.MemorySweep.Disabled && (runtime.GOOS == "linux" || runtime.GOOS == "windows") {
+		memWatch = &memscan.ProcWatcher{
+			Rules: func() *yara.Rules {
+				if sc := scanFiles.Load(); sc != nil {
+					return sc.Rules()
+				}
+				return nil
+			},
+			Push:     func(logType, line string) { buf.Push(tailer.Encode(logType, line)) },
+			Severity: yarascan.Severity,
+			RuleName: func(ns string) string {
+				if sc := scanFiles.Load(); sc != nil {
+					return sc.RuleName(ns)
+				}
+				return ns
+			},
+			Self: os.Getpid(),
+		}
+		go memWatch.Run(flowCtx)
+	}
 
 	// Execution prevention: the server's rules, enforced on Linux by the BPF
 	// LSM and/or a fanotify helper (before the program runs), on Windows by
@@ -606,7 +636,7 @@ func run(configPath string, stop <-chan struct{}) {
 	// and a BTF-enabled kernel; logs a warning and continues without it otherwise)
 	// Producers are stopped explicitly at shutdown, before the durable journal closes.
 	var stopProducers []func()
-	if procMon, err := procexec.StartWith(buf, linuxExecFeed(scripts, guard, projects, &scanFiles)); err != nil {
+	if procMon, err := procexec.StartWith(buf, linuxExecFeed(scripts, guard, projects, &scanFiles, memWatch)); err != nil {
 		slog.Warn("procexec monitor unavailable, continuing without it", "err", err)
 		if runtime.GOOS == "linux" {
 			sensorstat.Default.SetRunning(sensorstat.ProcExec, false, err.Error())
@@ -667,6 +697,18 @@ func run(configPath string, stop <-chan struct{}) {
 	// the ETW sensor hands it every driver load.
 	var driverGuard atomic.Pointer[drivers.Guard]
 
+	// AMSI / ETW bypasses inside processes (patched functions, hardware
+	// breakpoints on them): swept every minute, and a process that sets a
+	// thread context (ETW) is checked at once. Windows only; nothing elsewhere.
+	tamper := &memscan.TamperSweeper{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}
+	// signature (verified on Windows) and Mark of the Web of files: weighs
+	// the ML verdict, goes on the ML and YARA lines and on image loads from
+	// outside the system folders (DLL sideloading)
+	trust := &filetrust.Checker{}
+	if runtime.GOOS == "windows" && !cfg.MemorySweep.Disabled {
+		go tamper.Run(flowCtx)
+	}
+
 	// Windows process / network / DNS telemetry from ETW, without Sysmon
 	// (etw.mode: auto and on run it, Sysmon installed or not; off stops it).
 	if runtime.GOOS == "windows" && cfg.ETW.Mode != "off" {
@@ -676,7 +718,7 @@ func run(configPath string, stop <-chan struct{}) {
 		// it. Turning it off with Sysmon present left them all off.
 		if sensor, err := winsensor.StartWith(buf, winsensor.Options{
 			Disabled: cfg.ETW.DisabledEvents, OnFile: windowsFileFeed(onFile, projects),
-			OnProcess: windowsProcessFeed(preventer, &scanFiles), OnCommandLine: windowsCommandFeed(guard),
+			OnProcess: windowsProcessFeed(preventer, &scanFiles, memWatch), OnCommandLine: windowsCommandFeed(guard),
 			OnScript: func(a winsensor.AMSIScript) {
 				scripts.Offer(scriptscan.Script{PID: a.PID, Image: a.Image, App: a.App, Name: a.Name, Content: a.Content})
 				if guard != nil { // what the script really ran: the precursor PowerShell rules
@@ -686,6 +728,12 @@ func run(configPath string, stop <-chan struct{}) {
 			OnDriver: func(path string) {
 				if g := driverGuard.Load(); g != nil {
 					go g.Check(drivers.Resolve(path), drivers.EngineLoad) // hashing must not hold the sensor
+				}
+			},
+			Signer: trust.PathSignature,
+			OnSetContext: func(pid uint32) {
+				if !cfg.MemorySweep.Disabled {
+					tamper.Check(int(pid)) // queued, never blocks the sensor
 				}
 			}}); err != nil {
 			slog.Warn("ETW sensor unavailable, continuing without it", "err", err)
@@ -709,6 +757,12 @@ func run(configPath string, stop <-chan struct{}) {
 	if runtime.GOOS == "windows" && regWatcher == nil {
 		regWatcher = winsensor.StartRegistryWith(buf, winsensor.RegistryOptions{OnSet: onRegistrySet, Quiet: true})
 		stopProducers = append(stopProducers, regWatcher.Close)
+	}
+
+	// Processes hidden from /proc's listing (userland and getdents rootkits),
+	// found by probing pids: Linux, every 15 minutes, with the memory sweep
+	if runtime.GOOS == "linux" && !cfg.MemorySweep.Disabled {
+		go (&rootkit.Checker{Push: func(logType, line string) { buf.Push(tailer.Encode(logType, line)) }}).Run(flowCtx)
 	}
 
 	// Writable+executable private memory (injected code) in every process
@@ -942,9 +996,12 @@ func run(configPath string, stop <-chan struct{}) {
 				_, ok := malStore.Current().Lookup(sha)
 				return ok
 			},
+			Trust: trust.Lookup,
 		}
 		mlFiles = ml.Check
 	}
+
+	sightings := &filetrust.Sightings{Push: push, Signature: trust.PathSignature}
 
 	// On-access YARA scanning of risky directories with the server's rules
 	yaraScanner := yarascan.New(yarascan.Options{
@@ -952,7 +1009,14 @@ func run(configPath string, stop <-chan struct{}) {
 		MaxFileSize: cfg.Yara.MaxFileSizeMB << 20,
 		Push:        push,
 		CacheFile:   filepath.Join(task.StateDir(cfg), "yara_rules.json"),
-		OnHash:      malFiles.Check,
+		// known-malware hashes; a program starting is also a sighting (fleet
+		// prevalence by hash on the server)
+		OnHash: func(path, sha string, size int64, trigger string) bool {
+			if trigger == yarascan.TriggerExec || trigger == yarascan.TriggerExecCheck {
+				sightings.Seen(path, sha, size)
+			}
+			return malFiles.Check(path, sha, size, trigger)
+		},
 		// variants of known malware (TLSH), then the static ML check
 		OnData: func(path, sha string, data []byte, trigger string) bool {
 			hit := malFiles.CheckData(path, sha, data, trigger)
@@ -970,6 +1034,10 @@ func run(configPath string, stop <-chan struct{}) {
 		Quarantine:    quarantine,
 		IsQuarantined: func(path string) bool { return task.IsQuarantined(unpack.Outer(path)) },
 		OnQuarantined: stopDropper,
+		Annotate: func(path, sha string, data []byte) string {
+			return trust.Lookup(path, sha, data).Fields()
+		},
+		FromInternet: func(path string) bool { return filetrust.Zone(path) >= filetrust.ZoneInternet },
 	})
 	scanFiles.Store(yaraScanner)
 	if preventer != nil {
@@ -1225,6 +1293,7 @@ var urgentLogTypes = map[string]bool{
 	malhash.LogType: true, webblock.LogType: true, yarascan.LogType: true, prevent.LogType: true, prevent.WindowsLogType: true,
 	ransomguard.LogType: true, mlscan.LogType: true, "local_detection": true, "linux_sensor_health": true,
 	scriptscan.LogType: true, ioa.LogType: true, projscan.LogType: true, ipblock.LogType: true,
+	memscan.LogTypeEvasion: true,
 }
 
 func isUrgentEntry(entry string) bool {
@@ -1414,7 +1483,8 @@ func applyPolicy(s policy.Settings, pm *prevent.Manager, n *notify.Notifier, g *
 // prevention (nil: off) and to the file scanner, which scans each new
 // program ahead of every other file: Windows has no veto before a program
 // runs, so a program the scan quarantines is stopped right after it starts.
-func windowsProcessFeed(pm *prevent.Manager, scan *atomic.Pointer[yarascan.Scanner]) func(winsensor.ProcessStart) {
+func windowsProcessFeed(pm *prevent.Manager, scan *atomic.Pointer[yarascan.Scanner],
+	mem *memscan.ProcWatcher) func(winsensor.ProcessStart) {
 	return func(p winsensor.ProcessStart) {
 		if pm != nil {
 			pm.ObserveExec(prevent.ProcessStart{PID: p.PID, PPID: p.PPID, Image: p.Image, ParentImage: p.ParentImage})
@@ -1422,6 +1492,7 @@ func windowsProcessFeed(pm *prevent.Manager, scan *atomic.Pointer[yarascan.Scann
 		if sc := scan.Load(); sc != nil {
 			sc.ScanExec(p.Image, "")
 		}
+		mem.Offer(int(p.PID), p.Image) // memory YARA of a risky new process, later
 	}
 }
 
@@ -1444,9 +1515,10 @@ func windowsCommandFeed(g *ransomguard.Guard) func(winsensor.ProcessStart) {
 // (fanotify unavailable, or it answered too late) is scanned right after it
 // starts, read through /proc/<pid>/exe; one it checked is not read again.
 func linuxExecFeed(scripts *scriptscan.Scanner, g *ransomguard.Guard, projects *projscan.Scanner,
-	scan *atomic.Pointer[yarascan.Scanner]) func(procexec.Exec) {
+	scan *atomic.Pointer[yarascan.Scanner], mem *memscan.ProcWatcher) func(procexec.Exec) {
 	return func(ex procexec.Exec) {
 		scripts.OfferExec(ex.PID, ex.Image, ex.Args)
+		mem.Offer(int(ex.PID), ex.Image) // memory YARA of a risky new process, later
 		if sc := scan.Load(); sc != nil {
 			sc.ScanExec(ex.Image, fmt.Sprintf("/proc/%d/exe", ex.PID))
 		}

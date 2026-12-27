@@ -64,15 +64,20 @@ Most malware arrives wrapped, so on-access scanning also opens what a file conta
 
 | Container | What is checked |
 |---|---|
-| ZIP (also docx, xlsx, jar, apk) | every entry; nested archives too |
-| ISO 9660 disk images | every file (ISO names; UDF-only images are not opened) |
+| ZIP (also docx, xlsx, jar, apk) | every entry; nested archives too. ZipCrypto entries are tried with a few common passwords (`infected`, `malware`, `1234`, `password`...); others stay closed |
+| 7-Zip, RAR (1.5 to 5) | every entry (LZMA, LZMA2, BCJ, deflate, bzip2...; RAR's own compression). Encrypted archives stay closed |
+| Cabinet (.cab, and inside MSI) | every file of stored and MSZIP folders; LZX and Quantum folders stay closed |
+| ISO 9660 disk images | every file (ISO names) |
+| VHD, VHDX, UDF-only ISO, raw disk images (.img: MBR, FAT, exFAT, NTFS) | carved: programs (sized from their PE headers), shortcuts and scripts found at 512-byte sector boundaries (`carved-0x<offset>.exe/.lnk/.txt`). The file system is not read, so a compressed or fragmented file is missed |
+| Compound files: .doc, .xls, .ppt, vbaProject.bin (inside .docm/.xlsm), MSI, .msg | VBA macro source, one text file per module (`vba/<module>.bas`); packages embedded with *Insert object* (Ole10Native: the file under its own name); streams holding a program, a cabinet, a shortcut or a script (MSI custom action DLLs) |
+| OneNote (.one) | files dropped onto a page (`onenote-embedded-N.hta/.exe/...`, named by content) |
 | gzip, tar | the content / every entry |
 | Windows shortcut (LNK) | its target, working directory and arguments, as text (`lnk-target.txt`): the command a malicious shortcut runs |
 | HTML smuggling | base64 blobs of 1 KB or more that decode to a program, an archive, a shortcut or an Office/MSI file (`html-blob-N`) |
 
 A file inside is reported as `outer|inner`, for example `C:\Users\bob\Downloads\invoice.zip|invoice.pdf.exe` (`file.path` in the alert). Blocking (known-malware block, `ml_action: block`) quarantines the outer file. Exclusions by path still match: `C:\Tools\` covers `C:\Tools\x.zip|a.exe`.
 
-Bounds: 3 levels of nesting, 1000 files, 64 MB per file, 256 MB per container, compression ratio 200 (archive bombs). Encrypted entries, 7z and RAR are not opened (logged at debug level). `yarascan.Options.NoUnpack` turns it off.
+Bounds: 3 levels of nesting, 1000 files, 64 MB per file, 256 MB per container, compression ratio 200 (archive bombs). Encrypted entries that no common password opens are left closed (logged at debug level). `yarascan.Options.NoUnpack` turns it off.
 
 ## Built-in rule pack
 

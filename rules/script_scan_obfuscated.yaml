@@ -1,0 +1,25 @@
+title: Obfuscated Script Ran
+id: rule-script-scan-obfuscated
+description: >-
+  A script no YARA rule matched hides what it does, with at least two of:
+  code built from character codes, escape ticks inside keywords, keywords
+  split into short concatenated pieces, reordered format strings, a
+  compressed or long base64 payload decoded in the script, XOR decoding,
+  AMSI or ETW internals touched from the script (script.obfuscation_reasons,
+  script.obfuscation_score). Admin scripts rarely do two of these. Read
+  script.excerpt and the full script (AMSI content or the file); never
+  stopped on this alone (T1027, T1059).
+logsource:
+  product: script
+  service: scan
+detection:
+  selection:
+    event.action: script_scan
+    script.rules: heuristic/obfuscation
+  condition: selection
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1027
+  - attack.execution
+  - attack.t1059

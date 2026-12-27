@@ -20,6 +20,7 @@ const (
 	imageEvent
 	accessEvent
 	amsiEvent
+	dotnetEvent
 	// writeEvent: the guard-only Kernel-File session (opens and writes).
 	writeEvent
 )

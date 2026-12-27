@@ -1,0 +1,25 @@
+title: .NET Assembly Loaded From Memory By PowerShell
+id: rule-win-dotnet-memory-assembly-powershell
+description: >-
+  PowerShell loaded a .NET assembly that has no file on disk
+  ([Reflection.Assembly]::Load($bytes)), the way offensive toolkits
+  (PowerSharpPack, Invoke-* wrappers) run C# tools without dropping them.
+  Some admin modules embed a DLL the same way: check dotnet.assembly and
+  the script block logged before it, and exclude known modules.
+logsource:
+  product: windows
+  service: etw_dotnet
+detection:
+  selection:
+    event.action: dotnet_memory_assembly
+    process.executable|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\powershell_ise.exe'
+  condition: selection
+level: medium
+tags:
+  - attack.defense_evasion
+  - attack.t1620
+  - attack.execution
+  - attack.t1059.001

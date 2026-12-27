@@ -25,6 +25,8 @@ type Sensor struct {
 	done     chan struct{}
 	once     sync.Once
 	onScript func(AMSIScript)
+	// onSetContext: a process set a thread context (OnSetContext)
+	onSetContext func(pid uint32)
 }
 
 // LogTypeStatus reports the sensor's own losses (SIEM events, and the
@@ -117,10 +119,24 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 			s.sessions = append(s.sessions, ses)
 		}
 	}
+	// .NET modules loaded from memory (execute-assembly): optional too.
+	if !off[GroupDotNet] {
+		ses, err := etw.Start(etw.Config{Name: "SIEMAgent-DotNet", Providers: []etw.Provider{{GUID: dotnetProvider,
+			Keywords: dotnetLoaderKW, EventIDs: []uint16{dotnetModuleLoad}}}}, push(dotnetEvent))
+		if err != nil {
+			slog.Warn("etw: .NET assembly loads unavailable", "err", err)
+		} else {
+			s.sessions = append(s.sessions, ses)
+		}
+	}
 	// Process access is optional: without it the rest still runs.
 	if !off[GroupAccess] {
+		ids := []uint16{auditOpenProcess}
+		if opts.OnSetContext != nil {
+			ids = append(ids, auditSetContext)
+		}
 		ses, err := etw.Start(etw.Config{Name: "SIEMAgent-Access", Providers: []etw.Provider{{GUID: auditAPIProvider,
-			EventIDs: []uint16{auditOpenProcess}}}}, push(accessEvent))
+			EventIDs: ids}}}, push(accessEvent))
 		if err != nil {
 			slog.Warn("etw: process access telemetry unavailable", "err", err)
 		} else {
@@ -135,13 +151,16 @@ func StartWith(buf *buffer.Buffer, opts Options) (*Sensor, error) {
 	files := newFileTracker(j, uint32(windows.GetCurrentProcessId()), longPathName)
 	files.onFile = opts.OnFile
 	files.onDriver = opts.OnDriver
+	files.signer = opts.Signer
 	access := newAccessTracker(j, uint32(windows.GetCurrentProcessId()))
+	dotnet := newDotNetTracker(j, uint32(windows.GetCurrentProcessId()))
 	s.onScript = opts.OnScript
-	go s.run(j, files, access, buf)
+	s.onSetContext = opts.OnSetContext
+	go s.run(j, files, access, dotnet, buf)
 	return s, nil
 }
 
-func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker, buf *buffer.Buffer) {
+func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker, dotnet *dotnetTracker, buf *buffer.Buffer) {
 	defer close(s.done)
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -176,7 +195,15 @@ func (s *Sensor) run(j *processJoiner, files *fileTracker, access *accessTracker
 					emit(LogTypeProcess, j.provider(src.ev, now)...)
 				}
 			case accessEvent:
+				if src.ev.ID == auditSetContext {
+					if pid := access.setContext(src.ev); pid != 0 && s.onSetContext != nil {
+						s.onSetContext(pid)
+					}
+					return
+				}
 				emit(LogTypeAccess, access.openProcess(src.ev, now))
+			case dotnetEvent:
+				emit(LogTypeDotNet, dotnet.moduleLoad(src.ev, now))
 			case amsiEvent:
 				if sc, ok := j.amsiScript(src.ev); ok && s.onScript != nil {
 					s.onScript(sc)

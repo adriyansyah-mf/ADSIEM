@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/siem-platform/agent/internal/filetrust"
 	"github.com/siem-platform/agent/internal/mlscore"
 )
 
@@ -177,9 +178,57 @@ func ClassifyAt(m, elf *mlscore.Model, data []byte, path string) (v Verdict, ok 
 	return v, true
 }
 
+// Weigh adjusts a PE verdict for what the model cannot see: whether the OS
+// verified the file's signature, and whether it was downloaded from the
+// internet. The model leaves Authenticode out (static-ml.md, Features), and
+// its false positives on known-good software are mostly signed installer
+// stubs and plug-ins, while dropped payloads are unsigned and carry a Mark
+// of the Web.
+//
+//   - verified (embedded or catalog): one level down, never certain. Stolen
+//     and fraudulently bought certificates exist, so a signed file that
+//     scores malicious is still reported, as suspicious.
+//   - invalid (changed after signing, or a distrusted certificate):
+//     suspicious goes up to malicious, not certain.
+//   - unsigned and downloaded from the internet: suspicious goes up to
+//     malicious, not certain.
+//
+// Nothing goes from clean to flagged, and nothing becomes certain here: the
+// quarantine bar stays the model's own 0.01% threshold.
+func Weigh(v Verdict, in filetrust.Info) Verdict {
+	if v.Kind != "pe" || !in.PE || v.Level == "clean" {
+		return v
+	}
+	v.Reasons = append([]string(nil), v.Reasons...)
+	switch {
+	case in.Trusted():
+		who := in.Publisher
+		if who == "" {
+			who = "a Windows catalog"
+		}
+		if v.Level == "malicious" {
+			v.Level = "suspicious"
+		} else {
+			v.Level = "clean"
+		}
+		v.Certain = false
+		v.Reasons = append(v.Reasons, "signed by "+who+", signature verified: one level down")
+	case in.Status == filetrust.StatusInvalid && v.Level == "suspicious":
+		v.Level = "malicious"
+		v.Reasons = append(v.Reasons, "signature does not match the file or its certificate is distrusted: one level up")
+	case in.Status == filetrust.StatusUnsigned && in.FromInternet() && v.Level == "suspicious":
+		v.Level = "malicious"
+		v.Reasons = append(v.Reasons, "unsigned and downloaded from the internet: one level up")
+	}
+	return v
+}
+
 // Event is one file over a threshold.
 type Event struct {
 	Verdict
+	// Trust: signature and origin of the file (empty for files that did not
+	// go through a Trust lookup).
+	Trust  filetrust.Info
 	Action string // detected or quarantined
 	SHA256 string
 	Path   string
@@ -211,6 +260,7 @@ func (e Event) Line() string {
 	if e.Error != "" {
 		fmt.Fprintf(&sb, " error=%s", kv(e.Error))
 	}
+	sb.WriteString(e.Trust.Fields())
 	return sb.String()
 }
 
@@ -226,6 +276,9 @@ type Checker struct {
 	// Known, when set and true, leaves out files the known-malware hash
 	// database already reports (and blocks).
 	Known func(sha string) bool
+	// Trust, when set, gives the signature and origin of a flagged file
+	// (internal/filetrust), which Weigh folds into the verdict.
+	Trust func(path, sha string, data []byte) filetrust.Info
 
 	mu   sync.Mutex
 	last map[string]time.Time
@@ -244,10 +297,22 @@ func (c *Checker) Check(path, sha string, data []byte, trigger string) bool {
 		return false
 	}
 	v, ok := ClassifyAt(c.Model, c.ELF, data, path)
-	if !ok || v.Level == "clean" || !c.first(path+"|"+sha) {
+	if !ok || v.Level == "clean" {
 		return false
 	}
-	e := Event{Verdict: v, Action: "detected", SHA256: sha, Path: path, Size: int64(len(data)), Trigger: trigger}
+	// only flagged files are looked up: verifying a signature reads the
+	// whole file again
+	var trust filetrust.Info
+	if c.Trust != nil {
+		trust = c.Trust(path, sha, data)
+		if v = Weigh(v, trust); v.Level == "clean" {
+			return false
+		}
+	}
+	if !c.first(path + "|" + sha) {
+		return false
+	}
+	e := Event{Verdict: v, Trust: trust, Action: "detected", SHA256: sha, Path: path, Size: int64(len(data)), Trigger: trigger}
 	if mode == ModeBlock && v.Level == "malicious" && !v.Certain {
 		e.Reasons = append(e.Reasons, "under the quarantine threshold (0.01% false positives): reported only")
 	}

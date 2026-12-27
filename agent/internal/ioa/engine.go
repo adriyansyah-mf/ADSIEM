@@ -4,8 +4,12 @@
 // executed). It reads the sensor lines the agent already produces (Windows
 // ETW, Linux eBPF) and reports a chain once every step of a rule was seen.
 //
-// Detect only for now: a match is reported (log type ioa_detection), the
-// processes are left alone.
+// A match is reported (log type ioa_detection). With the group policy's ioa
+// block, a high or critical chain is also stopped: the process that did the
+// last step and what it started, the chain's first process too when it is a
+// shell, script host or a program from a user folder (never an Office app,
+// a web server or a system process), and a program from a user folder that
+// did the last step is quarantined.
 package ioa
 
 import (
@@ -40,8 +44,14 @@ const (
 type Options struct {
 	// Push sends one line of LogType to the server.
 	Push func(logType, line string)
-	// Mode is the group policy's ioa setting: off or detect ("" is detect).
+	// Mode is the group policy's ioa setting: off, detect or block ("" is
+	// detect).
 	Mode func() string
+	// Kill stops one process (block mode). Nil: block reports only.
+	Kill func(pid uint32) error
+	// Quarantine locks the file of a program that did the last step of a
+	// stopped chain, when it runs from a user folder (block mode).
+	Quarantine func(path string) error
 	// Excluded: the group policy's exclusions with the ioa scope.
 	Excluded func(image, commandLine string) bool
 	// Self is the agent's own process: its children are never reported.
@@ -184,8 +194,8 @@ func (e *Engine) mode() string {
 		return "detect"
 	}
 	switch m := e.opt.Mode(); m {
-	case "off":
-		return "off"
+	case "off", "block":
+		return m
 	default:
 		return "detect"
 	}
@@ -446,14 +456,101 @@ func (e *Engine) report(m *mark, ev Event, p *proc, now time.Time) {
 	if a.parent != nil {
 		parent = a.parent.image
 	}
-	if e.opt.Push != nil {
-		e.opt.Push(LogType, Line(Detection{
-			Rule: m.rule, Action: "detected",
-			Image: p.image, PID: p.pid, CommandLine: p.commandLine, User: p.user,
-			AnchorImage: a.image, AnchorPID: a.pid, AnchorCommandLine: a.commandLine, ParentImage: parent,
-			Chain: m.chain,
-		}))
+	d := Detection{
+		Rule: m.rule, Action: "detected",
+		Image: p.image, PID: p.pid, CommandLine: p.commandLine, User: p.user,
+		AnchorImage: a.image, AnchorPID: a.pid, AnchorCommandLine: a.commandLine, ParentImage: parent,
+		Chain: m.chain,
 	}
+	if e.mode() == "block" && blocking(m.rule) && e.opt.Kill != nil {
+		e.stopChain(&d, a, p)
+	}
+	if e.opt.Push != nil {
+		e.opt.Push(LogType, Line(d))
+	}
+}
+
+// blocking: rules whose chain is stopped in block mode. Medium rules (an
+// encoded PowerShell, a project on an odd port) are left to the analyst.
+func blocking(r *Rule) bool { return r.Severity == "high" || r.Severity == "critical" }
+
+// neverStopped: programs a chain may start in, or pass through, that are not
+// the attacker's to lose (the user's documents, a site, the desktop, the OS).
+var neverStopped = set("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "mspub.exe",
+	"visio.exe", "msaccess.exe", "w3wp.exe", "httpd.exe", "nginx.exe", "tomcat.exe", "tomcat8.exe", "tomcat9.exe",
+	"tomcat10.exe", "httpd", "apache2", "nginx", "lighttpd", "php-fpm*", "caddy", "uwsgi", "explorer.exe",
+	"svchost.exe", "services.exe", "lsass.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe",
+	"dwm.exe", "systemd", "init", "sshd", "sshd.exe", "sudo", "su", "login", "gnome-shell", "Xorg")
+
+// anchorStopped: a chain's first process that is stopped with the rest.
+func anchorStopped(img string) bool {
+	return in(shells, img) || in(winLaunchers, img) || in(downloaders, img) || in(reverseShellImages, img) ||
+		userWritable(img) || hiddenHome(img)
+}
+
+// stopChain kills the processes of a chain (block mode) and fills d with what
+// was done: the last step's process and its descendants, and the anchor's
+// tree when the anchor is the attacker's.
+func (e *Engine) stopChain(d *Detection, a, p *proc) {
+	roots := []*proc{p}
+	if a != nil && a != p && anchorStopped(a.image) && !in(neverStopped, a.image) {
+		roots = append(roots, a)
+	}
+	var targets []*proc
+	seen := map[uint32]bool{}
+	for _, r := range roots {
+		for _, q := range e.tree(r) {
+			if !seen[q.pid] && q.pid > 4 && q.pid != e.opt.Self && !in(neverStopped, q.image) {
+				seen[q.pid] = true
+				targets = append(targets, q)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		d.Action, d.Error = "detected", "nothing stoppable: the processes are system or business programs"
+		return
+	}
+	var errs []string
+	// children first: a parent stopped first could start another
+	for i := len(targets) - 1; i >= 0; i-- {
+		q := targets[i]
+		if err := e.opt.Kill(q.pid); err != nil {
+			errs = append(errs, fmt.Sprintf("%d: %v", q.pid, err))
+			continue
+		}
+		d.Stopped = append(d.Stopped, q.pid)
+	}
+	d.Action = "blocked"
+	if len(d.Stopped) == 0 {
+		d.Action = "detected"
+	}
+	if len(errs) > 0 {
+		d.Error = "not stopped: " + strings.Join(errs, "; ")
+	}
+	if e.opt.Quarantine != nil && userWritable(p.image) && !in(neverStopped, p.image) {
+		if err := e.opt.Quarantine(p.image); err != nil {
+			d.Error = strings.TrimPrefix(d.Error+"; quarantine: "+err.Error(), "; ")
+		} else {
+			d.Quarantined = p.image
+		}
+	}
+	slog.Warn("ioa: chain stopped", "rule", d.Rule.ID, "stopped", d.Stopped, "quarantined", d.Quarantined, "error", d.Error)
+}
+
+// tree is p and every process the engine knows under it, parents before
+// children.
+func (e *Engine) tree(p *proc) []*proc {
+	children := map[*proc][]*proc{}
+	for _, q := range e.procs {
+		if q.parent != nil {
+			children[q.parent] = append(children[q.parent], q)
+		}
+	}
+	out := []*proc{p}
+	for i := 0; i < len(out) && len(out) < 256; i++ {
+		out = append(out, children[out[i]]...)
+	}
+	return out
 }
 
 // gc forgets expired marks, old processes, stale backlogs and cooldowns.

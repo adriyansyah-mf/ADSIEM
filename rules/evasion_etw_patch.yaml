@@ -1,0 +1,22 @@
+title: User-Mode ETW Function Patched In Process
+id: rule-evasion-etw-patch
+description: >-
+  The agent found EtwEventWrite, EtwEventWriteFull or NtTraceEvent patched in a running process
+  (evasion.function): its first bytes now return at once (evasion.shape
+  early_return; evasion.bytes against evasion.expected, the agent's own copy).
+  This is how in-memory User-Mode ETW bypasses work: the process no longer writes user-mode ETW events (.NET assembly loads, AMSI, PowerShell logging), so telemetry about what it does is lost.
+  Hooking products write a jump there, which is not reported. Investigate
+  the process (process.executable, process.pid), its parent and what it ran
+  just before; isolate the host if the process is a script host.
+logsource:
+  product: evasion
+  service: detection
+detection:
+  selection:
+    event.action: etw_patch
+    evasion.shape: early_return
+  condition: selection
+level: high
+tags:
+  - attack.defense_evasion
+  - attack.t1562.001

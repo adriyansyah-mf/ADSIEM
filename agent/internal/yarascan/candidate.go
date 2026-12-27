@@ -36,7 +36,7 @@ var carrierExt = map[string]bool{
 	".zip": true, ".rar": true, ".7z": true, ".gz": true, ".tgz": true, ".tar": true, ".xz": true, ".bz2": true,
 	".iso": true, ".img": true, ".vhd": true, ".vhdx": true, ".cab": true,
 	".docm": true, ".dotm": true, ".xlsm": true, ".xlsb": true, ".xltm": true, ".pptm": true, ".potm": true,
-	".doc": true, ".xls": true, ".ppt": true, ".rtf": true, ".one": true, ".chm": true,
+	".doc": true, ".xls": true, ".ppt": true, ".rtf": true, ".one": true, ".onepkg": true, ".chm": true, ".msg": true,
 	".html": true, ".htm": true, ".svg": true, ".xhtml": true, ".mht": true,
 }
 
@@ -141,6 +141,9 @@ var magic = [][]byte{
 	[]byte("\xcf\xfa\xed\xfe"),          // Mach-O
 	[]byte("<?php"),                     // PHP
 	[]byte("MSCF"),                      // CAB
+	[]byte("vhdxfile"),                  // VHDX
+	[]byte("conectix"),                  // VHD (dynamic: the footer copy at the start)
+	[]byte{0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D}, // OneNote section
 }
 
 // Interesting reports whether a file outside the roots is worth a scan: its

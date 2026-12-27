@@ -5,9 +5,24 @@ trees for ordered chains of behaviour and reports a chain once every step was
 seen. It reads the telemetry the sensors already produce (Windows ETW, Linux
 eBPF), so it needs no driver and runs the same on both OSes.
 
-**Detect only.** A match raises an alert (`ioa_detection` → `rules/ioa_*.yaml`);
-nothing is stopped. Blocking comes later, rule by rule, once a rule has run in
-detect mode without false positives across the fleet.
+A match raises an alert (`ioa_detection` → `rules/ioa_*.yaml`). In **block**
+mode (group policy `ioa: block`) a **high or critical** chain is also stopped
+right after its last step is seen:
+
+- the process that did the last step and every process the engine knows
+  under it, children first;
+- the chain's first process too when it is a shell, script host, LOLBin,
+  downloader or a program from a user folder;
+- never an Office app, a web server, `explorer.exe`, a system process
+  (`svchost`, `lsass`, `csrss`, `winlogon`, `systemd`, `init`, `sshd`...) or the
+  agent itself;
+- a program from a user folder (Temp, Downloads, AppData, ProgramData,
+  `/tmp`, `/dev/shm`) that did the last step is quarantined.
+
+The line then says `ioa.action: blocked` with `ioa.stopped_pids`,
+`ioa.quarantined` and `error.message` for what could not be done. Medium
+chains (encoded PowerShell, a project on an odd port, injection from a user
+folder) are reported only, in block mode too.
 
 ## Rules
 
@@ -135,7 +150,7 @@ pop-up and both alerts within a minute.
 
 ## Turning it off, excluding programs
 
-Policies → group → **Behaviour chains (IOA)**: Detect (default) or Off.
+Policies → group → **Behaviour chains (IOA)**: Detect (default), Block or Off.
 
 False positives (deployment tools, admin scripts, a web app that legitimately
 shells out): add an exclusion with the **Behaviour (IOA)** scope. It is
@@ -147,14 +162,15 @@ completed it: program (image), path prefix or command-line substring.
 1. Deploy agent 1.23.0+; IOA runs in detect mode by default.
 2. Watch `IOA:` alerts for one to two weeks. Note which programs trigger
    which rules on legitimate activity and exclude them per group.
-3. A rule with no legitimate hits across the fleet is a candidate for a block
-   mode (suspend the chain's process tree), which will be added per rule.
+3. When the high and critical rules show no legitimate hits in a group (or
+   their false positives are excluded), switch that group to Block.
 
 ## Limits
 
-- Windows has no pre-execution veto without a kernel driver: when block mode
-  comes it will stop the chain right after the step is seen (ETW latency:
-  milliseconds to a second), not before.
+- Windows has no pre-execution veto without a kernel driver: block mode stops
+  the chain right after the step is seen (ETW latency: milliseconds to a
+  second), not before. What the last step did (a connection, a file read)
+  has happened.
 - Linux network lines name the process by pid only; a connection from a
   forked child that never exec'd is not tied to its tree.
 - Linux exec paths are what was passed to execve; a relative path (`./x`) is

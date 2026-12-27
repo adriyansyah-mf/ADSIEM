@@ -78,8 +78,8 @@ type Settings struct {
 	// exec until the file engines scanned it (fanotify, fail open); on or
 	// off. Empty (a server from before it) is on.
 	ExecScan string `json:"exec_scan"`
-	// IOA: behaviour chains (internal/ioa): off or detect; empty (a server
-	// from before it) is detect.
+	// IOA: behaviour chains (internal/ioa): off, detect or block (stop a
+	// high or critical chain); empty (a server from before it) is detect.
 	IOA string `json:"ioa"`
 	// AppControl: Windows App Control (internal/appcontrol) built from the
 	// prevention block rules: off, audit or enforce; empty (a server from
