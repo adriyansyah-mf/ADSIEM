@@ -67,10 +67,29 @@ func modules(h windows.Handle, filter uint32) []module {
 	return out
 }
 
-// images caches parsed disk images by path, size and modification time.
+// images caches parsed disk images by path, size and modification time,
+// within one sweep: the same DLLs load in every script host. An image holds
+// its whole file, so the cache is bounded in bytes and dropped after each
+// sweep (dropImages).
 var images struct {
 	sync.Mutex
-	m map[string]*diskImage
+	m     map[string]*diskImage
+	bytes int64
+}
+
+// imageCacheMax bounds the bytes the image cache holds.
+var imageCacheMax int64 = 64 << 20
+
+func dropImages() {
+	images.Lock()
+	images.m, images.bytes = nil, 0
+	images.Unlock()
+}
+
+func cachedImageBytes() int64 {
+	images.Lock()
+	defer images.Unlock()
+	return images.bytes
 }
 
 func imageOf(path string) *diskImage {
@@ -93,11 +112,18 @@ func imageOf(path string) *diskImage {
 	if err != nil {
 		return nil
 	}
-	images.Lock()
-	if images.m == nil || len(images.m) > 512 {
-		images.m = map[string]*diskImage{}
+	size := int64(len(b))
+	if size > imageCacheMax {
+		return img // checked, not kept
 	}
-	images.m[key] = img
+	images.Lock()
+	if images.m == nil || images.bytes+size > imageCacheMax {
+		images.m, images.bytes = map[string]*diskImage{}, 0
+	}
+	if _, ok := images.m[key]; !ok {
+		images.m[key] = img
+		images.bytes += size
+	}
 	images.Unlock()
 	return img
 }
@@ -196,10 +222,6 @@ func (s *stomper) checkStomping(pid int, image, trigger string, budget *int) []T
 	for _, m := range modules(h, filter) {
 		if *budget <= 0 {
 			break
-		}
-		if l := strings.ToLower(m.path); strings.Contains(l, `ssembly
-ativeimages_`) || strings.Contains(l, `microsoft.net`) {
-			continue // .NET native images: large, and not where payloads hide
 		}
 		if l := strings.ToLower(m.path); strings.Contains(l, `\assembly\nativeimages_`) || strings.Contains(l, `\microsoft.net\`) {
 			continue // .NET native images: large, and not where payloads hide

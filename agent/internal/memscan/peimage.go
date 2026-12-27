@@ -58,6 +58,9 @@ func parseImage(b []byte) (*diskImage, error) {
 	nsec := int(u16(b, coff+2))
 	optSize := int(u16(b, coff+16))
 	opt := coff + 20
+	if optSize < 96 || opt+optSize > len(b) {
+		return nil, errBadImage
+	}
 	img := &diskImage{data: b, timeDateStamp: u32(b, coff+4), exports: map[string]uint32{}}
 	var dd int
 	switch u16(b, opt) {
@@ -66,7 +69,7 @@ func parseImage(b []byte) (*diskImage, error) {
 		dd = opt + 96
 	case 0x20b:
 		img.is64 = true
-		img.imageBase = binary.LittleEndian.Uint64(b[opt+24 : opt+32])
+		img.imageBase = uint64(u32(b, opt+24)) | uint64(u32(b, opt+28))<<32
 		dd = opt + 112
 	default:
 		return nil, errBadImage

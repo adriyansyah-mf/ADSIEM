@@ -115,3 +115,16 @@ func TestCheckQueueThrottles(t *testing.T) {
 	}
 	_ = bytes.Equal
 }
+
+// A per-process check reads memory that process controls; a parser bug it
+// trips must cost that check only, never the agent.
+func TestGuardedCheckRecovers(t *testing.T) {
+	ev := guarded(1234, "evil.exe", func() []TamperEvent { var b []byte; _ = b[5]; return nil })
+	if ev != nil {
+		t.Fatalf("events %v", ev)
+	}
+	want := []TamperEvent{{PID: 1}}
+	if got := guarded(1, "a.exe", func() []TamperEvent { return want }); len(got) != 1 {
+		t.Fatalf("events %v", got)
+	}
+}

@@ -124,3 +124,39 @@ func TestLongestDiffRun(t *testing.T) {
 		t.Fatalf("run %d total %d", run, total)
 	}
 }
+
+// The header page comes from another process's memory, which that process
+// can write: a PE signature near the end of the page must not crash the agent.
+func TestParseImageTruncatedOptionalHeader(t *testing.T) {
+	b := make([]byte, 4096)
+	b[0], b[1] = 'M', 'Z'
+	binary.LittleEndian.PutUint32(b[0x3C:], 4070)
+	copy(b[4070:], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(b[4094:], 0x20b)
+	if _, err := parseImage(b); err == nil {
+		t.Fatal("a cut optional header is not a usable image")
+	}
+}
+
+func TestParseImageSurvivesMutatedHeaders(t *testing.T) {
+	orig := tinyPE(t)
+	seed := uint32(1)
+	next := func() uint32 { seed = seed*1664525 + 1013904223; return seed }
+	for i := 0; i < 20000; i++ {
+		b := append([]byte(nil), orig...)
+		for k := 0; k < 1+int(next()%4); k++ {
+			b[int(next())%min(len(b), 1024)] = byte(next())
+		}
+		if n := int(next()) % len(b); n > 0x40 && i%3 == 0 {
+			b = b[:n]
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Fatalf("case %d: panic %v", i, r)
+				}
+			}()
+			parseImage(b)
+		}()
+	}
+}

@@ -163,3 +163,24 @@ func TestNoStompingInAFreshPowerShell(t *testing.T) {
 	}
 	t.Logf("read %d MB of module code", ((1<<30)-budget)>>20)
 }
+
+// The parsed images hold whole files: their cache is bounded in bytes and
+// emptied after every sweep, so the agent does not keep Office's DLLs.
+func TestImageCacheIsBoundedInBytes(t *testing.T) {
+	defer func(n int64) { imageCacheMax = n; dropImages() }(imageCacheMax)
+	dropImages()
+	imageCacheMax = 4 << 20
+	sys := filepath.Join(os.Getenv("SystemRoot"), "System32")
+	for _, dll := range []string{"kernel32.dll", "kernelbase.dll", "ntdll.dll", "user32.dll", "shell32.dll", "combase.dll", "ole32.dll"} {
+		if imageOf(filepath.Join(sys, dll)) == nil {
+			t.Fatalf("%s: not parsed", dll)
+		}
+		if n := cachedImageBytes(); n > imageCacheMax {
+			t.Fatalf("after %s: %d bytes cached, max %d", dll, n, imageCacheMax)
+		}
+	}
+	dropImages()
+	if n := cachedImageBytes(); n != 0 {
+		t.Fatalf("after a drop: %d bytes", n)
+	}
+}

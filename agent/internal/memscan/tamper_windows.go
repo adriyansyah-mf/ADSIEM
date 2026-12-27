@@ -87,7 +87,10 @@ func (s *TamperSweeper) Run(ctx context.Context) {
 			return
 		case pid := <-s.kick:
 			if pid != self {
-				s.emit(checkProcess(pid, ProcessImage(pid), funcs, true, "set_thread_context"))
+				image := ProcessImage(pid)
+				s.emit(guarded(pid, image, func() []TamperEvent {
+					return checkProcess(pid, image, funcs, true, "set_thread_context")
+				}))
 			}
 		case <-t.C:
 			procs, err := Processes()
@@ -98,7 +101,9 @@ func (s *TamperSweeper) Run(ctx context.Context) {
 				if p.PID == self || ctx.Err() != nil {
 					continue
 				}
-				s.emit(checkProcess(p.PID, p.Image, funcs, wantThreads(p.Image), "sweep"))
+				s.emit(guarded(p.PID, p.Image, func() []TamperEvent {
+					return checkProcess(p.PID, p.Image, funcs, wantThreads(p.Image), "sweep")
+				}))
 			}
 			// module stomping, in the script hosts and LOLBins payloads hide in
 			budget := stompBudget
@@ -106,8 +111,11 @@ func (s *TamperSweeper) Run(ctx context.Context) {
 				if p.PID == self || ctx.Err() != nil || !wantThreads(p.Image) {
 					continue
 				}
-				s.emit(stomp.checkStomping(p.PID, p.Image, "sweep", &budget))
+				s.emit(guarded(p.PID, p.Image, func() []TamperEvent {
+					return stomp.checkStomping(p.PID, p.Image, "sweep", &budget)
+				}))
 			}
+			dropImages()
 		}
 	}
 }
