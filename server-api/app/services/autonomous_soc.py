@@ -141,3 +141,30 @@ def render_incident_report(report: dict, index: dict, debate: dict, gate: GateRe
     else:
         lines.append("No action was proposed.")
     return "\n".join(lines)
+
+
+SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+@dataclass(frozen=True)
+class AutoSettings:
+    enabled: bool
+    min_severity: str
+
+
+def severity_at_least(severity: str, floor: str) -> bool:
+    """An unknown severity is below every floor."""
+    rank = SEVERITY_RANK.get(severity)
+    return rank is not None and rank >= SEVERITY_RANK.get(floor, SEVERITY_RANK["high"])
+
+
+async def autonomous_settings(db) -> AutoSettings:
+    from sqlalchemy import select
+
+    from app.models.models import PlatformSetting
+    rows = await db.execute(select(PlatformSetting.key, PlatformSetting.value).where(
+        PlatformSetting.key.in_(("ai_autonomous_soc_enabled", "ai_autonomous_min_severity"))))
+    values = {k: (v or "").strip().lower() for k, v in rows}
+    floor = values.get("ai_autonomous_min_severity", "")
+    return AutoSettings(values.get("ai_autonomous_soc_enabled") == "true",
+                        floor if floor in SEVERITY_RANK else "high")

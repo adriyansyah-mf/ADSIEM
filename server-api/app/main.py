@@ -103,6 +103,8 @@ _DEFAULT_SETTINGS = [
     ("knowledge_pat_url", "https://codeload.github.com/swisskyrepo/PayloadsAllTheThings/zip/refs/heads/master", False, "Where the PayloadsAllTheThings zip is downloaded from — point it at an internal mirror if the server has no GitHub access"),
     ("ninerouter_search_provider", "searxng",            False, "9router /v1/search provider/combo for AI research queries (searxng, tavily, or a dashboard search-combo for multi-provider auto-fallback)"),
     ("ai_analyst_enabled", "true",                      False, "Enable automatic AI triage on every alert (true/false)"),
+    ("ai_autonomous_soc_enabled", "false",             False, "Let the AI investigate qualifying alerts on its own and, when its review panel confirms an attack, contain it and write an incident report (true/false). Off: the AI only investigates when an analyst starts it"),
+    ("ai_autonomous_min_severity", "high",             False, "Minimum alert severity the autonomous AI SOC investigates on its own (info/low/medium/high/critical)"),
     ("ai_confidence_threshold","0.0",                    False, "Minimum AI confidence (0.0-1.0) to create/escalate a case — notes always written regardless"),
     ("ueba_alerts_enabled", "false",                    False, "Raise an alert (and through AI triage, a case) for UEBA anomalies (true/false). Off: anomalies and entity risk scores are still recorded on the UEBA page"),
     ("ai_min_severity",    "high",                      False, "Minimum alert severity investigated by the AI analyst (info/low/medium/high/critical); lower alerts get status below_threshold"),
@@ -491,7 +493,9 @@ async def _migrate_investigation_ledger_columns() -> None:
         for col in ("phase VARCHAR(20)", "report_json JSONB", "debate JSONB",
                     "budget_overrides JSONB NOT NULL DEFAULT '{}'::jsonb",
                     "lease_owner VARCHAR(120)", "lease_expires_at TIMESTAMPTZ",
-                    "rounds_used INTEGER NOT NULL DEFAULT 0", "active_seconds DOUBLE PRECISION NOT NULL DEFAULT 0"):
+                    "rounds_used INTEGER NOT NULL DEFAULT 0", "active_seconds DOUBLE PRECISION NOT NULL DEFAULT 0",
+                    "mode VARCHAR(20) NOT NULL DEFAULT 'manual'", "trigger_alert_id UUID", "gate JSONB",
+                    "incident_report TEXT"):
             await conn.execute(text(f"ALTER TABLE case_investigations ADD COLUMN IF NOT EXISTS {col}"))
         for col in ("created_by_investigation_id UUID", "promoted_at TIMESTAMPTZ", "promoted_by UUID"):
             await conn.execute(text(f"ALTER TABLE flow_artifacts ADD COLUMN IF NOT EXISTS {col}"))
