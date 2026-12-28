@@ -148,7 +148,8 @@ def test_health_events_raise_alerts(event, title, level):
     sig.load_from_yaml_list(_load("rules/*.yaml"))
     assert not sig.load_errors, sig.load_errors
     line = health_line(event, status="freed", threshold=85.0, percent_before=90.0, percent_after=84.0,
-                       days_deleted=3, deleted_before="2026-11-09T00:00:00+00:00")
+                       days_deleted=3, deleted_before="2026-11-09T00:00:00+00:00", cause="other_data",
+                       es_size="1.6GB", disk_used="169.1GB", disk_total="194.8GB")
     fields, _ = dec.decode_named("siem_agent", line)
     view = dict(fields, raw_message=line, log_type="siem_agent", hostname="elasticsearch")
     got = {m["title"]: m["level"] for m in _LOOP.run_until_complete(sig.evaluate(view))}
@@ -330,3 +331,80 @@ def test_loop_passes_the_hook_only_when_archive_enabled(monkeypatch, enabled, ex
         _LOOP.run_until_complete(guard_mod.es_disk_guard_loop())
     assert len(calls) == 1
     assert (calls[0] is arun.archive_before_delete) == expect_hook and (calls[0] is not None) == expect_hook
+
+
+# --- what fills the disk, and one alert per episode ---------------------------
+
+class SharedDiskES(FakeES):
+    """A disk shared with other data: Elasticsearch's own indices are small."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/_cat/allocation":
+            assert request.url.params.get("bytes") == "b"
+            total = 200 * 2**30
+            used = int(total * self.percent() / 100)
+            return httpx.Response(200, json=[{"node": "es1", "disk.percent": str(round(self.percent())),
+                                              "disk.indices": str(2 * 2**30), "disk.used": str(used),
+                                              "disk.total": str(total)},
+                                             {"node": "UNASSIGNED", "disk.percent": None}])
+        return super().handler(request)
+
+
+def test_the_result_says_what_fills_the_disk():
+    # 2026-12-28: 86% of a 195 GB disk, Elasticsearch 1.6 GB of it, the rest
+    # other projects and backups; the alert blamed Elasticsearch every hour
+    es = SharedDiskES(days=0, other=86)
+    result = run(es)
+    assert result["status"] == "blocked"
+    assert result["es_bytes"] == 2 * 2**30 and result["disk_total_bytes"] == 200 * 2**30
+    assert result["cause"] == "other_data"
+    logs = SharedDiskES(days=5, base=80)
+    logs_result = run(logs)
+    assert logs_result["cause"] == "other_data"  # 2 GB of 180 GB: still not the logs
+
+    class FullOfLogs(SharedDiskES):
+        def handler(self, request):
+            resp = super().handler(request)
+            if request.url.path == "/_cat/allocation":
+                rows = resp.json()
+                rows[0]["disk.indices"] = str(int(rows[0]["disk.used"]) * 3 // 4)
+                return httpx.Response(200, json=rows)
+            return resp
+    assert run(FullOfLogs(days=0, other=90))["cause"] == "logs"
+    # a cluster that reports only percentages (older versions, the plain fake) has no cause
+    assert run(FakeES(days=0, other=20)).get("cause") is None
+
+
+class FakeRedis:
+    def __init__(self):
+        self.kv = {}
+
+    async def get(self, key):
+        return self.kv.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.kv[key] = str(value)
+
+    async def delete(self, key):
+        self.kv.pop(key, None)
+
+
+def test_disk_full_is_reported_once_per_episode():
+    r = FakeRedis()
+
+    def needed(status, percent, days_deleted=0):
+        return _LOOP.run_until_complete(guard_mod.report_needed(
+            r, {"status": status, "percent_before": percent, "days_deleted": days_deleted}))
+    assert needed("blocked", 86.0) is True
+    # the same state an hour later, or after a worker restart: no new alert
+    assert needed("blocked", 86.0) is False
+    assert needed("blocked", 87.0) is False
+    # climbing toward the 95% flood stage: reported again
+    assert needed("blocked", 89.0) is True
+    assert needed("blocked", 90.0) is False
+    # deleting logs early is an action: always reported
+    assert needed("freed", 86.0, days_deleted=1) is True
+    # back under the threshold ends the episode; the next one is reported at once
+    assert needed("ok", 78.0) is False
+    assert needed("blocked", 86.0) is True
+    assert guard_mod.REPORT_KEY in r.kv

@@ -63,6 +63,14 @@ Disk is usually the first limit: about 1,000 EPS at ~300 bytes a line is ~25 GB 
 day in Elasticsearch. Set `retention_logs_days` and keep `es_disk_guard_percent`
 on, or give Elasticsearch its own volume.
 
+The disk guard measures the whole disk Elasticsearch stores its data on, which
+is often shared with the database, backups and other services. Its alerts
+carry `es_size`, `disk_used` and `disk_total`, and `cause=other_data` when
+Elasticsearch is the smaller part (deleting logs cannot help: free the other
+data). "Elasticsearch Disk Full - Ingest At Risk" is raised once when the disk
+goes over the threshold, again when it climbs 3 more points, and once a day
+while it stays there; worker restarts do not raise it again.
+
 ## Checking for stuck lines
 
 ```sh

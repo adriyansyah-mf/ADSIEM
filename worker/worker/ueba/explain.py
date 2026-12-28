@@ -109,9 +109,17 @@ def build_baseline(vectors: Iterable[dict], keys: list[str]) -> dict:
     rows = list(vectors)
     if not rows:
         return {}
+    return baseline_from_matrix(np.array([[float(r.get(k, 0.0)) for k in keys] for r in rows], dtype=float), keys)
+
+
+def baseline_from_matrix(X: np.ndarray, keys: list[str]) -> dict:
+    """build_baseline over a feature matrix (one row per snapshot, columns in
+    keys order): the trainer keeps snapshots as a matrix, not as dicts."""
+    if len(X) == 0:
+        return {}
     baseline: dict[str, dict] = {}
-    for key in keys:
-        col = np.array([float(r.get(key, 0.0)) for r in rows])
+    for j, key in enumerate(keys):
+        col = X[:, j]
         if key == "hour_of_day":
             hours = np.bincount(np.clip(col.astype(int), 0, 23), minlength=24)
             baseline[key] = {"freq": (hours / hours.sum()).round(4).tolist(),
@@ -123,7 +131,7 @@ def build_baseline(vectors: Iterable[dict], keys: list[str]) -> dict:
             "scale": round(_scale(col, median), 4),
             "p95": round(float(np.percentile(col, 95)), 4),
         }
-    baseline["_n"] = len(rows)
+    baseline["_n"] = len(X)
     return baseline
 
 

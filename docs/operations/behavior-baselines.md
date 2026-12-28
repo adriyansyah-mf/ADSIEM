@@ -42,7 +42,8 @@ UEBA (`worker/worker/ueba/`) models four entity types. Users and IP addresses co
 \* context only: volume never raises an anomaly on its own. Typical findings: a host suddenly reaching 180 ports (internal scan, T1046), a web server spawning shells (T1059), a burst of never-seen programs (T1204), a tool running on 12 hosts within the hour (T1570).
 
 - **Group baselines**: snapshots are stored under the entity's real group (all four types; before, every snapshot was `default`). After each hourly training, a group with at least 50 active snapshot-hours gets its own population baseline (`ueba:baseline:<type>:<group>`); reasons then read "vs typical … (group blue)". Smaller groups use the global one. An entity with 12+ hours of its own history is still compared with itself first.
+- **Training memory**: training reads the last 7 days of active snapshots one entity type at a time, streamed from the database in batches of 5,000, and keeps them as a float matrix (`trainer.load_snapshots`). Until 2026-12-28 it loaded every snapshot of every type as ORM objects at once: 750,000 rows (about 2.2 KB each) took a worker past its 2 GB limit 10 minutes after each start, the kernel killed it, the next worker took over the loop and died 10 minutes later, and training never completed. The same 67,200 rows now peak at 18 MB instead of 146 MB (`tests/worker/test_ueba_train.int.py`).
 - **Throttling**: telemetry is high volume, so host and process entities are scored at most once a minute each; counters update on every event.
 - **Dashboard**: Behavior analytics → Entity type → Hosts / Programs; the model panel shows host and program snapshot counts.
 
-Tests: `tests/worker/test_ueba_entities.py`.
+Tests: `tests/worker/test_ueba_entities.py`, `tests/worker/test_ueba_train_memory.py`, `tests/worker/test_ueba_train.int.py` (needs `TEST_DATABASE_URL`).

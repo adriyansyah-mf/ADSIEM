@@ -57,17 +57,41 @@ async def run_task(client: httpx.AsyncClient, path: str, *, params: dict | None 
     raise TimeoutError(f"elasticsearch task {task} still running after {max_wait:.0f}s")
 
 
+def _num(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+async def disk_usage(client: httpx.AsyncClient) -> dict | None:
+    """The fullest data node's disk: percent, and in bytes what Elasticsearch's
+    indices take (es_bytes) of what is used and of the disk (None when the
+    cluster does not say). The disk is often shared with other data."""
+    resp = await client.get("/_cat/allocation", params={
+        "format": "json", "bytes": "b", "h": "node,disk.indices,disk.used,disk.total,disk.percent"})
+    resp.raise_for_status()
+    rows = [r for r in resp.json() if _num(r.get("disk.percent")) is not None]  # UNASSIGNED has no disk
+    if not rows:
+        return None
+    row = max(rows, key=lambda r: _num(r.get("disk.percent")))
+    return {"percent": _num(row.get("disk.percent")), "es_bytes": _num(row.get("disk.indices")),
+            "used_bytes": _num(row.get("disk.used")), "total_bytes": _num(row.get("disk.total"))}
+
+
 async def disk_percent(client: httpx.AsyncClient) -> float | None:
     """The fullest data node's disk usage in percent (None when unknown)."""
-    resp = await client.get("/_cat/allocation", params={"format": "json", "h": "node,disk.percent"})
-    resp.raise_for_status()
-    values = []
-    for row in resp.json():
-        try:
-            values.append(float(row.get("disk.percent")))
-        except (TypeError, ValueError):
-            continue  # the UNASSIGNED row has no disk
-    return max(values) if values else None
+    usage = await disk_usage(client)
+    return usage["percent"] if usage else None
+
+
+def _cause(usage: dict | None) -> str | None:
+    """logs when Elasticsearch's indices are most of the used disk, other_data
+    when something else fills it (deleting logs cannot help), None when the
+    cluster reports no byte counts."""
+    if not usage or usage["es_bytes"] is None or not usage["used_bytes"]:
+        return None
+    return "logs" if usage["es_bytes"] >= usage["used_bytes"] / 2 else "other_data"
 
 
 async def oldest_log(client: httpx.AsyncClient) -> datetime | None:
@@ -131,7 +155,37 @@ async def guard(client: httpx.AsyncClient, threshold: float, keep_days: int, *,
             break
     else:
         result["status"] = "still_full"  # the per-run limit was reached: the next run continues
+    usage = await disk_usage(client)
+    if usage and usage["es_bytes"] is not None:
+        result.update(es_bytes=int(usage["es_bytes"]), disk_used_bytes=int(usage["used_bytes"] or 0),
+                      disk_total_bytes=int(usage["total_bytes"] or 0), cause=_cause(usage))
     return result
+
+
+# One alert per episode: the disk stays over the threshold for days, the guard
+# runs hourly and after every worker start, and each run raised a critical
+# alert (2026-12-28). Redis keeps the percent last reported, shared by all
+# workers, so a restart does not report it again.
+REPORT_KEY = "es_disk_guard:full_reported"
+REPORT_AGAIN_POINTS = 3.0      # reported again when usage climbs this much toward the 95% flood stage
+REPORT_AGAIN_SECONDS = 86400   # and once a day while it lasts
+
+
+async def report_needed(redis, result: dict) -> bool:
+    """Whether this run's result raises an alert. Deleting logs early is always
+    reported; a disk that stays full is reported when the episode starts, when
+    it climbs REPORT_AGAIN_POINTS more, and once a day."""
+    if result["status"] == "ok":
+        await redis.delete(REPORT_KEY)
+        return False
+    if result.get("days_deleted"):
+        return True
+    percent = result.get("percent_before") or 0.0
+    last = await redis.get(REPORT_KEY)
+    if last is not None and percent < float(last) + REPORT_AGAIN_POINTS:
+        return False
+    await redis.set(REPORT_KEY, percent, ex=REPORT_AGAIN_SECONDS)
+    return True
 
 
 async def _report(result: dict, threshold: float) -> None:
@@ -144,7 +198,13 @@ async def _report(result: dict, threshold: float) -> None:
         event, agent_id=None, group_id="default", hostname="elasticsearch",
         status=result["status"], threshold=threshold, percent_before=result["percent_before"],
         percent_after=result["percent_after"], days_deleted=result["days_deleted"],
-        documents_deleted=result["documents_deleted"], deleted_before=result["deleted_before"]))
+        documents_deleted=result["documents_deleted"], deleted_before=result["deleted_before"],
+        cause=result.get("cause"), es_size=_size(result.get("es_bytes")),
+        disk_used=_size(result.get("disk_used_bytes")), disk_total=_size(result.get("disk_total_bytes"))))
+
+
+def _size(n: int | None) -> str | None:
+    return None if n is None else f"{n / 2**30:.1f}GB"
 
 
 async def _archive_hook() -> Callable[[date], Awaitable[None]] | None:
@@ -168,6 +228,8 @@ async def es_disk_guard_loop() -> None:
                 result = await guard(es_client._get_client(), threshold, keep_days, before_delete=hook)
                 if result["status"] != "ok":
                     log.warning("es_disk_guard", **result)
+                from worker.redis_client import get_redis
+                if await report_needed(await get_redis(), result):
                     await _report(result, threshold)
         except Exception as exc:  # noqa: BLE001
             log.error("es_disk_guard_failed", error=str(exc))
