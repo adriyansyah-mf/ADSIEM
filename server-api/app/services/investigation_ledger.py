@@ -39,7 +39,7 @@ SIEM_TOOLS = {
     "network_flows", "network_overview",
 }
 TIER0_TOOLS = SIEM_TOOLS | {"list_hosts", "list_artifacts", "get_flow_rows", "lookup_malwarebazaar",
-                            "create_artifact", "record_hypothesis", "load_skill"}
+                            "create_artifact", "record_hypothesis", "load_skill", "draft_knowledge", "draft_playbook"}
 ENDPOINT_TOOLS = {"run_artifact", "run_command"}
 # what an analyst may add to a running investigation's queue (commands keep their own approval flow)
 ANALYST_TOOLS = SIEM_TOOLS | {"run_artifact"}
@@ -68,6 +68,7 @@ def _clip(value: Any, n: int) -> str:
 
 def action_kind(tool: str) -> str:
     return {"run_artifact": "artifact", "run_command": "command", "create_artifact": "authoring",
+            "draft_knowledge": "authoring", "draft_playbook": "authoring",
             "record_hypothesis": "analysis", "load_skill": "analysis"}.get(tool, "siem_query")
 
 

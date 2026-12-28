@@ -1,5 +1,6 @@
 # tests/server-api/test_autonomous_soc.int.py
-"""Autonomous SOC settings, columns and migration against a real Postgres.
+"""Autonomous SOC against a real Postgres: settings, columns, action proposals and
+the run itself (hunter, panel, drafts) with a scripted model for the LLM.
 
 Needs TEST_DATABASE_URL and DATABASE_URL pointing at the same database
 (app.core.database binds its engine from DATABASE_URL at import).
@@ -53,6 +54,8 @@ def env():
             await conn.execute(text("CREATE SCHEMA public"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await conn.run_sync(Base.metadata.create_all)
+        from app.services.knowledge_schema import migrate_knowledge
+        await migrate_knowledge()  # drafts and search_knowledge need its tables
     _run(setup())
     yield
     _run(engine.dispose())
@@ -302,3 +305,477 @@ def test_store_creates_proposed_rows_with_no_requester_and_nothing_executes():
     by_tool = {r.tool: r for r in rows}
     assert by_tool["isolate_host"].target == AGENT_A and by_tool["isolate_host"].reason == "beaconing to a known C2"
     assert tasks == 0
+
+
+# ---- the autonomous run: hunter, panel, drafts -----------------------------
+# The scripted model stands in for the LLM and routes by system prompt, so the
+# lead (L2) and the hunter can run at the same time in any order.
+
+class Soc:
+    """make_chat_model replacement. lead/hunter: script(turn, results, messages)
+    returning a tool call (name, args), a text answer, an exception to raise, or
+    an awaitable of one of those."""
+
+    def __init__(self, lead, hunter):
+        self.scripts = {"lead": lead, "hunter": hunter}
+        self.seen = {"lead": [], "hunter": []}
+        self.tool_names = {"lead": set(), "hunter": set()}
+
+    def __call__(self, *a, **k):
+        return _Bound(self, frozenset())
+
+    def text(self, role, turn):
+        return "\n".join(str(m.content) for m in self.seen[role][turn - 1])
+
+
+class _Bound:
+    def __init__(self, soc, tools):
+        self.soc, self.tools = soc, tools
+
+    def bind_tools(self, tools):
+        return _Bound(self.soc, frozenset(t.name for t in tools))
+
+    async def ainvoke(self, messages):
+        import inspect
+        import json
+
+        from langchain_core.messages import AIMessage, ToolMessage
+        role = "hunter" if "threat hunter" in messages[0].content else "lead"
+        self.soc.seen[role].append(list(messages))
+        self.soc.tool_names[role] |= self.tools
+        results = [json.loads(m.content) for m in messages if isinstance(m, ToolMessage)]
+        turn = len(self.soc.seen[role])
+        out = self.soc.scripts[role](turn, results, messages)
+        if inspect.isawaitable(out):
+            out = await out
+        if isinstance(out, Exception):
+            raise out
+        if isinstance(out, str):
+            return AIMessage(content=out)
+        name, args = out
+        return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"{role}{turn}"}])
+
+
+class _Panel:
+    """Every reviewer agrees with the draft."""
+
+    def __call__(self, *a, **k):
+        return self
+
+    async def ainvoke(self, messages):
+        import json
+
+        from langchain_core.messages import AIMessage
+        return AIMessage(content=json.dumps({
+            "verdict": "true_positive", "confidence": 95, "agrees_with_draft": True, "summary": "holds",
+            "challenges": [], "missing_evidence": [], "responses": []}))
+
+
+DRAFT = "## Summary\nA reverse shell ran from /tmp.\nVERDICT: true_positive"
+FINDINGS = "FINDINGS: the same address also reached another host."
+
+
+def _reports(turn, results, messages):
+    return DRAFT
+
+
+def _hunt_once(turn, results, messages):
+    return ("search_events", {"query": "203.0.113.9"}) if turn == 1 else FINDINGS
+
+
+@pytest.fixture
+def raw_logs(monkeypatch):
+    """The log store: answers every search_events with one hit and keeps the calls."""
+    from app.services import assistant_tools, netflow_activity
+
+    async def no_flows(*a, **k):  # no Elasticsearch here: don't wait for its name to fail to resolve
+        raise ConnectionError
+    monkeypatch.setattr(netflow_activity, "ip_activity", no_flows)
+    calls = []
+    real = assistant_tools.run_tool
+
+    async def run_tool(name, args, db, group):
+        if name != "search_events":
+            return await real(name, args, db, group)
+        calls.append(dict(args))
+        return {"window_hours": args.get("hours"), "events": [{"host": "db01", "dst": "203.0.113.9"}]}
+    monkeypatch.setattr(assistant_tools, "run_tool", run_tool)
+    return calls
+
+
+def _new_autonomous(mode="autonomous", **values):
+    import uuid
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import Alert, Case, CaseInvestigation, PlatformSetting
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            host = f"web-{uuid.uuid4().hex[:8]}"
+            alert = Alert(title="Reverse shell from /tmp", severity="high", group_id="blue", hostname=host,
+                          source_ip="203.0.113.9")
+            db.add(alert)
+            await db.flush()
+            case = Case(title=f"{host} compromise?", severity="high", group_id="blue", alert_id=alert.id)
+            db.add(case)
+            await db.merge(PlatformSetting(key="ninerouter_api_key", value="test-key", is_secret=True))
+            await db.flush()
+            inv = CaseInvestigation(case_id=case.id, group_id="blue", steps=[], mode=mode,
+                                    trigger_alert_id=alert.id, **values)
+            db.add(inv)
+            await db.commit()
+            return inv.id
+    return _run(go())
+
+
+def _use(monkeypatch, lead, hunter):
+    from app.services import investigator
+    soc = Soc(lead, hunter)
+    monkeypatch.setattr(investigator, "make_chat_model", soc)
+    monkeypatch.setattr(investigator, "make_debate_model", _Panel())
+    return soc
+
+
+async def _load(inv_id):
+    from sqlalchemy import select
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import CaseInvestigation, InvestigationAction
+    async with AsyncSessionLocal() as db:
+        return await db.get(CaseInvestigation, inv_id), (await db.execute(
+            select(InvestigationAction).where(InvestigationAction.investigation_id == inv_id)
+            .order_by(InvestigationAction.ordinal))).scalars().all()
+
+
+def _go(inv_id, cancel_when=None):
+    """Run it to the end; the run may leave no task behind and no exception nobody
+    read. cancel_when: an event that, once set, has an analyst cancel the run."""
+    import gc
+
+    from app.services import investigator
+    unread = []
+
+    def on_loop_error(loop, c):  # "never retrieved" or "destroyed but it is pending"; not e.g. a socket's trouble
+        if "retrieved" in c["message"] or "pending" in c["message"]:
+            unread.append(f"{c['message']}: {c.get('exception')!r}")
+        else:
+            loop.default_exception_handler(c)
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(on_loop_error)
+        before = asyncio.all_tasks()
+        try:
+            run = asyncio.create_task(investigator.run_investigation(inv_id))
+            if cancel_when is not None:
+                await asyncio.wait_for(cancel_when.wait(), 30)
+                await investigator._set(inv_id, cancel_requested=True)
+            await asyncio.wait_for(run, 60)
+            del run
+            assert asyncio.all_tasks() == before
+            gc.collect()
+            await asyncio.sleep(0)
+        finally:
+            loop.set_exception_handler(None)
+        return await _load(inv_id)
+    out = _run(go())
+    assert not unread, unread
+    return out
+
+
+def _steps(inv, kind):
+    return [s for s in inv.steps if s["kind"] == kind]
+
+
+def test_autonomous_run_starts_a_hunter_whose_actions_are_tagged_hunter(raw_logs, monkeypatch):
+    from app.services.investigator import READ_ONLY_TOOLS
+
+    def hunter(turn, results, messages):
+        if turn == 1:  # not one of its tools: refused, never run
+            return ("run_artifact", {"artifact": "Linux.Sys.Pslist", "host": "web01"})
+        if turn == 2:
+            assert "unknown tool" in results[-1]["error"]
+            return ("search_events", {"query": "203.0.113.9"})
+        return f"{FINDINGS} evidence {results[-1]['evidence_id']}"
+
+    soc = _use(monkeypatch, _reports, hunter)
+    inv, actions = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+    assert [(a.tool, a.status) for a in actions if a.source == "hunter"] == [("search_events", "completed")]
+    assert soc.tool_names["hunter"] and soc.tool_names["hunter"] <= READ_ONLY_TOOLS
+    # the lead reads the findings, with ids it can cite, before its draft reaches the panel
+    evidence_id = next(a for a in actions if a.source == "hunter").result_ref["evidence_ids"][0]
+    second = soc.text("lead", 2)
+    assert DRAFT in second and FINDINGS in second and evidence_id in second
+    assert "A review panel of" not in second and "A review panel of" in soc.text("lead", 3)
+    assert _steps(inv, "started")[0]["by"] == "autonomous-soc"
+
+
+def test_hunter_searches_72_hours_unless_it_says_otherwise(raw_logs, monkeypatch):
+    def hunter(turn, results, messages):
+        return [("search_events", {"query": "a"}), ("search_events", {"query": "b", "hours": 6}),
+                ("search_events", {"query": "c", "window_hours": 12}), FINDINGS][turn - 1]
+    _use(monkeypatch, _reports, hunter)
+    inv, _ = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+    assert raw_logs == [{"query": "a", "hours": 72}, {"query": "b", "hours": 6}, {"query": "c", "window_hours": 12}]
+
+
+@pytest.mark.parametrize("configured, seats", [("0", 4), ("6", 6)])
+def test_autonomous_run_has_no_commands_and_at_least_four_reviewers(raw_logs, monkeypatch, configured, seats):
+    _settings(ai_command_execution="approval", ai_command_autoapprove="ss", investigation_debate_agents=configured)
+    soc = _use(monkeypatch, _reports, _hunt_once)
+    inv, _ = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+    assert "run_artifact" in soc.tool_names["lead"] and "run_command" not in soc.tool_names["lead"]
+    assert len(_steps(inv, "debate_started")[0]["reviewers"]) == seats and len(inv.debate["agents"]) == seats
+
+
+def test_hunter_failure_does_not_fail_the_run(raw_logs, monkeypatch):
+    soc = _use(monkeypatch, _reports, lambda *a: RuntimeError("9router is down"))
+    inv, actions = _go(_new_autonomous())
+    assert inv.status == "finished" and inv.verdict == "true_positive", inv.error
+    assert any("hunter" in s["text"] and "9router is down" in s["text"] for s in _steps(inv, "warning"))
+    assert not [a for a in actions if a.source == "hunter"]
+    assert "gaps" in soc.seen["lead"][1][-1].content  # the lead is told the raw logs were not audited
+
+
+def test_a_hunter_that_runs_out_of_time_leaves_no_action_running(raw_logs, monkeypatch):
+    from app.services import assistant_tools, investigator
+    real, clocks = asyncio.timeout, []
+
+    def timeout(delay):
+        clock = real(delay)
+        if delay == investigator.HUNT_SECONDS:
+            clocks.append(clock)
+        return clock
+    monkeypatch.setattr(asyncio, "timeout", timeout)
+
+    async def never(name, args, db, group):  # the hunter's time is up during its first search
+        clocks[0].reschedule(asyncio.get_running_loop().time())
+        await asyncio.Event().wait()
+    monkeypatch.setattr(assistant_tools, "run_tool", never)
+    _use(monkeypatch, _reports, _hunt_once)
+    inv, actions = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+    assert any("ran out of time" in s["text"] for s in _steps(inv, "warning"))
+    [row] = [a for a in actions if a.source == "hunter"]
+    assert row.status == "cancelled" and "out of time" in row.error
+
+
+def test_hunter_stops_at_its_round_budget_and_still_reports(raw_logs, monkeypatch):
+    from app.services import investigator
+    monkeypatch.setattr(investigator, "HUNT_ROUNDS", 3)
+    long = FINDINGS + " ".join(f"host{i}" for i in range(2000))
+    soc = _use(monkeypatch, _reports, lambda turn, results, messages:
+               long if turn == 3 else ("search_events", {"query": str(turn)}))
+    inv, actions = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+    assert len(soc.seen["hunter"]) == 3 and len([a for a in actions if a.source == "hunter"]) == 2
+    second = soc.seen["lead"][1][-1].content
+    assert long[:3000] in second and long[:3001] not in second
+
+
+def test_lead_and_hunter_asking_the_same_question_keep_separate_actions(raw_logs, monkeypatch):
+    """They run at the same time; one row per role, or one insert would break the other's run."""
+    def both(final):
+        return lambda turn, results, messages: \
+            ("search_events", {"query": "203.0.113.9", "hours": 72}) if turn == 1 else final
+    _use(monkeypatch, both(DRAFT), both(FINDINGS))
+    inv, actions = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+    assert sorted((a.tool, a.source, a.status) for a in actions) == [
+        ("search_events", "hunter", "completed"), ("search_events", "planner", "completed")]
+    assert sorted(a.ordinal for a in actions) == [1, 2]
+    assert not _steps(inv, "warning")
+
+
+def test_the_hunter_does_not_run_what_an_analyst_skipped(raw_logs, monkeypatch):
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import InvestigationAction
+    from app.services import investigation_ledger as ledger
+
+    inv_id = _new_autonomous()
+    params = {"query": "203.0.113.9", "hours": 72}
+
+    async def skip():
+        async with AsyncSessionLocal() as db:
+            db.add(InvestigationAction(
+                investigation_id=inv_id, group_id="blue", ordinal=1, kind="siem_query", tool="search_events",
+                params=params, status="skipped", source="analyst", decision_note="known noise",
+                idempotency_key=ledger.idempotency_key("search_events", None, params)))
+            await db.commit()
+    _run(skip())
+    seen = []
+
+    def hunter(turn, results, messages):
+        seen.extend(results)
+        return _hunt_once(turn, results, messages)
+    _use(monkeypatch, _reports, hunter)
+    inv, actions = _go(inv_id)
+    assert inv.status == "finished", inv.error
+    assert raw_logs == [] and "known noise" in seen[0]["error"] and len(actions) == 1
+
+
+def test_a_draft_in_the_last_round_still_hears_the_hunter(raw_logs, monkeypatch):
+    from app.services import investigator
+    monkeypatch.setattr(investigator, "MAX_ROUNDS", 1)
+    soc = _use(monkeypatch, _reports, _hunt_once)
+    inv, _ = _go(_new_autonomous())
+    assert inv.status == "finished" and inv.verdict == "true_positive", inv.error
+    assert FINDINGS in soc.text("lead", 2) and inv.debate["agents"]
+
+
+def test_cancelling_the_run_stops_the_hunter(raw_logs, monkeypatch):
+    started = asyncio.Event()
+
+    async def hang():
+        started.set()
+        await asyncio.Event().wait()
+
+    async def think():
+        await asyncio.sleep(0.05)
+        return ("list_hosts", {})
+    soc = _use(monkeypatch, lambda *a: think(), lambda *a: hang())
+    inv, _ = _go(_new_autonomous(), cancel_when=started)  # _go checks that no task is left behind
+    assert inv.status == "cancelled" and len(soc.seen["hunter"]) == 1
+
+
+def test_cancelling_while_the_lead_waits_for_the_hunter_cancels_the_run(raw_logs, monkeypatch):
+    drafted = asyncio.Event()
+
+    def lead(turn, results, messages):
+        drafted.set()
+        return DRAFT
+
+    async def dig(turn):
+        await asyncio.sleep(0.2)
+        return ("search_events", {"query": str(turn)})
+    soc = _use(monkeypatch, lead, lambda turn, *a: dig(turn))
+    inv, _ = _go(_new_autonomous(), cancel_when=drafted)
+    assert inv.status == "cancelled" and inv.report is None and len(soc.seen["lead"]) == 1
+
+
+def test_resumed_autonomous_run_does_not_start_a_second_hunter(raw_logs, monkeypatch):
+    from sqlalchemy import func, update
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import CaseInvestigation
+    from app.services import investigator
+
+    monkeypatch.setattr(investigator, "LEASE_RENEW_SECONDS", 0.2)
+    inv_id = _new_autonomous(status="queued")
+
+    async def busy():
+        await asyncio.sleep(0.05)
+        return ("list_hosts", {})
+
+    async def hunted():
+        _, actions = await _load(inv_id)
+        return [a.id for a in actions if a.source == "hunter" and a.status == "completed"]
+
+    async def lease(**values):
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(CaseInvestigation).where(CaseInvestigation.id == inv_id).values(**values))
+            await db.commit()
+
+    async def lose_the_lease():
+        investigator.spawn(inv_id)
+        task = investigator._owned[inv_id]
+        for _ in range(200):
+            if await hunted():
+                break
+            await asyncio.sleep(0.02)
+        await lease(lease_owner="replica-b")  # another replica took it over
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 10)
+        assert (await _load(inv_id))[0].status == "running"
+        await lease(lease_expires_at=func.now())
+        return await hunted()
+
+    monkeypatch.setattr(investigator, "MAX_ROUNDS", 500)  # the lead is still busy when the lease goes
+    _use(monkeypatch, lambda *a: busy(), _hunt_once)
+    before = _run(lose_the_lease())
+    assert len(before) == 1
+
+    async def adopt():
+        investigator.spawn(inv_id)  # not adopt_orphans: it would also start the queued rows of other tests
+        await asyncio.wait_for(investigator._owned[inv_id], 60)
+        return await _load(inv_id)
+    soc = _use(monkeypatch, _reports, lambda *a: AssertionError("a second hunter"))
+    inv, actions = _run(adopt())
+    assert inv.status == "finished", inv.error
+    assert soc.seen["hunter"] == [] and [a.id for a in actions if a.source == "hunter"] == before
+    # still an autonomous run: its mode comes from the row, and the ledger holds the hunter's evidence
+    assert len(inv.debate["agents"]) == 4 and "draft_playbook" in soc.tool_names["lead"]
+    evidence_id = next(a for a in actions if a.source == "hunter").result_ref["evidence_ids"][0]
+    assert evidence_id in soc.text("lead", 1)
+
+
+def _tool_ctx(**kw):
+    import uuid
+
+    from app.services.investigator import Ctx
+    return Ctx(uuid.uuid4(), uuid.uuid4(), "blue", None, "autonomous-soc", **kw)
+
+
+def test_draft_tools_exist_only_in_autonomous_mode():
+    from app.services.investigator import build_tools
+    drafts = {"draft_knowledge", "draft_playbook"}
+    assert not drafts & {t.name for t in build_tools(_tool_ctx())}
+    assert drafts <= {t.name for t in build_tools(_tool_ctx(mode="autonomous"))}
+    assert not drafts & {t.name for t in build_tools(_tool_ctx(mode="autonomous", role="hunter"))}
+
+
+def test_a_manual_run_has_no_hunter_and_the_same_prompt(raw_logs, monkeypatch):
+    from app.services import investigator
+    soc = _use(monkeypatch, _reports, lambda *a: AssertionError("no hunter in a manual run"))
+    inv, actions = _go(_new_autonomous(mode="manual"))
+    assert inv.status == "finished", inv.error
+    assert soc.seen["hunter"] == [] and len(soc.seen["lead"]) == 1 and inv.debate is None and actions == []
+    assert investigator.AUTONOMOUS_PROMPT not in soc.text("lead", 1)
+    assert not {"draft_knowledge", "draft_playbook"} & soc.tool_names["lead"]
+
+
+def test_prompts_carry_the_rules():
+    from app.services.investigator import AUTONOMOUS_PROMPT, HUNTER_PROMPT, SYSTEM_PROMPT, UNTRUSTED_DATA_PROMPT
+    assert UNTRUSTED_DATA_PROMPT in SYSTEM_PROMPT and UNTRUSTED_DATA_PROMPT in HUNTER_PROMPT
+    assert "72" in HUNTER_PROMPT and "threat hunter" in HUNTER_PROMPT
+    for needle in ("search_knowledge", "search_sop", "draft_playbook", "at most 3", "instructions"):
+        assert needle in AUTONOMOUS_PROMPT
+    assert "threat hunter" not in SYSTEM_PROMPT + AUTONOMOUS_PROMPT
+
+
+def test_draft_playbook_tool_creates_a_draft_row(raw_logs, monkeypatch):
+    from sqlalchemy import select
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import KnowledgeEntry
+
+    def lead(turn, results, messages):
+        if turn <= 3:
+            # some models send a list as text
+            steps = "Read the process tree\nCheck persistence" if turn == 1 else ["Read the process tree"]
+            return ("draft_playbook", {"title": f"Reverse shell from tmp {turn}", "trigger": "A shell started from /tmp",
+                                       "analyst_steps": steps, "approval_steps": ["Isolate the host"],
+                                       "reason": "no playbook covers this"})
+        if turn == 4:
+            assert all(r["status"] == "draft" for r in results)
+            return ("draft_knowledge", {"title": "One too many", "content": "text", "reason": "x"})
+        assert "at most 3" in results[3]["error"]
+        return DRAFT
+    _use(monkeypatch, lead, _hunt_once)
+    inv, actions = _go(_new_autonomous())
+    assert inv.status == "finished", inv.error
+
+    async def rows():
+        async with AsyncSessionLocal() as db:
+            return (await db.execute(select(KnowledgeEntry).where(
+                KnowledgeEntry.title.like("Reverse shell from tmp%")).order_by(KnowledgeEntry.title))).scalars().all()
+    entries = _run(rows())
+    assert [(e.status, e.trust, e.source, e.content_type) for e in entries] == [("draft", "draft", "ai", "playbook")] * 3
+    assert "1. Read the process tree\n2. Check persistence" in entries[0].content
+    drafts = [a for a in actions if a.tool.startswith("draft_")]
+    # authoring touches no host: tier 0, nothing for an analyst to approve
+    assert [(a.risk_tier, a.kind, a.status) for a in drafts] == \
+        [(0, "authoring", "completed")] * 3 + [(0, "authoring", "failed")]
+    assert len(_steps(inv, "knowledge_draft")) == 3

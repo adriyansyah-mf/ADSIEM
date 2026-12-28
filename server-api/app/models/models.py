@@ -554,7 +554,7 @@ class InvestigationAction(Base):
     approval_reason   = Column(Text)                         # why the policy wants a person
     # queued → running → completed | failed | cancelled; queued → awaiting_approval → queued | skipped
     status            = Column(String(20), nullable=False, default="queued", index=True)
-    source            = Column(String(20), nullable=False, default="planner")  # planner / replanner / analyst
+    source            = Column(String(20), nullable=False, default="planner")  # planner / replanner / analyst / hunter
     dependencies      = Column(JSONB, nullable=False, default=list)
     idempotency_key   = Column(String(64), nullable=False)
     result_ref        = Column(JSONB, nullable=False, default=dict)  # flow_id, command_id, evidence_ids
