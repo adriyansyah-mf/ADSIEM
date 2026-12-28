@@ -263,6 +263,9 @@ func run(configPath string, stop <-chan struct{}) {
 
 	// The dashboard config overlay of the cached group policy, applied
 	// before anything reads cfg.
+	// Windows live-response collectors run their PowerShell from script files
+	// here, which the worker recognises as the agent's own runs.
+	task.ScriptDir = filepath.Join(task.StateDir(cfg), "collect")
 	polPath := filepath.Join(task.StateDir(cfg), policy.FileName)
 	rt := agentcfg.Boot(cfg, task.StateDir(cfg), policy.Load(polPath))
 	heartbeat.ConfigStatus = rt.Status
@@ -1012,7 +1015,11 @@ func run(configPath string, stop <-chan struct{}) {
 	// DNS sinkhole (group policy dns_sinkhole): every subdomain of the web
 	// block's manual and alert domains goes to the agent's resolver and on to
 	// the block page. Follows both the policy and the blocklist.
-	sinkCtl := &dnssink.Controller{Router: dnssink.NewRouter(dnssink.PSRunner(appcontrol.PowerShell())), Push: push}
+	// Windows: the NRPT rule is applied from a script file (<state>\dnssink),
+	// which the worker recognises as the agent's own run; -EncodedCommand as
+	// SYSTEM fired the encoded-command and NRPT Sigma rules on every apply.
+	sinkRun := appcontrol.ScriptFileRunner(filepath.Join(task.StateDir(cfg), "dnssink"))
+	sinkCtl := &dnssink.Controller{Router: dnssink.NewRouter(dnssink.PSRunner(sinkRun)), Push: push}
 	polStore.OnChange(func(*policy.Policy) { kickSink() })
 	go func() {
 		for {

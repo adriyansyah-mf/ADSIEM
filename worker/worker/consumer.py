@@ -215,7 +215,7 @@ async def _detect(decoded: dict, event_id: uuid.UUID, agent_id, group_id: str, h
                   "log_type": log_type}
     rule_matches = await sig_engine.evaluate(flat_event)
     if rule_matches and is_agent_script_run(flat_event):
-        # the agent's own App Control script run: its activity, not a detection
+        # the agent's own script run (App Control, DNS sinkhole, collectors): its activity
         rule_matches = []
     if rule_matches:
         # the group policy's alert exclusions (a known-good program, folder, hash or command line)

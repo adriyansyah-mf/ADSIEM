@@ -26,11 +26,26 @@ def _bogus(d: str) -> bool:
 
 def _in_path(text: str, start: int) -> bool:
     """The token right after one / or \\ is a path component (/tmp/x.py,
-    C:\\a\\b.sh). After two it is a host: //cdn.example.com (a protocol-relative
-    URL) or \\\\host.example.com\\share (UNC, a common NTLM leak)."""
-    if not start or text[start - 1] not in "/\\":
+    C:\\a\\b.sh). After two or more that open a token it is a host:
+    //cdn.example.com (a protocol-relative URL) or \\\\host.example.com\\share
+    (UNC, a common NTLM leak), JSON-escaped or not. A run of separators that
+    follows a path part or a drive (System32\\\\chcp.com, C:\\\\x.com) is a
+    path JSON doubled the backslashes of, not a host. A URL scheme is not a
+    drive: jndi:ldap://evil.com and ftp://evil.com stay hosts."""
+    run = start
+    while run and text[run - 1] in "/\\":
+        run -= 1
+    n = start - run
+    if not n:
         return False
-    return not (start >= 2 and text[start - 2] == text[start - 1])
+    if n == 1:
+        return True
+    if not run:
+        return False
+    before = text[run - 1]
+    if before == ":":  # a drive letter (C:) is one letter that starts a token
+        return run >= 2 and text[run - 2].isalpha() and (run == 2 or not text[run - 3].isalnum())
+    return before.isalnum() or before in "_-.$~"
 
 
 def extract_iocs(text: str) -> list[IOC]:

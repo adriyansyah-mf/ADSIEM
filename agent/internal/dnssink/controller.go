@@ -49,8 +49,9 @@ type persistent interface{ Persistent() bool }
 
 // Refresh applies the routing again (a restarted systemd-resolved lost it).
 // A persistent router is only re-applied when its last apply failed: on
-// Windows each apply runs powershell -EncodedCommand, and doing it every
-// reapplyEvery raised a Sigma encoded-command alert per host every 5 minutes.
+// Windows each apply starts PowerShell (it was -EncodedCommand then), and doing
+// it every reapplyEvery raised a Sigma encoded-command alert per host every 5
+// minutes.
 func (c *Controller) Refresh() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

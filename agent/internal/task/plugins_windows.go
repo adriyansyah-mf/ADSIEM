@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/siem-platform/agent/internal/ownproc"
@@ -33,17 +35,53 @@ func init() {
 	Plugins["open_files"] = unsupported("open_files is not available on Windows")
 }
 
+// psCommand is the PowerShell process for a collector script. With a dir the
+// script goes in a file under dir\scripts, run with -File: as a SYSTEM
+// `-Command "<script>"` every live-response collection fired five Sigma
+// rules (encoded/obfuscated PowerShell, SYSTEM process creation), and a script
+// path under the agent's state folder is what the worker recognises as the
+// agent's own run (worker/worker/agent_self.py). cleanup removes the file.
+func psCommand(ctx context.Context, dir, script string) (*exec.Cmd, func(), error) {
+	body := "$ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'; " +
+		"[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script +
+		// a non-terminating error (a Run key that doesn't exist, an
+		// inaccessible task) must not fail the collection; terminating ones
+		// still stop the script before this, with their message on stderr.
+		"\nexit 0"
+	args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"}
+	if dir == "" {
+		return exec.CommandContext(ctx, "powershell.exe", append(args, "-Command", body)...), func() {}, nil
+	}
+	sdir := filepath.Join(dir, "scripts")
+	if err := os.MkdirAll(sdir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	// one file per run: collectors of several flows may run at once
+	f, err := os.CreateTemp(sdir, "collect-*.ps1")
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { _ = os.Remove(f.Name()) }
+	// UTF-8 with a byte order mark: Windows PowerShell reads a file without one as ANSI
+	_, err = f.Write(append([]byte("\xef\xbb\xbf"), body...))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return exec.CommandContext(ctx, "powershell.exe", append(args, "-File", f.Name())...), cleanup, nil
+}
+
 // emitPowerShell runs a script whose output is a JSON array of objects (from
 // ConvertTo-Json -InputObject @(...)) and emits each object as a row.
 func emitPowerShell(ctx context.Context, script string, emit func(map[string]any) error) error {
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive",
-		"-ExecutionPolicy", "Bypass", "-Command",
-		"$ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'; "+
-			"[Console]::OutputEncoding=[Text.Encoding]::UTF8; "+script+
-			// -Command exits 1 after any non-terminating error (a Run key that
-			// doesn't exist, an inaccessible task); terminating ones still stop
-			// the script before this, with their message on stderr.
-			"\nexit 0")
+	cmd, cleanup, err := psCommand(ctx, ScriptDir, script)
+	if err != nil {
+		return fmt.Errorf("powershell script: %w", err)
+	}
+	defer cleanup()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := ownproc.Output(cmd)
