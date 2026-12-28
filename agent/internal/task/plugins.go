@@ -28,6 +28,11 @@ import (
 // so flow timeouts and cancels actually stop the work.
 type Plugin func(ctx context.Context, args map[string]any, emit func(map[string]any) error) error
 
+// ScriptDir (Windows) is the folder, <state>\collect, whose scripts subfolder
+// holds the PowerShell collectors' script files while they run. The agent sets
+// it at start; empty (tests, tools) runs them with -Command.
+var ScriptDir string
+
 // Plugins is the registry the server compiles artifacts against
 // (server-api/app/services/flow_artifacts.py PLUGINS must match).
 var Plugins = map[string]Plugin{
