@@ -434,6 +434,32 @@ func ExtractHTML(b []byte) []float64 {
 	}
 }
 
+// htmlActions are the features that show what a page can do to its reader:
+// take credentials, send them, move the reader elsewhere, decode or build
+// content, or hand over a file. A page with none of them (a framework's
+// prerendered app shell: script tags and data) can do none of what the HTML
+// model looks for, however its layout scores.
+var htmlActions = []string{
+	"iframes", "forms", "inputs", "password_inputs", "email_inputs", "meta_refresh", "location_assign",
+	"window_open", "document_write", "eval", "atob", "unescape", "fromcharcode", "b64_blobs", "data_uris",
+	"blob_api", "download_attr", "msave_blob", "telegram_api", "ajax_post", "fetch_calls", "onload_handlers",
+	"base_tag", "crypto_words", "charcode_ops", "split_reverse_join", "settimeout_redirect",
+}
+
+// HTMLActions names the htmlActions features present in a page.
+func HTMLActions(b []byte) []string {
+	v := ExtractHTML(b)
+	var out []string
+	for _, name := range htmlActions {
+		for i, n := range HTMLFeatureNames {
+			if n == name && v[i] > 0 {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 func containsWord(s, w string) bool {
 	for i := 0; ; {
 		j := strings.Index(s[i:], w)

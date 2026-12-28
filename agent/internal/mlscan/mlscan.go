@@ -153,6 +153,17 @@ func ClassifyAt(m, elf *mlscore.Model, data []byte, path string) (v Verdict, ok 
 		score, _ := h.ScoreFile(data)
 		v := Verdict{Kind: "html", Engine: "html_lgbm", Score: score}
 		v.Level, v.Threshold, v.Certain = byThresholds(h, score)
+		// Without its own 0.01% threshold the HTML model's verdict is
+		// reported, never quarantined on its own: a format-1 PE model may
+		// still quarantine over 0.1%, but 140 Next.js build pages scored
+		// just over it (2026-12-28).
+		v.Certain = v.Certain && h.Thresholds.FPR001 > 0
+		// A page with no form, redirect, decoding, download or request can
+		// neither phish, redirect nor smuggle: it is clean whatever its
+		// layout scores (mlscore.HTMLActions).
+		if v.Level != "clean" && len(mlscore.HTMLActions(data)) == 0 {
+			v.Level, v.Threshold, v.Certain = "clean", 0, false
+		}
 		return v, true
 	}
 	score, reasons, ok := mlscore.ScoreELF(data)

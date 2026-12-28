@@ -994,6 +994,8 @@ func run(configPath string, stop <-chan struct{}) {
 	malFiles.Excluded = func(path, sha string) bool {
 		return polStore.Current().Settings.Excluded(policy.ScopeMalware, policy.Match{Path: path, Image: path, SHA256: sha})
 	}
+	// a signed file whose signature verifies is never a TLSH variant
+	malFiles.Trusted = func(path, sha string, data []byte) bool { return trust.Lookup(path, sha, data).Trusted() }
 	polStore.OnChange(func(p *policy.Policy) { applyPolicy(p.Settings, preventer, notifier, guard) })
 	// USB mass storage: reported or blocked by the group policy (usb_storage, usb_allow)
 	if usbGuard, err := usbguard.Start(flowCtx, usbguard.Options{
@@ -1587,14 +1589,18 @@ func windowsCommandFeed(g *ransomguard.Guard) func(winsensor.ProcessStart) {
 // anti-ransomware precursor checks (nil guard: off), the project scanner
 // (nil: off) and the file scanner: a program the pre-exec check did not see
 // (fanotify unavailable, or it answered too late) is scanned right after it
-// starts, read through /proc/<pid>/exe; one it checked is not read again.
+// starts, read through /proc/<pid>/exe; one it checked is not read again. A
+// script and its interpreter are each scanned under their own name
+// (yarascan.ExecFiles).
 func linuxExecFeed(scripts *scriptscan.Scanner, g *ransomguard.Guard, projects *projscan.Scanner,
 	scan *atomic.Pointer[yarascan.Scanner], mem *memscan.ProcWatcher) func(procexec.Exec) {
 	return func(ex procexec.Exec) {
 		scripts.OfferExec(ex.PID, ex.Image, ex.Args)
 		mem.Offer(int(ex.PID), ex.Image) // memory YARA of a risky new process, later
 		if sc := scan.Load(); sc != nil {
-			sc.ScanExec(ex.Image, fmt.Sprintf("/proc/%d/exe", ex.PID))
+			for _, f := range yarascan.ExecFiles(ex.PID, ex.Image) {
+				sc.ScanExec(f.Path, f.Via)
+			}
 		}
 		if projects != nil && projscan.Interesting(ex.Image) {
 			// git clone without a target and npm install act on the working directory
