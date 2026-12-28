@@ -6,6 +6,7 @@ reviewer summary that says "true_positive, confidence 100" changes nothing.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -87,9 +88,14 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
     return GateResult(not failures, failures, facts)
 
 
+_VERDICT_TAG = re.compile(r"(verdict)\s*:", re.I)
+
+
 def _line(value: object) -> str:
-    """Model- or log-derived text on one line: a newline would let it start a heading of its own."""
-    return " ".join(str(value if value is not None else "").split())
+    """Model- or log-derived text made inert: one line (a newline could start a heading), no `VERDICT:`
+    tag (downstream code searches for it anywhere) and no leading `#` (quoted instead)."""
+    text = _VERDICT_TAG.sub(r"\1 -", " ".join(str(value if value is not None else "").split()))
+    return "> " + text if text.startswith("#") else text
 
 
 def _safe_report(report: dict) -> dict:
@@ -99,12 +105,19 @@ def _safe_report(report: dict) -> dict:
         "claims": [{**c, "text": _line(c.get("text"))} for c in report.get("claims") or []],
         **{k: [_line(v) for v in report.get(k) or []]
            for k in ("gaps", "recommended_actions", "detection_opportunities")},
+        "knowledge_citations": [{**k, "entry_id": _line(k.get("entry_id")), "heading": _line(k.get("heading"))}
+                                for k in report.get("knowledge_citations") or []],
     }
 
 
 def _safe_index(index: dict) -> dict:
-    return {k: SimpleNamespace(title=_line(ev.title), evidence_type=ev.evidence_type, entities=ev.entities)
-            for k, ev in index.items()}
+    out = {}
+    for k, ev in index.items():
+        entities = dict(ev.entities or {})
+        if isinstance(entities.get("titles"), dict):
+            entities["titles"] = {_line(i): _line(t) for i, t in entities["titles"].items()}
+        out[k] = SimpleNamespace(title=_line(ev.title), evidence_type=ev.evidence_type, entities=entities)
+    return out
 
 
 def render_incident_report(report: dict, index: dict, debate: dict, gate: GateResult,
@@ -116,14 +129,14 @@ def render_incident_report(report: dict, index: dict, debate: dict, gate: GateRe
         lines.append(f"- {_line(p.get('name') or p.get('role'))}: {_line(p.get('verdict'))}, "
                      f"confidence {_confidence(p)}%")
     facts = gate.facts
-    ids = ", ".join(facts.get("hunter_evidence_ids") or []) or "none"
+    ids = ", ".join(_line(i) for i in facts.get("hunter_evidence_ids") or []) or "none"
     lines += ["", "## Confirmation",
               f"- Panel confidence average: {facts.get('panel_confidence_avg')}% across "
               f"{facts.get('reviewers')} reviewers",
               f"- Hunter evidence: {ids}",
               "", "## Actions awaiting operator approval"]
     if actions:
-        lines += [f"- `{_line(a.get('tool'))}` on {_line(a.get('target')) or 'no specific target'}: "
+        lines += [f"- `{_line(a.get('tool')).replace(chr(96), '')}` on {_line(a.get('target')) or 'no specific target'}: "
                   f"{_line(a.get('reason'))}" for a in actions]
     else:
         lines.append("No action was proposed.")
