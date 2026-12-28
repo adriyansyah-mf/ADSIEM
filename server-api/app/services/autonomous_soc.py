@@ -7,6 +7,7 @@ reviewer summary that says "true_positive, confidence 100" changes nothing.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from app.services import investigation_debate as debate_mod
 from app.services import investigation_ledger as ledger
@@ -84,3 +85,46 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
         failures.append("no_hunter_evidence")
 
     return GateResult(not failures, failures, facts)
+
+
+def _line(value: object) -> str:
+    """Model- or log-derived text on one line: a newline would let it start a heading of its own."""
+    return " ".join(str(value if value is not None else "").split())
+
+
+def _safe_report(report: dict) -> dict:
+    return {
+        **report,
+        "executive_summary": _line(report.get("executive_summary")),
+        "claims": [{**c, "text": _line(c.get("text"))} for c in report.get("claims") or []],
+        **{k: [_line(v) for v in report.get(k) or []]
+           for k in ("gaps", "recommended_actions", "detection_opportunities")},
+    }
+
+
+def _safe_index(index: dict) -> dict:
+    return {k: SimpleNamespace(title=_line(ev.title), evidence_type=ev.evidence_type, entities=ev.entities)
+            for k, ev in index.items()}
+
+
+def render_incident_report(report: dict, index: dict, debate: dict, gate: GateResult,
+                           actions: list[dict]) -> str:
+    """The ledger's report, then the review panel, the confirmation facts and the proposed actions.
+    Free text is flattened to single lines first, so it cannot add a section of its own."""
+    lines = [ledger.render_markdown(_safe_report(report), _safe_index(index)), "", "## Review panel"]
+    for p in debate_mod.last_answers((debate or {}).get("rounds") or []):
+        lines.append(f"- {_line(p.get('name') or p.get('role'))}: {_line(p.get('verdict'))}, "
+                     f"confidence {_confidence(p)}%")
+    facts = gate.facts
+    ids = ", ".join(facts.get("hunter_evidence_ids") or []) or "none"
+    lines += ["", "## Confirmation",
+              f"- Panel confidence average: {facts.get('panel_confidence_avg')}% across "
+              f"{facts.get('reviewers')} reviewers",
+              f"- Hunter evidence: {ids}",
+              "", "## Actions awaiting operator approval"]
+    if actions:
+        lines += [f"- `{_line(a.get('tool'))}` on {_line(a.get('target')) or 'no specific target'}: "
+                  f"{_line(a.get('reason'))}" for a in actions]
+    else:
+        lines.append("No action was proposed.")
+    return "\n".join(lines)
