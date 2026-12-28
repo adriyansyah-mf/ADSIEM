@@ -52,6 +52,18 @@ var elfStrings = []struct {
 // preloadTraits are left out for the dynamic loader, which has them all.
 var preloadTraits = map[string]bool{"writes the LD preload file": true, "LD_PRELOAD": true, "reads its own executable": true}
 
+// compressedDebug: debug information the loader never maps, compressed by
+// design. RHEL, Fedora and their rebuilds put an xz-compressed symbol table
+// (MiniDebugInfo) in .gnu_debugdata of every binary: their stock bash scored
+// as packed (2026-12-28, Zimbra's mail server).
+func compressedDebug(s *elf.Section) bool {
+	if s.Flags&elf.SHF_ALLOC != 0 {
+		return false
+	}
+	return s.Name == ".gnu_debugdata" || strings.HasPrefix(s.Name, ".debug") ||
+		strings.HasPrefix(s.Name, ".zdebug") || s.Flags&elf.SHF_COMPRESSED != 0
+}
+
 // ScoreELF returns a heuristic score in [0, 0.99] and the reasons, or ok
 // false when b is not an ELF file.
 func ScoreELF(b []byte) (score float64, reasons []string, ok bool) {
@@ -75,7 +87,7 @@ func ScoreELF(b []byte) (score float64, reasons []string, ok bool) {
 		}
 		highEntropy := false
 		for _, s := range f.Sections {
-			if s.Type == elf.SHT_NOBITS || s.Size < 4096 {
+			if s.Type == elf.SHT_NOBITS || s.Size < 4096 || compressedDebug(s) {
 				continue
 			}
 			if data, err := s.Data(); err == nil && shannon(data) > 7.4 {

@@ -14,6 +14,10 @@ Both kinds are checked on both systems: a Windows dropper on a Linux file server
 
 Every file the on-access scanner reads: new and changed files in the YARA watched folders (`yara.watch_paths`, defaults Downloads, Temp, web roots, `/tmp`, `/dev/shm`...), up to `yara.max_file_size_mb`, whether or not YARA rules are loaded, and the files inside archives, disk images and HTML pages (see [YARA, inside containers](yara.md#inside-containers)). Unchanged files are not scored again. With `yara.disabled: true` nothing is scored. Files whose hash is in the [known-malware set](malware-hashes.md) are left to that check.
 
+On Linux a program that starts is also scanned. A script and its interpreter are each scanned under their own name: the script as itself, the interpreter (`/proc/<pid>/exe`, left out when it is an OS program) as the interpreter. Agents up to 1.43.0 read the interpreter under the script's name, so Zimbra's control scripts were reported (and uploaded as [samples](malware-samples.md)) with the heuristics' verdict on bash.
+
+The ELF heuristics' "packed / encrypted content" trait (a section of 4 KB or more with entropy above 7.4) leaves out compressed debug information the loader never maps (`.gnu_debugdata`, `.debug*`, `.zdebug*`, compressed sections). RHEL, Fedora and their rebuilds ship every binary with an xz-compressed `.gnu_debugdata`; with the `/dev/tcp/` string bash itself carries, their stock bash scored 0.45 (`suspicious`).
+
 ## Levels and actions
 
 | Level | Threshold (PE and ELF models) | ELF heuristics | Rule (level) |
@@ -68,6 +72,11 @@ Training (`ml/html/train.py`, vectors from the agent's own extractor `agent/cmd/
 | obfuscated script (296) | 77.0% | 84.5% |
 
 ROC AUC 0.966 to 0.984 over the five folds. On 3,525 HTML files of a Kali host (`/usr/share/doc`, `/usr/share/javascript`, Python packages), which the model never saw: 3 reach `malicious` (0.09%: an exiftool page titled "Apple", a tape example, the AWS CLI SSO page) and 13 reach `suspicious` or more (0.37%), mostly small example pages with a form or a redirect.
+
+Two rules sit on top of the model (`agent/internal/mlscan`):
+
+- **Reported, not quarantined.** The model has no 0.01% threshold, so in `ml_action: block` a `malicious` page is reported and an analyst decides; it is not quarantined on the model's word.
+- **A page that can do nothing is clean.** A page with no form, input, iframe, redirect (meta refresh, `location`, `window.open`, timed redirect), `eval`/`atob`/`unescape`/`fromCharCode`/`charCodeAt`, base64 blob, data URI, Blob/download, `fetch`/AJAX post, event handler, `<base>` or wallet words can neither phish, redirect nor smuggle, whatever its layout scores (`mlscore.HTMLActions`). Framework app shells are such pages: on 2026-12-28 a developer's Next.js build output (`.next/server/app/*.html`, script tags and flight data only) scored 0.53 to 0.59, over the 0.512 threshold, and 140 pages were quarantined. Of 32 such pages 27 are now clean; the login and error pages, which have forms, stay `suspicious`. Not measured again on the MalShare set: a page the rule clears shows none of the features the redirector, password-form and obfuscation numbers above rest on.
 
 Limits: the malicious side is one source (MalShare), mostly redirectors; real phishing kits with password forms are 174 pages and HTML smuggling only 1, so the smuggling features are untested by real samples. Small legitimate login, OAuth redirect and example pages are where false positives come from: exclude them with a Static ML exclusion. A page that loads its whole form from the attacker's server at run time shows little to a static model.
 
