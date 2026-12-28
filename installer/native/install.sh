@@ -656,6 +656,11 @@ build_agent_packages() {
   go_env
   if [ "$PKG" = apt ]; then pkg_install clang llvm rpm zip >/dev/null || true
   else pkg_install clang llvm rpm-build zip dpkg >/dev/null 2>&1 || pkg_install clang llvm rpm-build zip >/dev/null || true; fi
+  # MinGW-w64 gcc for the AMSI provider DLL in the Windows build (build-windows.sh
+  # stops without it). On its own line: RHEL has mingw64-gcc only with EPEL, and
+  # its absence must not cost the deb/rpm tools above.
+  if [ "$PKG" = apt ]; then pkg_install gcc-mingw-w64-x86-64 >/dev/null 2>&1 || true
+  else pkg_install mingw64-gcc >/dev/null 2>&1 || true; fi
   if (cd $work && sh packaging/build-packages.sh && OUTPUT_DIR=$VAR/packages sh packaging/publish-packages.sh); then
     chown -R adsiem:adsiem $VAR/packages
   else

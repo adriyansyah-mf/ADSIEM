@@ -1,7 +1,10 @@
 # Builds the agent packages the dashboard serves (Agents → Deploy agent):
 # the same scripts as the release workflow — .deb, .rpm and the Windows zip.
 FROM golang:1.27-bookworm
+# gcc-mingw-w64-x86-64: build-windows.sh builds the AMSI provider DLL with it
+# (internal/amsi/provider/build.sh), and stops without it.
 RUN apt-get update && apt-get install -y --no-install-recommends clang llvm rpm zip \
+    gcc-mingw-w64-x86-64 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 # Go modules and the build cache live in BuildKit cache mounts, so a rebuild
