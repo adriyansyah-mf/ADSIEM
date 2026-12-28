@@ -21,11 +21,16 @@ tags:
 title: Elasticsearch Disk Full - Ingest At Risk
 id: rule-siem-es-disk-full
 description: >-
-  The Elasticsearch disk is above the disk-guard threshold and nothing more
-  may be deleted: only the protected newest days of logs are left
-  (es_disk_guard_keep_days), or something other than logs fills the disk. At
+  The disk Elasticsearch stores its data on is above the disk-guard threshold
+  and nothing more may be deleted: only the protected newest days of logs are
+  left (es_disk_guard_keep_days), or something other than logs fills the
+  disk. The disk is often shared with other data (the database, backups,
+  other services): es_size is what Elasticsearch takes of disk_used and
+  disk_total, and cause=other_data means deleting logs cannot help. At
   Elasticsearch's 95% flood stage the logs index turns read-only and ingest
-  stops. Free or add disk now (worker/es_disk_guard.py).
+  stops. Free or add disk now. Raised once when it starts, again when usage
+  climbs 3 more points, and once a day while it lasts
+  (worker/es_disk_guard.py).
 logsource:
   product: siem
   service: agent

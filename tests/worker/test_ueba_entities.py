@@ -141,9 +141,9 @@ def test_group_baseline_is_preferred_over_the_global_one():
 
 def test_trainer_group_baselines_and_activity_filter():
     r = FakeRedis()
-    rows = [SimpleNamespace(group_id="blue", features=f) for f in _host_rows(60)]
-    rows += [SimpleNamespace(group_id="red", features=f) for f in _host_rows(10)]
-    assert run(trainer._store_group_baselines(r, "host", rows, ft.HOST_FEATURE_KEYS)) == 1
+    rows = [("web1", "blue", f) for f in _host_rows(60)] + [("db1", "red", f) for f in _host_rows(10)]
+    snaps = trainer.compact("host", rows, ft.HOST_FEATURE_KEYS)
+    assert run(trainer._store_group_baselines(r, "host", snaps, ft.HOST_FEATURE_KEYS)) == 1
     assert json.loads(r.kv["ueba:baseline:host:blue"])["_n"] == 60 and "ueba:baseline:host:red" not in r.kv
     idle = SimpleNamespace(features={"process_count": 0, "outbound_conns": 0})
     net_only = SimpleNamespace(features={"process_count": 0, "outbound_conns": 3})

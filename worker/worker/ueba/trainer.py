@@ -1,19 +1,23 @@
 # worker/worker/ueba/trainer.py
 import asyncio
 import json
-import structlog
+from array import array
 from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
+
+import numpy as np
+import structlog
 from sqlalchemy import select, delete, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from worker.database import AsyncSessionLocal
 from worker.models import UebaEntityScore, UebaFeatureSnapshot
-from worker.ueba.explain import MIN_ENTITY_SNAPSHOTS, build_baseline
+from worker.ueba.explain import MIN_ENTITY_SNAPSHOTS, baseline_from_matrix
 from worker.ueba.features import (
     USER_FEATURE_KEYS, IP_FEATURE_KEYS, HOST_FEATURE_KEYS, PROCESS_FEATURE_KEYS,
     build_user_vector_dict, build_ip_vector_dict, build_host_vector_dict, build_process_vector_dict,
-    vector_from_dict,
 )
 from worker.ueba.model_codec import dumps_model
 
@@ -79,43 +83,99 @@ _ACTIVITY_KEYS = {"user": ("login_count",), "ip": ("total_events",),
 GROUP_BASELINE_KEY = "ueba:baseline:{}:{}"
 
 
+def is_active(entity_type: str, features: dict | None) -> bool:
+    """An hourly snapshot of an entity that did something that hour. Idle
+    snapshots' counters had already expired, and keeping them drags every
+    baseline to zero, after which any active IP looks wildly abnormal."""
+    return any(float((features or {}).get(k, 0) or 0) > 0 for k in _ACTIVITY_KEYS[entity_type])
+
+
 def active_snapshots(entity_type: str, rows):
-    """Drop hourly snapshots of entities that did nothing that hour. Their
-    counters had already expired, and keeping them drags every baseline to
-    zero — after which any active IP looks wildly abnormal."""
-    keys = _ACTIVITY_KEYS[entity_type]
-    return [r for r in rows if any(float((r.features or {}).get(k, 0) or 0) > 0 for k in keys)]
+    """The rows (with .features) of active snapshots (is_active)."""
+    return [r for r in rows if is_active(entity_type, r.features)]
 
 
-async def _store_group_baselines(redis, entity_type: str, rows, keys: list[str]) -> int:
+# Rows read from the database per round trip while loading snapshots.
+LOAD_BATCH = 5000
+
+
+@dataclass
+class Snapshots:
+    """The active snapshots of one entity type, kept small: entity names,
+    their groups, and the features as a float matrix in FEATURE_KEYS order.
+    750,000 snapshots loaded as ORM objects with their JSON features took the
+    worker past its 2 GB limit (2026-12-28); as a matrix they take tens of MB."""
+    values: list[str]
+    groups: list[str]
+    X: np.ndarray
+
+
+def compact(entity_type: str, rows: Iterable[tuple[str, str | None, dict]], keys: list[str]) -> Snapshots:
+    """Snapshots from (entity_value, group_id, features) rows, idle ones dropped."""
+    values: list[str] = []
+    groups: list[str] = []
+    flat = array("d")
+    for value, group, features in rows:
+        if not is_active(entity_type, features):
+            continue
+        values.append(value)
+        groups.append(group or "default")
+        flat.extend(float((features or {}).get(k, 0.0)) for k in keys)
+    X = np.frombuffer(flat, dtype=np.float64).reshape(-1, len(keys)).copy() if values else np.empty((0, len(keys)))
+    return Snapshots(values, groups, X)
+
+
+async def load_snapshots(entity_type: str, keys: list[str], cutoff: datetime) -> Snapshots:
+    """The active snapshots of entity_type since cutoff, streamed from the
+    database in batches (only the three columns training needs)."""
+    stmt = (select(UebaFeatureSnapshot.entity_value, UebaFeatureSnapshot.group_id, UebaFeatureSnapshot.features)
+            .where(UebaFeatureSnapshot.entity_type == entity_type)
+            .where(UebaFeatureSnapshot.snapshot_hour >= cutoff)
+            .execution_options(yield_per=LOAD_BATCH))
+    parts: list[Snapshots] = []
+    async with AsyncSessionLocal() as db:
+        result = await db.stream(stmt)
+        async for batch in result.partitions(LOAD_BATCH):
+            parts.append(compact(entity_type, (tuple(r) for r in batch), keys))
+    if not parts:
+        return compact(entity_type, [], keys)
+    return Snapshots([v for p in parts for v in p.values], [g for p in parts for g in p.groups],
+                     np.concatenate([p.X for p in parts]))
+
+
+def _indices(labels: list[str]) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = defaultdict(list)
+    for i, label in enumerate(labels):
+        out[label].append(i)
+    return out
+
+
+async def _store_group_baselines(redis, entity_type: str, snaps: Snapshots, keys: list[str]) -> int:
     """Population baselines per group (a finance laptop is not compared with a
     build server); groups with fewer than MIN_SNAPSHOTS hours use the global one."""
-    by_group: dict[str, list[dict]] = defaultdict(list)
-    for r in rows:
-        by_group[r.group_id or "default"].append(r.features)
     stored = 0
-    for group, feats in by_group.items():
-        if len(feats) < MIN_SNAPSHOTS:
+    for group, idx in _indices(snaps.groups).items():
+        if len(idx) < MIN_SNAPSHOTS:
             continue
         await redis.set(GROUP_BASELINE_KEY.format(entity_type, group),
-                        json.dumps(build_baseline(feats, keys)), ex=MODEL_TTL)
+                        json.dumps(baseline_from_matrix(snaps.X[idx], keys)), ex=MODEL_TTL)
         stored += 1
     return stored
 
 
-async def _store_entity_profiles(entity_type: str, rows, keys: list[str]) -> None:
+async def _store_entity_profiles(entity_type: str, snaps: Snapshots, keys: list[str]) -> None:
     """Per-entity baselines (from that entity's own hourly snapshots) so an
     anomaly can be explained against the entity's normal, not just everyone's."""
-    by_entity: dict[str, list[dict]] = defaultdict(list)
-    for r in rows:
-        by_entity[r.entity_value].append(r.features)
     profiles = {
-        value: build_baseline(feats, keys)
-        for value, feats in by_entity.items()
-        if len(feats) >= MIN_ENTITY_SNAPSHOTS
+        value: baseline_from_matrix(snaps.X[idx], keys)
+        for value, idx in _indices(snaps.values).items()
+        if len(idx) >= MIN_ENTITY_SNAPSHOTS
     }
-    if not profiles:
-        return
+    if profiles:
+        await _write_entity_profiles(entity_type, profiles)
+
+
+async def _write_entity_profiles(entity_type: str, profiles: dict[str, dict]) -> None:
     async with AsyncSessionLocal() as db:
         for value, profile in profiles.items():
             await db.execute(
@@ -128,45 +188,35 @@ async def _store_entity_profiles(entity_type: str, rows, keys: list[str]) -> Non
 
 
 async def train_models(redis) -> None:
-    """Load DB snapshots, train IsolationForest, persist model state to Redis."""
-    import numpy as np
+    """Load DB snapshots, train IsolationForest, persist model state to Redis.
+    One entity type at a time, each as a compact matrix (load_snapshots)."""
     from sklearn.ensemble import IsolationForest
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-
-    async with AsyncSessionLocal() as db:
-        rows_by_type = {
-            entity_type: (await db.execute(
-                select(UebaFeatureSnapshot)
-                .where(UebaFeatureSnapshot.entity_type == entity_type)
-                .where(UebaFeatureSnapshot.snapshot_hour >= cutoff)
-            )).scalars().all()
-            for entity_type in FEATURE_KEYS
-        }
-
     trained_any = False
     trained_at = datetime.now(timezone.utc).isoformat()
 
     for entity_type, keys in FEATURE_KEYS.items():
         model_key = f"ueba:model:{entity_type}"
-        rows = active_snapshots(entity_type, rows_by_type[entity_type])
-        if len(rows) < MIN_SNAPSHOTS:
-            log.info("ueba_cold_start", entity_type=entity_type, n=len(rows), needed=MIN_SNAPSHOTS)
+        snaps = await load_snapshots(entity_type, keys, cutoff)
+        n = len(snaps.values)
+        if n < MIN_SNAPSHOTS:
+            log.info("ueba_cold_start", entity_type=entity_type, n=n, needed=MIN_SNAPSHOTS)
             continue
 
-        X = np.array([vector_from_dict(r.features, keys) for r in rows], dtype=float)
         model = IsolationForest(n_estimators=100, contamination=0.05, random_state=42, n_jobs=-1)
         # Run blocking sklearn fit in executor to not block event loop
         loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, model.fit, X)
+        await loop.run_in_executor(None, model.fit, snaps.X)
 
-        population = build_baseline((r.features for r in rows), keys)
-        model_b64 = dumps_model(model, keys, population, len(rows), trained_at)
+        population = baseline_from_matrix(snaps.X, keys)
+        model_b64 = dumps_model(model, keys, population, n, trained_at)
         await redis.set(model_key, model_b64, ex=MODEL_TTL)
-        groups = await _store_group_baselines(redis, entity_type, rows, keys)
-        await _store_entity_profiles(entity_type, rows, keys)
+        groups = await _store_group_baselines(redis, entity_type, snaps, keys)
+        await _store_entity_profiles(entity_type, snaps, keys)
         trained_any = True
-        log.info("ueba_model_trained", entity_type=entity_type, n_samples=len(rows), group_baselines=groups)
+        log.info("ueba_model_trained", entity_type=entity_type, n_samples=n, group_baselines=groups)
+        del snaps, model
 
     status = "ready" if trained_any else "cold"
     await redis.set("ueba:model:status", status)
