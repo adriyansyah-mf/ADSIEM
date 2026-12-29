@@ -22,6 +22,9 @@ from app.services.audit import audit_log
 
 router = APIRouter(tags=["investigations"])
 
+CANCELLED_ERROR = "cancelled by an analyst"
+SUPERSEDED_ERROR = "superseded by an analyst's investigation"
+
 
 class CommandOut(BaseModel):
     id: UUID
@@ -168,16 +171,25 @@ async def start_investigation(
     if not _can_run_live_response(user):
         raise HTTPException(403, "Starting an AI investigation needs the agents:manage permission (live response)")
     case = await fetch_scoped(db, Case, case_id, group_filter, detail="Case not found")
-    busy = (await db.execute(select(CaseInvestigation.id).where(
-        CaseInvestigation.case_id == case.id, CaseInvestigation.status.in_(("queued", "running"))
-    ))).first()
-    if busy:
-        raise HTTPException(409, "An investigation of this case is already running")
     from app.services.assistant import _graph_config
     api_key, model, _ = await _graph_config(db, case.group_id)
     model = await investigator.investigation_model(db, model)
     if not api_key:
         raise HTTPException(422, "No AI provider configured (Settings → AI: 9router API key)")
+    # an autonomous run still waiting for a place gives way to the analyst (it never started)
+    superseded = (await db.execute(
+        update(CaseInvestigation)
+        .where(CaseInvestigation.case_id == case.id, CaseInvestigation.mode == "autonomous",
+               CaseInvestigation.status == "queued")
+        .values(status="cancelled", cancel_requested=True, error=SUPERSEDED_ERROR,
+                finished_at=datetime.now(timezone.utc))
+        .returning(CaseInvestigation.id))).scalars().all()
+    busy = (await db.execute(select(CaseInvestigation.id).where(
+        CaseInvestigation.case_id == case.id, CaseInvestigation.status.in_(("queued", "running"))
+    ))).first()
+    if busy:
+        await db.rollback()
+        raise HTTPException(409, "An investigation of this case is already running: Cancel it first")
 
     inv = CaseInvestigation(case_id=case.id, group_id=case.group_id, started_by=user.id, model=model,
                             status="queued", steps=[])
@@ -186,7 +198,7 @@ async def start_investigation(
     await db.refresh(inv)
     investigator.spawn(inv.id)
     background.add_task(audit_log, db, user.id, "ai_investigation_started", "case", str(case.id),
-                        {"investigation": str(inv.id)})
+                        {"investigation": str(inv.id), "superseded": [str(i) for i in superseded]})
     return inv
 
 
@@ -232,7 +244,14 @@ async def cancel_investigation(
 ):
     inv = await _get(db, inv_id, group_filter)
     if inv.status in ("queued", "running"):
-        inv.cancel_requested = True  # the run stops at its next step (flows in flight finish on their own)
+        # a queued run has no loop to read the flag (an autonomous one may wait long for a place): close it
+        # here. Only from queued, so a run that started meanwhile is flagged instead; a replica that already
+        # leased it finds it no longer queued and never starts it (run_investigation).
+        await db.execute(
+            update(CaseInvestigation).where(CaseInvestigation.id == inv.id, CaseInvestigation.status == "queued")
+            .values(status="cancelled", error=CANCELLED_ERROR, finished_at=datetime.now(timezone.utc)))
+        await db.execute(update(CaseInvestigation).where(CaseInvestigation.id == inv.id)
+                         .values(cancel_requested=True))  # a running one stops at its next step
         await db.commit()
         await db.refresh(inv)
         background.add_task(audit_log, db, user.id, "ai_investigation_cancelled", "case", str(inv.case_id),

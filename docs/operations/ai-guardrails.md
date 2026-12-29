@@ -116,7 +116,9 @@ started go on.
 - **Load:** expect about 40 model calls per investigation. At most 3
   autonomous investigations run at once over all API replicas
   (`AUTONOMOUS_MAX_RUNNING`); the rest wait as `queued`. Ones an analyst
-  starts are not limited by this. A case gets one autonomous investigation
+  starts are not limited by this. A queued one never holds back an analyst:
+  **Cancel** closes it at once, and **Investigate** on that case cancels it
+  and starts the analyst's run instead. A case gets one autonomous investigation
   in 24 hours; one that was cancelled or failed may be repeated, up to 3 in
   that time.
 

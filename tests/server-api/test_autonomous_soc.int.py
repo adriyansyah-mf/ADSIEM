@@ -1649,3 +1649,101 @@ def test_a_row_the_worker_wrote_is_picked_up_by_the_scheduler(raw_logs, monkeypa
     assert inv.status == "finished", inv.error
     assert (inv.mode, inv.trigger_alert_id) == ("autonomous", alert_id)
     settings_cache._fetched_at = 0.0
+
+
+# ---- an analyst is never locked out by a queued autonomous run (I-1) --------
+
+def _analyst_user():
+    """A real user row (started_by is a foreign key) seen by the routes as a superadmin."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import Role, User
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            role = Role(name=f"analyst-{uuid.uuid4().hex[:6]}")
+            db.add(role)
+            await db.flush()
+            user = User(username=f"ana-{uuid.uuid4().hex[:6]}", email=f"{uuid.uuid4().hex}@x", password_hash="x",
+                        role_id=role.id, group_id="blue")
+            db.add(user)
+            await db.commit()
+            return user.id
+    user_id = _run(go())
+    return SimpleNamespace(id=user_id, username="ana", group_id="blue",
+                           role=SimpleNamespace(name="superadmin", permissions=[]))
+
+
+def _route(fn, *args, **kw):
+    """Call a route function directly; returns (status, result)."""
+    from fastapi import BackgroundTasks, HTTPException
+
+    from app.core.database import AsyncSessionLocal
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            try:
+                return 200, await fn(*args, BackgroundTasks(), db=db, group_filter="blue", **kw)
+            except HTTPException as exc:
+                return exc.status_code, exc.detail
+    return _run(go())
+
+
+def test_cancel_closes_a_queued_autonomous_run_waiting_for_a_place(adopting):
+    from app.api.routes import investigations as routes
+    from app.services import investigator
+    user = _analyst_user()
+    for _ in range(3):
+        _live()
+    waiting = _new_autonomous(status="queued")
+    status, out = _route(routes.cancel_investigation, waiting, user=user)
+    assert status == 200 and out.status == "cancelled"
+    inv = _inv(waiting)
+    assert inv.status == "cancelled" and inv.finished_at is not None and inv.cancel_requested
+    assert inv.error == "cancelled by an analyst"
+    _cancel_all_open()  # places free up: the cancelled run is still never started
+    _run(investigator.adopt_orphans())
+    assert waiting not in adopting
+
+
+def test_cancel_still_only_flags_a_running_run(adopting):
+    from app.api.routes import investigations as routes
+    user = _analyst_user()
+    running = _live()
+    status, out = _route(routes.cancel_investigation, running, user=user)
+    assert status == 200 and out.status == "running" and out.cancel_requested  # its loop stops it
+
+
+def test_a_cancelled_queued_run_never_starts_even_if_a_replica_leased_it(adopting, monkeypatch):
+    from app.api.routes import investigations as routes
+    from app.services import investigator
+    user = _analyst_user()
+    leased = _new_autonomous(status="queued", lease_owner=investigator.REPLICA_ID, lease_expires_at=_ago(-60))
+    assert _route(routes.cancel_investigation, leased, user=user)[0] == 200
+    monkeypatch.setattr(investigator, "_investigate", None)  # would raise if the run went past "started"
+    _run(investigator.run_investigation(leased))
+    assert _inv(leased).status == "cancelled"
+
+
+def test_starting_by_hand_takes_over_from_a_queued_autonomous_run(adopting):
+    from app.api.routes import investigations as routes
+    user = _analyst_user()
+    waiting = _new_autonomous(status="queued")
+    case_id = _inv(waiting).case_id
+    status, inv = _route(routes.start_investigation, case_id, user=user)
+    assert status == 202 or status == 200, inv
+    assert inv.mode == "manual" and inv.status == "queued"
+    old = _inv(waiting)
+    assert old.status == "cancelled" and old.error == "superseded by an analyst's investigation"
+    assert old.finished_at is not None
+
+
+def test_a_running_autonomous_run_still_blocks_a_manual_start(adopting):
+    from app.api.routes import investigations as routes
+    user = _analyst_user()
+    running = _live()
+    status, detail = _route(routes.start_investigation, _inv(running).case_id, user=user)
+    assert status == 409 and "Cancel" in detail
+    assert _inv(running).status == "running"
