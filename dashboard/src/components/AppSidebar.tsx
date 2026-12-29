@@ -74,6 +74,7 @@ export const NAVIGATION: readonly { readonly label: string | null; readonly item
       { to: '/sop', label: 'Playbooks & SOPs' },
       { to: '/knowledge', label: 'Knowledge base' },
       { to: '/ai-skills', label: 'AI skills' },
+      { to: '/benign-patterns', label: 'Learned benign patterns', minRole: 'analyst' },
     ] },
   ] },
   { label: 'Environment', items: [

@@ -1085,6 +1085,31 @@ class IocWhitelist(Base):
     last_hit_at = Column(DateTime(timezone=True))
 
 
+class BenignPattern(Base):
+    """A path pattern learned from alerts analysts marked false positive (services/benign_learning.py).
+    proposed → approved | rejected; approved → revoked. Only an approved pattern does anything: the
+    investigator gets a benign hint for its rule on matching files and the autonomous gate refuses to
+    confirm the case without a person. A rejected or revoked pattern is never proposed again.
+    Deleting the rule deletes its patterns: an unscoped pattern would cover every rule."""
+    __tablename__ = "benign_patterns"
+    __table_args__ = (UniqueConstraint("group_id", "rule_id", "pattern", name="uq_benign_pattern"),)
+    id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id        = Column(String(100), nullable=False, default="default")
+    rule_id         = Column(UUID(as_uuid=True), ForeignKey("rules.id", ondelete="CASCADE"), nullable=False)
+    rule_title      = Column(String(255), nullable=False, default="")
+    pattern         = Column(String(1024), nullable=False)
+    status          = Column(String(20), nullable=False, default="proposed", server_default="proposed")
+    alert_count     = Column(Integer, nullable=False, default=0)
+    host_count      = Column(Integer, nullable=False, default=0)
+    samples         = Column(JSONB, nullable=False, default=list)  # [{alert_id, hostname, path}]
+    last_seen_at    = Column(DateTime(timezone=True))
+    decided_by      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    decided_by_name = Column(String(255))
+    decided_at      = Column(DateTime(timezone=True))
+    decision_note   = Column(Text)
+    created_at      = Column(DateTime(timezone=True), default=now_utc)
+
+
 class ShiftHandover(Base):
     __tablename__ = "shift_handovers"
     id           = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

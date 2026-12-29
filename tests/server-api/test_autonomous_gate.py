@@ -145,6 +145,17 @@ def test_no_benign_hint_changes_nothing():
     r = evaluate_gate(report(), panel(four()), facts(), benign_hints=[])
     assert r.passed is True
     assert r.facts["detection_content"] == []
+    assert r.facts["benign_patterns"] == []
+
+
+def test_a_file_on_an_analyst_approved_benign_pattern_fails_on_its_own_reason():
+    hint = {"alert_id": "a1", "path": "/opt/acme/cache/x.dat", "kind": "analyst_approved",
+            "pattern": "/opt/acme/cache/*.dat", "pattern_id": "p1", "note": "n"}
+    r = evaluate_gate(report(), panel(four()), facts(), benign_hints=[hint])
+    assert not r.passed
+    assert r.failures == ["analyst_benign_pattern"]
+    assert r.facts["benign_patterns"] == ["/opt/acme/cache/*.dat"]
+    assert r.facts["detection_content"] == []
 
 
 # ---- the final check: positions on the final report, not the first draft -------
