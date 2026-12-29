@@ -322,6 +322,9 @@ export default function AiInvestigationPanel({ caseId }: { caseId: string }) {
   const [tab, setTab] = useState<'activity' | 'queue' | 'evidence' | 'hypotheses' | 'debate' | 'chat'>('activity')
   const current = runs.find(r => r.id === selectedId) ?? runs[0]
   const active = current ? ACTIVE.has(current.status) : false
+  // an autonomous run still waiting for a place has not started: an analyst may take over (the server cancels it)
+  const waitingAutonomous = current?.mode === 'autonomous' && current.status === 'queued'
+  const blocking = active && !waitingAutonomous
   const ledger = useInvestigationLedger(caseId, current?.id, active)
   const { raiseBudget } = useInvestigationControls(caseId, current?.id)
   // artifacts this run wrote: reusable by other runs only once promoted
@@ -357,9 +360,10 @@ export default function AiInvestigationPanel({ caseId }: { caseId: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <button onClick={() => start.mutate()} disabled={active || start.isPending}
-          style={{ ...btn, border: '1px solid var(--accent-cyan)', background: 'rgba(141, 176, 255,0.08)', color: 'var(--accent-cyan)', opacity: active ? 0.5 : 1, cursor: active ? 'not-allowed' : 'pointer' }}>
-          <Terminal size={13} /> {active ? 'INVESTIGATING' : 'INVESTIGATE'}
+        <button onClick={() => start.mutate()} disabled={blocking || start.isPending}
+          title={waitingAutonomous ? 'Investigate now: the queued autonomous run is cancelled and you take over' : undefined}
+          style={{ ...btn, border: '1px solid var(--accent-cyan)', background: 'rgba(141, 176, 255,0.08)', color: 'var(--accent-cyan)', opacity: blocking ? 0.5 : 1, cursor: blocking ? 'not-allowed' : 'pointer' }}>
+          <Terminal size={13} /> {blocking ? 'INVESTIGATING' : 'INVESTIGATE'}
         </button>
         {active && current && (
           <button onClick={() => cancel.mutate(current.id)} disabled={cancel.isPending}
