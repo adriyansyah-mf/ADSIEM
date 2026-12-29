@@ -1,6 +1,6 @@
 # Defensive AI SOC (otonom, dengan persetujuan operator)
 
-Status: draft, menunggu persetujuan
+Status: disetujui
 Tanggal: 2026-12-28
 
 ## Tujuan dan alasan
@@ -30,7 +30,7 @@ ADSIEM sudah punya AI L1 (triage per alert) dan AI investigator (per case, dimul
 
 - AI menilai dirinya sendiri "sudah yakin" lalu bertindak. Keputusan gerbang harus dapat dijelaskan dari bukti yang dikutip.
 - Log mentah yang dikendalikan penyerang memengaruhi knowledge yang dipercaya AI di masa depan. Ini dicegah dengan gerbang publish manusia.
-- Biaya LLM tak terkendali di dalam satu investigasi. Setiap investigasi tetap dibatasi langkah dan token oleh pengaturan investigator yang sudah ada. Atas keputusan user, tidak ada batas jumlah investigasi per hari. Pencegahan duplikat (24 jam per entitas) tetap ada.
+- Biaya LLM tak terkendali di dalam satu investigasi. Setiap investigasi tetap dibatasi langkah dan token oleh pengaturan investigator yang sudah ada. Atas keputusan user, tidak ada batas jumlah investigasi per hari. Pencegahan duplikat (24 jam per case) tetap ada.
 
 ## Batasan
 
@@ -59,7 +59,7 @@ Dipilih: pendekatan 1.
 ```
 Alert ──L1 triage (ai_analyst.py, sudah ada)──┐
          verdict=true_positive|ragu, severity>=high,
-         saklar on, belum ada investigasi untuk entitas ini dalam 24 jam
+         saklar on, belum ada investigasi otonom untuk case ini dalam 24 jam
                                                ▼
                  CaseInvestigation mode=autonomous (worker membuat, scheduler server mengambil)
                                                ▼
@@ -100,10 +100,10 @@ Alert ──L1 triage (ai_analyst.py, sudah ada)──┐
 Dicek oleh server. Semua syarat harus terpenuhi:
 
 1. Verdict akhir panel adalah true positive.
-2. Rata-rata confidence panel minimal 90 (usulan saya, bisa diubah).
+2. Rata-rata confidence panel minimal 90 (disetujui user).
 3. Semua reviewer memberi verdict true positive, dan tidak ada `challenges` yang belum dijawab.
 4. Setiap klaim utama di laporan mengutip ID bukti yang ada di ledger.
-5. Minimal satu bukti berasal dari raw log yang dikumpulkan hunter (bukan hanya dari alert itu sendiri).
+5. Minimal satu bukti berasal dari raw log yang dikumpulkan hunter (bukan hanya dari alert itu sendiri). Dalam implementasi, hanya hasil `search_events` hunter dengan minimal satu hit yang dihitung sebagai bukti hunter.
 6. Usulan tindakan hanya memakai aksi dari daftar yang sudah ada di `investigation_chat_actions.py` (isolate, unisolate, block domain/IP, kill process, quarantine file).
 
 Gagal satu syarat: hasil disimpan sebagai catatan investigasi, tanpa usulan tindakan dan tanpa laporan insiden, dan alasan kegagalannya dicatat.
@@ -119,11 +119,11 @@ Usulan lolos gerbang masuk ke `InvestigationChatAction` dengan status `proposed`
 ### Knowledge vault dan playbook
 
 - Alat baru `draft_knowledge` dan `draft_playbook` menulis `KnowledgeEntry` dengan `status="draft"` dan `trust="draft"`. Kolom `source` diisi `"ai"`.
-- Playbook disimpan sebagai `KnowledgeEntry` dengan `content_type="playbook"` (nilai baru). Isinya: kondisi pemicu, langkah penanganan untuk analis, dan bagian "tindakan yang butuh persetujuan". Tidak ada graph yang bisa dieksekusi.
+- Playbook disimpan sebagai `KnowledgeEntry` dengan `content_type="playbook"` (nilai baru). Nilai itu juga harus ditambahkan ke `CONTENT_TYPES` di `worker/worker/knowledge_markdown.py`. Isinya: kondisi pemicu, langkah penanganan untuk analis, dan bagian "tindakan yang butuh persetujuan". Tidak ada graph yang bisa dieksekusi.
 - Draft tidak masuk pencarian AI karena AI hanya membaca entri `published`. Manusia mem-publish lewat alur versi yang sudah ada.
-- Batas per investigasi: maksimal 3 draft (usulan saya).
+- Batas per investigasi: maksimal 3 draft (disetujui user).
 - Setiap draft mencatat `investigation_id` di catatan revisi.
-- Setiap sebelum mengambil keputusan, L1, L2, hunter, dan panel mencari knowledge, SOP, dan playbook yang relevan. (Apakah L1 sekarang sudah membaca knowledge belum saya periksa; kalau belum, itu perubahan di `ai_analyst.py`.) Pemakaian dicatat di `KnowledgeUsage`. Dokumen yang dikutip muncul sebagai bukti di ledger, misalnya "sesuai playbook X, langkah 2".
+- Setiap sebelum mengambil keputusan, L1, L2, hunter, dan panel mencari knowledge, SOP, dan playbook yang relevan. (L1 sudah membaca knowledge dan SOP lewat `retrieve_knowledge` dan `retrieve_sop_context` di `analyze_and_maybe_create_case`, jadi tidak ada perubahan L1 untuk ini.) Pemakaian dicatat di `KnowledgeUsage`. Dokumen yang dikutip muncul sebagai bukti di ledger, misalnya "sesuai playbook X, langkah 2".
 - Kalau tidak ada playbook yang cocok untuk kasus yang sudah true positive, AI menandainya sebagai celah dan menulis draft playbook.
 
 ### Keamanan
@@ -162,6 +162,6 @@ Usulan lolos gerbang masuk ke `InvestigationChatAction` dengan status `proposed`
 - **Tahap 1 (ini):** reaktif. Hunter hanya bekerja untuk alert yang lolos triage. Saklar default off.
 - **Tahap 2:** perburuan proaktif terjadwal memakai loop hunter. Temuan masuk ke L1 sebagai alert baru. Dibuat terpisah setelah tahap 1 stabil.
 
-## Yang belum dijawab user
+## Nilai yang disetujui
 
-- Ambang confidence 90, severity minimal high, maksimal 3 draft, default saklar off: setuju atau ubah?
+User sudah menyetujui nilai terbuka: ambang confidence 90, severity minimal high, maksimal 3 draft, dan saklar default off.

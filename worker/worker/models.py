@@ -149,6 +149,26 @@ class Case(Base):
     created_at    = Column(DateTime(timezone=True), default=now_utc)
     updated_at    = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
 
+class CaseInvestigation(Base):
+    """Mirror of the server's case_investigations (server-api models.py). The server creates and migrates
+    the table; the worker only inserts autonomous rows (autonomous_trigger.py). The server's table has no
+    DB defaults for these columns, so they are set here."""
+    __tablename__ = "case_investigations"
+    id               = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    case_id          = Column(UUID(as_uuid=True), ForeignKey("cases.id", ondelete="CASCADE"), nullable=False, index=True)
+    group_id         = Column(String(100), nullable=False, default="default")
+    status           = Column(String(20), nullable=False, default="queued")
+    steps            = Column(JSONB, nullable=False, default=list)
+    budget_overrides = Column(JSONB, nullable=False, default=dict)
+    rounds_used      = Column(Integer, nullable=False, default=0)
+    active_seconds   = Column(Float, nullable=False, default=0.0)
+    cancel_requested = Column(Boolean, nullable=False, default=False)
+    mode             = Column(String(20), nullable=False, default="manual", server_default="manual")
+    trigger_alert_id = Column(UUID(as_uuid=True))
+    created_at       = Column(DateTime(timezone=True), default=now_utc)
+    updated_at       = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
 class CaseAlert(Base):
     __tablename__ = "case_alerts"
     case_id = Column(UUID(as_uuid=True), ForeignKey("cases.id", ondelete="CASCADE"), primary_key=True)

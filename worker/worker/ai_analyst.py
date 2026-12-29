@@ -27,6 +27,7 @@ from worker.models import Alert, AlertNote, Case, CaseNote, ThreatHunt
 from worker.llm_client import analyze_alert_with_ai
 from worker.alert_manager import dispatch_case_webhooks
 from worker.settings_cache import get_setting
+from worker.autonomous_trigger import schedule_enqueue
 from worker.ti.config import TIConfig
 from worker.ti.aggregator import EnrichmentAggregator
 from worker.ti.mitre import suggest_mitre, stage_for_techniques
@@ -950,6 +951,7 @@ async def analyze_and_maybe_create_case(
         if not owned:
             log.info("ai_triage_already_running", alert_id=alert_id)
             return
-        await graph.ainvoke(
+        result = await graph.ainvoke(
             state, {"configurable": {"thread_id": f"triage-{alert_id}"}}
         )
+    schedule_enqueue(result, group_id)

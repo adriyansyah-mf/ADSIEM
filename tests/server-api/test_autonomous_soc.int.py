@@ -1346,3 +1346,44 @@ def test_a_row_cancelled_before_its_run_starts_is_not_revived(raw_logs, monkeypa
     inv_id = _new_autonomous(enabled=True, status="cancelled", error="autonomous SOC switched off")
     inv, _ = _go(inv_id)
     assert inv.status == "cancelled" and inv.error == "autonomous SOC switched off" and not inv.steps
+
+
+def test_a_row_the_worker_wrote_is_picked_up_by_the_scheduler(raw_logs, monkeypatch):
+    """The worker's maybe_enqueue and the server's scheduler agree on the row and the switch."""
+    import sys
+    import uuid
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "worker"))
+    from worker import autonomous_trigger, settings_cache
+    from app.services import investigator
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import Alert, Case
+
+    _cancel_all_open()
+
+    async def new_case():
+        async with AsyncSessionLocal() as db:
+            alert = Alert(title="Reverse shell from /tmp", severity="high", group_id="blue",
+                          hostname=f"web-{uuid.uuid4().hex[:8]}", source_ip="203.0.113.9")
+            db.add(alert)
+            await db.flush()
+            case = Case(title="web compromise?", severity="high", group_id="blue", alert_id=alert.id)
+            db.add(case)
+            await db.commit()
+            return case.id, alert.id
+    case_id, alert_id = _run(new_case())
+    _settings(ninerouter_api_key="test-key", ai_autonomous_soc_enabled="true")
+    settings_cache._fetched_at = 0.0  # the worker's settings cache re-reads the table
+
+    state = {"case_id": str(case_id), "alert_id": str(alert_id), "verdict": "escalate", "severity": "high"}
+    inv_id = _run(autonomous_trigger.maybe_enqueue(state, "blue"))
+    assert inv_id is not None
+
+    spawned = []
+    monkeypatch.setattr(investigator, "spawn", spawned.append)
+    assert inv_id in _run(investigator.adopt_orphans()) and spawned == [inv_id]
+
+    _use(monkeypatch, _reports, _hunt_once)
+    inv, _ = _go(inv_id)
+    assert inv.status == "finished", inv.error
+    assert (inv.mode, inv.trigger_alert_id) == ("autonomous", alert_id)
+    settings_cache._fetched_at = 0.0
