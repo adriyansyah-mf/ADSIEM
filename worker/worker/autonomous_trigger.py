@@ -21,6 +21,8 @@ log = structlog.get_logger()
 SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 TRIGGER_VERDICTS = frozenset({"escalate", "create_case"})  # true positive or unsure
 DEDUP_WINDOW = timedelta(hours=24)
+MAX_PER_WINDOW = 3  # autonomous runs of one case in DEDUP_WINDOW, whatever became of them
+NO_RESULT = frozenset({"cancelled", "error"})  # ended without an outcome: the case may be tried again
 
 _PENDING: set[asyncio.Task] = set()  # fire-and-forget tasks the loop holds only weakly
 
@@ -34,8 +36,9 @@ def is_candidate(verdict: str, severity: str, enabled: bool, min_severity: str) 
 
 async def maybe_enqueue(state: dict, group_id: str) -> uuid.UUID | None:
     """Insert a queued autonomous investigation for the state's case unless the switch is off, the
-    verdict or severity does not qualify, or the case already had one in the last 24 h (any status).
-    Never raises."""
+    verdict or severity does not qualify, or the case had one in the last 24 h that is open or reached a
+    result. One that was cancelled or failed may be tried again, up to MAX_PER_WINDOW in all, so an outage
+    can't loop. Never raises."""
     try:
         enabled = (await get_setting("ai_autonomous_soc_enabled", "false") or "").strip().lower() == "true"
         floor = (await get_setting("ai_autonomous_min_severity", "high") or "").strip().lower()
@@ -49,12 +52,13 @@ async def maybe_enqueue(state: dict, group_id: str) -> uuid.UUID | None:
             await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                              {"key": f"autonomous-investigation:{case_id}"})
             recent = (await db.execute(
-                select(CaseInvestigation.id).where(
+                select(CaseInvestigation.status).where(
                     CaseInvestigation.case_id == case_id, CaseInvestigation.mode == "autonomous",
-                    CaseInvestigation.created_at > datetime.now(timezone.utc) - DEDUP_WINDOW).limit(1)
-            )).scalar_one_or_none()
-            if recent is not None:
-                log.info("autonomous_enqueue_skipped", case_id=str(case_id), reason="investigated_within_24h")
+                    CaseInvestigation.created_at > datetime.now(timezone.utc) - DEDUP_WINDOW)
+            )).scalars().all()
+            if set(recent) - NO_RESULT or len(recent) >= MAX_PER_WINDOW:
+                log.info("autonomous_enqueue_skipped", case_id=str(case_id),
+                         reason="investigated_within_24h" if set(recent) - NO_RESULT else "too_many_failed_runs")
                 return None
             inv = CaseInvestigation(case_id=case_id, group_id=group_id, mode="autonomous", trigger_alert_id=alert_id)
             db.add(inv)

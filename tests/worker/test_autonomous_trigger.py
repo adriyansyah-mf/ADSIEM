@@ -158,6 +158,47 @@ def test_a_finished_run_inside_24h_still_blocks_a_new_one(db, settings):
     assert _run(maybe_enqueue(_state(case_id, alert_id), "blue")) is None
 
 
+def _close(status):
+    """Every investigation so far ended like this."""
+    from sqlalchemy import update
+
+    from worker.database import AsyncSessionLocal
+    from worker.models import CaseInvestigation
+
+    async def go():
+        async with AsyncSessionLocal() as s:
+            await s.execute(update(CaseInvestigation).values(status=status))
+            await s.commit()
+    _run(go())
+
+
+@needs_db
+@pytest.mark.parametrize("status", ["cancelled", "error"])
+def test_a_run_that_reached_no_result_does_not_block_a_new_one(db, settings, status):
+    from worker.autonomous_trigger import maybe_enqueue
+    case_id, alert_id = _case()
+    first = _run(maybe_enqueue(_state(case_id, alert_id), "blue"))
+    _close(status)
+    second = _run(maybe_enqueue(_state(case_id, alert_id), "blue"))
+    assert second is not None and second != first
+    assert _run(maybe_enqueue(_state(case_id, alert_id), "blue")) is None  # the new one is queued
+
+
+@needs_db
+def test_at_most_three_autonomous_runs_per_case_in_24h_whatever_their_status(db, settings):
+    """An outage that fails every run must not loop."""
+    from worker.autonomous_trigger import MAX_PER_WINDOW, maybe_enqueue
+    case_id, alert_id = _case()
+    for _ in range(3):
+        assert _run(maybe_enqueue(_state(case_id, alert_id), "blue")) is not None
+        _close("error")
+    assert MAX_PER_WINDOW == 3
+    assert _run(maybe_enqueue(_state(case_id, alert_id), "blue")) is None
+    assert len(_rows(case_id)) == 3
+    other_case, other_alert = _case()
+    assert _run(maybe_enqueue(_state(other_case, other_alert), "blue")) is not None
+
+
 @needs_db
 def test_enqueue_after_24h_is_allowed(db, settings):
     from sqlalchemy import update
