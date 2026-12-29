@@ -55,6 +55,10 @@ class InvestigationOut(BaseModel):
     report_json: dict[str, Any] | None = None
     debate: dict[str, Any] | None = None  # the review panel (services/investigation_debate.py)
     budget_overrides: dict[str, Any] = {}
+    mode: str = "manual"  # "autonomous": started by the AI SOC from an alert, not by an analyst
+    trigger_alert_id: UUID | None = None
+    gate: dict[str, Any] | None = None  # {"passed", "failures": [codes], "facts"}; None: manual or not decided yet
+    incident_report: str | None = None  # markdown from a confirmed autonomous run (untrusted text)
     error: str | None = None
     steps: list[dict[str, Any]] = []
     commands: list[CommandOut] = []
