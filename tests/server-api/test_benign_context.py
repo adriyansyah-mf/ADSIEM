@@ -96,6 +96,24 @@ def test_hints_for_case_reads_the_trigger_and_the_opening_alert():
     assert fetched == [str(ev_trig), str(ev_open)]
 
 
+def test_hints_for_case_adds_hints_from_approved_patterns_of_the_alerts_rule():
+    from app.services.benign_learning import ApprovedPattern
+    rule, a = uuid.uuid4(), uuid.uuid4()
+    ev = uuid.uuid4()
+
+    class DB:
+        async def get(self, model, key):
+            return SimpleNamespace(id=a, event_id=ev, rule_id=rule)
+
+    async def get_log(doc_id):
+        return {"decoded_fields": {"file.path": "/opt/acme/cache/x.dat"}}
+
+    pats = [ApprovedPattern(id=uuid.uuid4(), rule_id=rule, pattern="/opt/acme/cache/*.dat", alert_count=2)]
+    hints = _LOOP.run_until_complete(bc.hints_for_case(DB(), SimpleNamespace(alert_id=a, group_id="default"), None,
+                                                       get_log=get_log, patterns=pats))
+    assert [(h["kind"], h["pattern"]) for h in hints] == [("analyst_approved", "/opt/acme/cache/*.dat")]
+
+
 def test_hints_for_case_survives_a_search_backend_error():
     a = uuid.uuid4()
 

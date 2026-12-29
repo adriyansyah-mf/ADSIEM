@@ -58,6 +58,7 @@ const ThreatIocsPage = lazy(() => import('@/pages/ThreatIocsPage'))
 const WebProtectionPage = lazy(() => import('@/pages/WebProtectionPage'))
 const IpBlocklistPage = lazy(() => import('@/pages/IpBlocklistPage'))
 const IocWhitelistPage = lazy(() => import('@/pages/IocWhitelistPage'))
+const BenignPatternsPage = lazy(() => import('@/pages/BenignPatternsPage'))
 const PoliciesPage = lazy(() => import('@/pages/PoliciesPage'))
 const AuditLogsPage = lazy(() => import('@/pages/AuditLogsPage'))
 const PlatformHealthPage = lazy(() => import('@/pages/PlatformHealthPage'))
@@ -133,6 +134,7 @@ export default function App() {
             <Route path="/web-protection" element={<ProtectedRoute minRole="analyst"><WebProtectionPage /></ProtectedRoute>} />
             <Route path="/ip-blocklist" element={<ProtectedRoute minRole="analyst"><IpBlocklistPage /></ProtectedRoute>} />
             <Route path="/ioc-whitelist" element={<ProtectedRoute minRole="analyst"><IocWhitelistPage /></ProtectedRoute>} />
+            <Route path="/benign-patterns" element={<ProtectedRoute minRole="analyst"><BenignPatternsPage /></ProtectedRoute>} />
             <Route path="/policies" element={<PoliciesPage />} />
             <Route path="/agent-updates" element={<AgentUpdatesPage />} />
             <Route path="/soar" element={<ProtectedRoute minRole="analyst"><SoarPage /></ProtectedRoute>} />

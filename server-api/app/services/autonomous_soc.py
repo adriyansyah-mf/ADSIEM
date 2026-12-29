@@ -66,8 +66,11 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
     """Every failure is collected, not only the first. benign_hints come from
     benign_context.hints_for_case: a case whose alert matched detection content
     (a ruleset, signatures) is never confirmed without a person, whatever the panel says."""
+    learned = [h for h in benign_hints or [] if h.get("kind") == "analyst_approved"]
     facts: dict = {"panel_confidence_avg": 0.0, "reviewers": 0, "hunter_evidence_ids": [], "final_check": False,
-                   "detection_content": list(dict.fromkeys(str(h.get("path")) for h in benign_hints or []))}
+                   "detection_content": list(dict.fromkeys(str(h.get("path")) for h in benign_hints or []
+                                                           if h.get("kind") != "analyst_approved")),
+                   "benign_patterns": list(dict.fromkeys(str(h.get("pattern")) for h in learned))}
     if report is None:
         return GateResult(False, ["no_report"], facts)
 
@@ -107,6 +110,8 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
         failures.append("no_hunter_evidence")
     if facts["detection_content"]:
         failures.append("detection_content_file")
+    if facts["benign_patterns"]:  # analysts approved the path as benign for this rule (benign_learning.py)
+        failures.append("analyst_benign_pattern")
 
     return GateResult(not failures, failures, facts)
 

@@ -19,6 +19,7 @@ from app.api.routes.yara_drafts import router as yara_drafts_router
 from app.api.routes.evidence import router as evidence_router
 from app.api.routes.iocs import router as iocs_router
 from app.api.routes.agent_updates import router as agent_updates_router
+from app.api.routes.benign_patterns import router as benign_patterns_router
 from app.api.routes.settings import router as settings_router
 from app.api.routes.platform_health import router as platform_health_router
 from app.api.routes.hygiene import router as hygiene_router
@@ -801,12 +802,15 @@ async def lifespan(app: FastAPI):
     _investigation_scheduler = asyncio.create_task(investigator.scheduler_loop())
     from app.services import report_schedules
     _report_scheduler = asyncio.create_task(report_schedules.scheduler_loop())  # one replica claims each run
+    from app.services import benign_learning
+    _benign_learner = asyncio.create_task(benign_learning.scheduler_loop())  # advisory lock: one replica learns
     from app.services.evidence_schema import ensure_open_index
     _evidence_index = asyncio.create_task(ensure_open_index())  # minutes on a large inbox: not on the startup path
     yield
     _evidence_index.cancel()
     _investigation_scheduler.cancel()
     _report_scheduler.cancel()
+    _benign_learner.cancel()
     await investigator.shutdown()  # hand running investigations to another replica
     await _stop_task(_listener_task)  # its finally closes the pubsub: before the client goes
     from app.core.redis_client import close_redis
@@ -846,7 +850,7 @@ for router in [
     reports_router, assistant_router, mitre_router, compliance_router, ws_router, stream_router, elastic_router,
     investigations_router, investigation_chat_router, yara_drafts_router, knowledge_router, evidence_router,
     iocs_router, ai_skills_router, retro_hunts_router, intel_router, rule_quality_router, incident_reports_router,
-    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, malware_samples_router, malware_samples_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, prevalence_agent_router, entity_risk_router, lateral_router, netflow_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router,
+    prevention_router, prevention_agent_router, malware_hashes_router, malware_hashes_agent_router, malware_samples_router, malware_samples_agent_router, web_protection_agent_router, web_protection_router, ip_blocks_agent_router, ip_blocks_router, prevalence_agent_router, entity_risk_router, lateral_router, netflow_router, policies_router, policies_agent_router, case_assignment_router, agent_updates_router, benign_patterns_router,
 ]:
     app.include_router(router)
 from app.api.routes.vulnerabilities import router as vulnerabilities_router  # noqa: E402

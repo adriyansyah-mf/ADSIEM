@@ -73,6 +73,7 @@ const GATE_FAILURE: Readonly<Record<string, string>> = {
   no_cited_claims: 'The report cites no evidence',
   no_hunter_evidence: 'No raw-log evidence from the hunter',
   detection_content_file: 'The matched file looks like detection content (rules or signatures)',
+  analyst_benign_pattern: 'The file matches a benign path pattern analysts approved for this rule',
 }
 
 const ACTIVE = new Set(['queued', 'running'])

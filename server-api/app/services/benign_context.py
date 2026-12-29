@@ -82,20 +82,27 @@ def hints_from_docs(docs: list[tuple[str, dict | None]]) -> list[dict]:
 
 
 async def hints_for_case(db, case, trigger_alert_id,
-                         get_log: Callable[[str], Awaitable[dict | None]] | None = None) -> list[dict]:
-    """Hints from the events behind the alert that started the run and the alert that opened the case.
+                         get_log: Callable[[str], Awaitable[dict | None]] | None = None,
+                         patterns: list | None = None) -> list[dict]:
+    """Hints from the events behind the alert that started the run and the alert that opened the case:
+    detection content (above), then paths an analyst-approved pattern of the alert's rule covers
+    (benign_learning.py; patterns default to the case group's approved ones).
     A search backend error yields no hint for that alert rather than failing the run."""
     from app.models.models import Alert
+    from app.services import benign_learning
     if get_log is None:
         from app.core.es_client import get_log
     ids = list(dict.fromkeys(i for i in (trigger_alert_id, getattr(case, "alert_id", None)) if i))
-    docs: list[tuple[str, Any]] = []
+    docs: list[tuple[str, Any, Any]] = []
     for alert_id in ids:
         alert = await db.get(Alert, alert_id)
         if alert is None or not alert.event_id:
             continue
         try:
-            docs.append((str(alert.id), await get_log(str(alert.event_id))))
+            docs.append((str(alert.id), await get_log(str(alert.event_id)), getattr(alert, "rule_id", None)))
         except Exception:  # noqa: BLE001 - a hint is an aid, not a requirement
             log.warning("benign_context_event_unavailable", alert=str(alert_id), exc_info=True)
-    return hints_from_docs(docs)
+    if patterns is None:
+        patterns = await benign_learning.approved_patterns(db, getattr(case, "group_id", None))
+    return (hints_from_docs([(a, d) for a, d, _ in docs])
+            + benign_learning.learned_hints(docs, patterns))
