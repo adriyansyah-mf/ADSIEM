@@ -15,6 +15,8 @@ Every agent has an uninstall token, shown on Agents → agent → Uninstall toke
 
 Deleting the hash file or breaking the config used to turn the check off. A running agent also rewrites a missing hash file on its next heartbeat.
 
+**Delete endpoint** (Agents → agent, admins) only removes the endpoint from the server: its tasks, log sources, firewall rules, hygiene and vulnerability results, file integrity events, network flows, malware sightings and investigation commands go (foreign keys `ON DELETE CASCADE`); alerts and cases stay without the link, and its logs stay in search. The agent on the host is not uninstalled; the server rejects its data until the host enrolls again. The dashboard can't show the uninstall token of a deleted agent, so copy it before deleting if the package is to be removed. (A host whose `uninstall.sha256` is missing can then be uninstalled without it: the server no longer knows the agent.)
+
 ## Detections
 
 Rule `SIEM Agent Tampering Command` (`rules/siem_agent_tamper_commands.yaml`) matches:

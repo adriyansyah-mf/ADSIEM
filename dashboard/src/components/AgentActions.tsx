@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, KeyRound, ScanSearch, ShieldCheck, ShieldOff } from 'lucide-react'
+import { Check, KeyRound, ScanSearch, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import { WorkspaceDialog } from '@/components/WorkspaceDialog'
 import { QueryState } from '@/components/Workspace'
@@ -11,10 +11,11 @@ const LABELS: Readonly<Record<ResponseAction, string>> = {
   isolate: 'Isolate host', unisolate: 'Lift isolation', approve: 'Approve agent',
 }
 
-export function AgentActions({ agent }: { readonly agent: Agent }) {
+export function AgentActions({ agent, canDelete = false }: { readonly agent: Agent; readonly canDelete?: boolean }) {
   const [action, setAction] = useState<ResponseAction | null>(null)
   const [showToken, setShowToken] = useState(false)
   const [showScan, setShowScan] = useState(false)
+  const [showDelete, setShowDelete] = useState(false)
   return <div className="control-cluster" onClick={event => event.stopPropagation()}>
     {agent.approved === false && <button className="ui-button" onClick={() => setAction('approve')}><Check size={14} /> Approve agent</button>}
     <button className="ui-button" onClick={() => setAction(agent.is_isolated ? 'unisolate' : 'isolate')}>
@@ -22,9 +23,11 @@ export function AgentActions({ agent }: { readonly agent: Agent }) {
     </button>
     <button className="ui-button" onClick={() => setShowScan(true)} title="Scan the disk with the agent's file engines"><ScanSearch size={14} /> Scan files</button>
     <button className="ui-button" onClick={() => setShowToken(true)} title="View the uninstall token; access is recorded in the audit log"><KeyRound size={14} /> Uninstall token</button>
+    {canDelete && <button className="ui-button ui-button--danger" onClick={() => setShowDelete(true)} title="Remove this endpoint from the list"><Trash2 size={14} /> Delete endpoint</button>}
     {action && <AgentResponseDialog agent={agent} action={action} onClose={() => setAction(null)} />}
     {showToken && <UninstallTokenDialog agent={agent} onClose={() => setShowToken(false)} />}
     {showScan && <FileScanDialog agent={agent} onClose={() => setShowScan(false)} />}
+    {showDelete && <DeleteAgentDialog agent={agent} onClose={() => setShowDelete(false)} />}
   </div>
 }
 
@@ -50,6 +53,25 @@ export function AgentResponseDialog({ agent, action, onClose }: {
       <button className="ui-button" disabled={mutation.isPending} onClick={onClose}>Cancel</button>
       <button className={`ui-button ${action === 'isolate' ? 'ui-button--danger' : 'ui-button--primary'}`} disabled={mutation.isPending} onClick={() => mutation.mutate()}>
         {mutation.isPending ? 'Submitting…' : LABELS[action]}
+      </button>
+    </div>
+  </WorkspaceDialog>
+}
+
+function DeleteAgentDialog({ agent, onClose }: { readonly agent: Agent; readonly onClose: () => void }) {
+  const client = useQueryClient()
+  const mutation = useMutation({
+    mutationFn: () => api.delete(`/api/agents/${agent.id}`),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: ['agents'] }); onClose() },
+  })
+  return <WorkspaceDialog title={`Delete ${agent.hostname}?`} description={`${agent.name} · ${agent.group_id}`} busy={mutation.isPending} onClose={onClose}>
+    <p>This removes the endpoint and the records stored with it: tasks, log sources, firewall rules, hygiene and vulnerability results, file integrity events, network flows, malware sightings and investigation commands. Alerts and cases stay, without the link to this endpoint, and so do its logs in search. This cannot be undone.</p>
+    <p>The agent on the host is not uninstalled. If it is still running, the server stops accepting its data; it comes back only when the host is enrolled again. Its uninstall token cannot be shown after deletion: if you will remove the package, copy the token first (Uninstall token).</p>
+    {mutation.isError && <p role="alert" className="text-destructive">Could not delete this endpoint. Check your permissions and try again.</p>}
+    <div className="control-cluster justify-end">
+      <button className="ui-button" disabled={mutation.isPending} onClick={onClose}>Cancel</button>
+      <button className="ui-button ui-button--danger" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+        {mutation.isPending ? 'Deleting…' : 'Delete endpoint'}
       </button>
     </div>
   </WorkspaceDialog>
