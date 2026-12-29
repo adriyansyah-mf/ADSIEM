@@ -86,6 +86,42 @@ scoped in the group policy:
   recommendation in its report, or a proposal in the investigation chat that
   an analyst confirms.
 
+## Autonomous SOC: investigates alone, acts only when approved
+
+**Settings → Autonomous AI SOC** (`ai_autonomous_soc_enabled`, off by
+default) lets the AI start an investigation itself. When L1 triage escalates
+an alert at or above `ai_autonomous_min_severity` (default `high`), the
+worker queues an investigation of its case
+(`worker/worker/autonomous_trigger.py`). A lead and a threat hunter work it,
+a review panel debates the result, and a gate in code decides from the
+stored evidence whether the attack is confirmed
+(`server-api/app/services/autonomous_soc.py: evaluate_gate`). Only a passed
+gate writes an incident report and proposes actions. Turning the switch off
+cancels the queued and running autonomous investigations; ones an analyst
+started go on.
+
+- **Runs without approval:** log and knowledge searches, and read-only
+  live-response artifacts (ones it writes included) on hosts of the case's
+  group, at most 6 per host. An investigation an analyst starts may do the
+  same. An autonomous one may also save up to 3 knowledge or playbook drafts,
+  which no AI reads until a person publishes them. It never runs commands
+  (`run_command` is not offered).
+- **Waits for approval:** isolate, unisolate, block domain or IP, kill
+  process, quarantine file. The model may only name hosts the case is about;
+  a proposal for any other agent is dropped and the report says that
+  proposals were rejected.
+- **Where to approve:** the case's AI investigation panel, under
+  **Autonomous gate** (also in its Chat tab). Approving needs
+  `agents:manage`. A proposal nobody decides on expires after 24 hours.
+- **Load:** expect about 40 model calls per investigation. At most 3
+  autonomous investigations run at once over all API replicas
+  (`AUTONOMOUS_MAX_RUNNING`); the rest wait as `queued`. Ones an analyst
+  starts are not limited by this. A case gets one autonomous investigation
+  in 24 hours; one that was cancelled or failed may be repeated, up to 3 in
+  that time.
+
 Tests: `tests/worker/test_untrusted.py`, `test_triage_prompt_injection.py`,
 `test_soar_workflow.py` (`test_an_ai_decision_never_acts_without_an_approval`),
-`test_webblock_auto.int.py`, `tests/server-api/test_web_protection_api.int.py`.
+`test_webblock_auto.int.py`, `tests/server-api/test_web_protection_api.int.py`,
+`test_autonomous_gate.py`, `test_autonomous_soc.int.py`,
+`tests/worker/test_autonomous_trigger.py`.

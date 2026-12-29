@@ -30,7 +30,7 @@ ADSIEM sudah punya AI L1 (triage per alert) dan AI investigator (per case, dimul
 
 - AI menilai dirinya sendiri "sudah yakin" lalu bertindak. Keputusan gerbang harus dapat dijelaskan dari bukti yang dikutip.
 - Log mentah yang dikendalikan penyerang memengaruhi knowledge yang dipercaya AI di masa depan. Ini dicegah dengan gerbang publish manusia.
-- Biaya LLM tak terkendali di dalam satu investigasi. Setiap investigasi tetap dibatasi langkah dan token oleh pengaturan investigator yang sudah ada. Atas keputusan user, tidak ada batas jumlah investigasi per hari. Pencegahan duplikat (24 jam per case) tetap ada.
+- Biaya LLM tak terkendali di dalam satu investigasi. Setiap investigasi tetap dibatasi langkah dan token oleh pengaturan investigator yang sudah ada. Atas keputusan user, tidak ada batas jumlah investigasi per hari. Pencegahan duplikat (24 jam per case) tetap ada; investigasi yang `cancelled` atau `error` boleh diulang, maksimal 3 investigasi otonom per case dalam 24 jam. Yang dibatasi adalah jumlah yang berjalan bersamaan: maksimal 3 investigasi otonom di semua replica, sisanya menunggu sebagai `queued`.
 
 ## Batasan
 
