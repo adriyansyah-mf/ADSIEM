@@ -212,6 +212,12 @@ function describe(step: Step, open: boolean, toggle: () => void): Row | null {
         detail: positions.map(p => p.error ? `${p.name}: no answer`
           : `${p.name}: ${String(p.verdict).replace('_', ' ')} ${p.confidence}%${p.agrees ? '' : ' (disputes)'}`).join(' · ') }
     }
+    case 'final_check': {
+      const positions = (s.positions ?? []) as Record<string, any>[]
+      return { icon: <MessagesSquare size={13} />, tone: 'var(--accent-purple, #a78bfa)', title: 'Panel re-read the final report',
+        detail: positions.map(p => p.error ? `${p.name}: no answer`
+          : `${p.name}: ${String(p.verdict).replace('_', ' ')} ${p.confidence}%${p.challenges ? ` (${p.challenges} open)` : ''}`).join(' · ') }
+    }
     case 'debate_finished':
       return { icon: <MessagesSquare size={13} />, tone: 'var(--accent-purple, #a78bfa)',
         title: s.consensus ? `Panel agreed: ${String(s.consensus).replace('_', ' ')}` : 'Panel split; the lead weighs the evidence',

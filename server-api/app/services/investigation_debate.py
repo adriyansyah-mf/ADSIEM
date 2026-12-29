@@ -158,6 +158,24 @@ def _others(previous: list[dict], me: str) -> str:
     return "\n".join(lines) or "(no other reviewer answered)"
 
 
+async def _ask_reviewer(make_model: Callable[[], Any], gate: asyncio.Semaphore, key: str, name: str,
+                        system: str, ask: str, known_ids: set[str], timeout: float) -> dict:
+    """One reviewer's position, or {role, name, error} when the call fails or the reply holds no JSON."""
+    base = {"role": key, "name": name}
+    try:
+        async with gate:
+            reply = await asyncio.wait_for(
+                make_model().ainvoke([SystemMessage(content=system), HumanMessage(content=ask)]), timeout)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — one reviewer failing must not end the panel
+        return {**base, "error": _clip(f"{type(exc).__name__}: {exc}", 300)}
+    parsed = parse_position(str(getattr(reply, "content", "") or ""))
+    if parsed is None:
+        return {**base, "error": "the reply was not a JSON position"}
+    return {**base, **normalize(parsed, known_ids)}
+
+
 async def run(make_model: Callable[[], Any], *, case_brief: str, draft: str, ledger_digest: str,
               known_ids: set[str], agents: int, rounds: int,
               on_round: Callable[[int, list[dict]], Awaitable[None]] | None = None,
@@ -181,20 +199,7 @@ async def run(make_model: Callable[[], Any], *, case_brief: str, draft: str, led
                     f"{_others(previous, key)}\n\nAnswer them (responses) and give your updated position.")
         else:
             ask += "\n\nRound 1 of the panel: give your position on the draft."
-        base = {"role": key, "name": name}
-        try:
-            async with gate:
-                reply = await asyncio.wait_for(
-                    make_model().ainvoke([SystemMessage(content=role_prompt(name, stance)), HumanMessage(content=ask)]),
-                    timeout)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — one reviewer failing must not end the panel
-            return {**base, "error": _clip(f"{type(exc).__name__}: {exc}", 300)}
-        parsed = parse_position(str(getattr(reply, "content", "") or ""))
-        if parsed is None:
-            return {**base, "error": "the reply was not a JSON position"}
-        return {**base, **normalize(parsed, known_ids)}
+        return await _ask_reviewer(make_model, gate, key, name, role_prompt(name, stance), ask, known_ids, timeout)
 
     for round_no in range(1, rounds + 1):
         previous = transcript[-1] if transcript else []
@@ -259,3 +264,42 @@ def brief_for_lead(result: dict, extra_rounds: int) -> str | None:
         "evidence means the verdict is not true_positive. The verdict is yours, decided by the evidence, "
         "not by a vote.")]
     return "\n".join(lines)
+
+
+
+FINAL_CHECK_PROMPT = (
+    "The panel has already debated the lead's draft, and the lead has since collected more evidence and written "
+    "the final report. Read the final report, not the draft. Your earlier position is shown: drop every challenge "
+    "the final report resolved (it withdrew or corrected the claim, or now cites evidence that supports it), and "
+    "keep or raise a challenge only for a statement the final report still makes that the evidence does not "
+    "support. agrees_with_draft now means you agree with the final report. Give the verdict and confidence the "
+    "evidence supports.")
+
+
+def _own_position(p: dict | None) -> str:
+    if not p:
+        return "(you gave no position on the draft)"
+    lines = [f"{p['verdict']} ({p['confidence']}%), {'agreed' if p['agrees_with_draft'] else 'disagreed'} with the "
+             f"draft. {p['summary']}"]
+    lines += [f"  challenge: {c['claim']} — {c['issue']}" for c in p["challenges"]]
+    if b := _open_benign(p):
+        lines.append(f"  benign explanation not ruled out: {b['explanation']}")
+    return "\n".join(lines)
+
+
+async def recheck(make_model: Callable[[], Any], *, case_brief: str, report: str, ledger_digest: str,
+                  known_ids: set[str], agents: int, previous: list[dict], concurrency: int = 3,
+                  timeout: float = 240.0) -> list[dict]:
+    """The final check: every reviewer of the panel reads the lead's final report once, with its own last
+    position on the draft, and answers in the same format. The autonomous gate decides from these positions,
+    so a challenge the lead settled after the debate no longer counts against the report."""
+    roles = ROLES[:max(1, min(agents, MAX_AGENTS))]
+    gate = asyncio.Semaphore(max(1, concurrency))
+    mine = {p["role"]: p for p in previous if not p.get("error")}
+    material = (f"Case:\n{_clip(case_brief, 8_000)}\n\nEvidence ledger:\n{_clip(ledger_digest, 16_000)}\n\n"
+                f"Lead investigator's final report:\n{_clip(report, 12_000)}")
+    return list(await asyncio.gather(*(
+        _ask_reviewer(make_model, gate, key, name, role_prompt(name, stance) + "\n\n" + FINAL_CHECK_PROMPT,
+                      f"{material}\n\nYour position on the draft:\n{_own_position(mine.get(key))}\n\n"
+                      "Final check: give your position on the final report.", known_ids, timeout)
+        for key, name, stance in roles)))

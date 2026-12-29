@@ -41,7 +41,7 @@ class GateResult:
     passed: bool
     failures: list[str]
     facts: dict  # {"panel_confidence_avg": float, "reviewers": int, "hunter_evidence_ids": list[str],
-                 #  "detection_content": list[str]}
+                 #  "detection_content": list[str], "final_check": bool}
 
 
 def _confidence(position: dict) -> int:
@@ -66,7 +66,7 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
     """Every failure is collected, not only the first. benign_hints come from
     benign_context.hints_for_case: a case whose alert matched detection content
     (a ruleset, signatures) is never confirmed without a person, whatever the panel says."""
-    facts: dict = {"panel_confidence_avg": 0.0, "reviewers": 0, "hunter_evidence_ids": [],
+    facts: dict = {"panel_confidence_avg": 0.0, "reviewers": 0, "hunter_evidence_ids": [], "final_check": False,
                    "detection_content": list(dict.fromkeys(str(h.get("path")) for h in benign_hints or []))}
     if report is None:
         return GateResult(False, ["no_report"], facts)
@@ -77,10 +77,14 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
 
     agents = (debate or {}).get("agents") or []
     rounds = (debate or {}).get("rounds") or []
+    final_check = (debate or {}).get("final_check")
+    facts["final_check"] = final_check is not None
     if not agents or not rounds:
         failures.append("no_panel")
     else:
-        final = debate_mod.last_answers(rounds)
+        # the panel's read of the final report when it had one; otherwise its last positions on the draft
+        final = (debate_mod.last_answers([final_check]) if final_check is not None
+                 else debate_mod.last_answers(rounds))
         facts["reviewers"] = len(final)
         if len(final) < len(agents):
             failures.append("reviewer_missing")

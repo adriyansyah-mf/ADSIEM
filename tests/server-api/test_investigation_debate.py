@@ -179,3 +179,58 @@ def test_brief_and_other_reviewers_see_benign_explanations_left_open():
     assert "admin script" not in brief.split("Benign explanations not ruled out:", 1)[1].split("\n\n", 1)[0]
     round2 = [ask for name, r, ask in calls if r == 2 and name == "Threat hunter"][0]
     assert "benign explanation not ruled out: the file is a Suricata ruleset" in round2
+
+
+# ---- the final check: the panel reads the lead's final report ------------------
+
+
+class Rechecker:
+    """ainvoke for the final check: records what each reviewer was shown."""
+
+    def __init__(self, answer, calls):
+        self.answer, self.calls = answer, calls
+
+    async def ainvoke(self, messages):
+        from langchain_core.messages import AIMessage
+        system, ask = messages[0].content, messages[1].content
+        name = system.split("You are the ", 1)[1].split(" on a review panel", 1)[0]
+        self.calls.append((name, system, ask))
+        out = self.answer(name, ask)
+        if isinstance(out, Exception):
+            raise out
+        return AIMessage(content=out if isinstance(out, str) else json.dumps(out))
+
+
+def recheck(answer, previous, agents=3):
+    calls = []
+    out = _LOOP.run_until_complete(debate.recheck(
+        lambda: Rechecker(answer, calls), case_brief="case 1", report="FINAL REPORT TEXT",
+        ledger_digest="- evidence_id ev-1: shell", known_ids=KNOWN, agents=agents, previous=previous))
+    return out, calls
+
+
+def test_final_check_shows_each_reviewer_the_final_report_and_its_own_earlier_challenges():
+    previous = [
+        {"role": "skeptic", "name": "Skeptic", **debate.normalize(position(
+            "true_positive", False, "too strong", challenges=[{"claim": "root was gained", "issue": "no evidence"}]),
+            KNOWN)},
+        {"role": "hunter", "name": "Threat hunter", **debate.normalize(position("true_positive", True), KNOWN)},
+    ]
+    out, calls = recheck(lambda name, ask: position("true_positive", True, "resolved", confidence=93), previous)
+    assert [p["name"] for p in out] == ["Skeptic", "Threat hunter", "Evidence auditor"]
+    assert all(p["verdict"] == "true_positive" and p["confidence"] == 93 and p["challenges"] == [] for p in out)
+    asked = {name: ask for name, _, ask in calls}
+    assert all("FINAL REPORT TEXT" in a and "evidence_id ev-1" in a for a in asked.values())
+    assert "root was gained" in asked["Skeptic"]
+    assert "root was gained" not in asked["Threat hunter"]
+    assert "(you gave no position" in asked["Evidence auditor"]
+    system = calls[0][1]
+    assert "final report" in system and "resolved" in system
+
+
+def test_final_check_records_a_reviewer_that_fails():
+    def answer(name, ask):
+        return RuntimeError("down") if name == "Threat hunter" else "not json"
+    out, _ = recheck(answer, [], agents=2)
+    assert out[0] == {"role": "skeptic", "name": "Skeptic", "error": "the reply was not a JSON position"}
+    assert out[1]["role"] == "hunter" and "RuntimeError: down" in out[1]["error"]

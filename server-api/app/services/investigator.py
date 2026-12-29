@@ -260,6 +260,7 @@ class Ctx:
     debate_rounds: int = 2
     debate_model: str = ""
     debate_brief: str | None = None  # what the panel told the lead; set once it has run
+    case_brief: str = ""   # the case context the panel read (reused by the final check)
     debated: bool = False
     mode: str = "manual"   # manual | autonomous (the row's mode)
     trigger_alert_id: uuid.UUID | None = None  # the alert that started an autonomous run
@@ -1394,6 +1395,7 @@ async def _run_debate(ctx: Ctx, api_key: str, model: str, effort: str | None, co
     await _step(ctx.inv_id, "debate_started", reviewers=roles, rounds=ctx.debate_rounds,
                 model=ctx.debate_model or model)
     digest, known = await _ledger_digest(ctx)
+    ctx.case_brief = _json(context, 8_000)
 
     async def on_round(round_no: int, positions: list[dict]) -> None:
         await _step(ctx.inv_id, "debate_round", round=round_no, positions=[
@@ -1405,7 +1407,7 @@ async def _run_debate(ctx: Ctx, api_key: str, model: str, effort: str | None, co
 
     result = await debate.run(
         lambda: make_debate_model(api_key, ctx.debate_model or model, effort),
-        case_brief=_json(context, 8_000), draft=draft, ledger_digest=digest, known_ids=known,
+        case_brief=ctx.case_brief, draft=draft, ledger_digest=digest, known_ids=known,
         agents=ctx.debate_agents, rounds=ctx.debate_rounds, on_round=on_round)
     brief = debate.brief_for_lead(result, DEBATE_EXTRA_ROUNDS)
     result["brief"] = brief
@@ -1416,6 +1418,36 @@ async def _run_debate(ctx: Ctx, api_key: str, model: str, effort: str | None, co
     else:
         await _step(ctx.inv_id, "debate_finished", tally=result["tally"], consensus=result["consensus"])
     return brief
+
+
+async def _final_check(ctx: Ctx, api_key: str, model: str, effort: str | None, report: str) -> None:
+    """The panel reads the lead's final report once (investigation_debate.recheck) and its positions are
+    stored as debate["final_check"], which the autonomous gate decides from. Without it the gate would
+    weigh challenges to a draft the lead has since corrected. Skipped when the panel never sat or the check
+    already ran (an adopted run)."""
+    from app.services import investigation_debate as debate
+
+    async with AsyncSessionLocal() as db:
+        inv = await db.get(CaseInvestigation, ctx.inv_id)
+        stored = dict(inv.debate or {})
+    if not stored.get("rounds") or "final_check" in stored or inv.gate is not None:
+        return
+    await _set(ctx.inv_id, phase="debating")
+    digest, known = await _ledger_digest(ctx)
+    case_brief = ctx.case_brief or _json(await case_context(ctx), 8_000)
+    positions = await debate.recheck(
+        lambda: make_debate_model(api_key, ctx.debate_model or model, effort),
+        case_brief=case_brief, report=report, ledger_digest=digest, known_ids=known,
+        agents=len(stored.get("agents") or []) or ctx.debate_agents,
+        previous=debate.last_answers(stored["rounds"]))
+    stored["final_check"] = positions
+    await _set(ctx.inv_id, debate=stored)
+    await _step(ctx.inv_id, "final_check", positions=[
+        {"name": p["name"], "error": p["error"]} if p.get("error") else
+        {"name": p["name"], "verdict": p["verdict"], "confidence": p["confidence"],
+         "agrees": p["agrees_with_draft"], "challenges": len(p["challenges"]), "summary": p["summary"]}
+        for p in positions])
+    await _check_cancel(ctx)
 
 
 def make_chat_model(api_key: str, model: str, effort: str | None):
@@ -1846,6 +1878,9 @@ async def _finalize_autonomous(ctx: Ctx, api_key: str, model: str, effort: str |
     if why:
         raise Cancelled(why)
     await _set(ctx.inv_id, report=report, report_json=report_json, verdict=verdict, phase="confirming")
+    if (report_json or {}).get("verdict") == "true_positive":  # any other verdict fails the gate anyway
+        await _final_check(ctx, api_key, model, effort, report)
+        await _set(ctx.inv_id, phase="confirming")
 
     async def ask_model(prompt: str) -> str:
         reply = await make_chat_model(api_key, model, effort).ainvoke([
