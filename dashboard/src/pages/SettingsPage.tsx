@@ -102,7 +102,7 @@ const SETTING_HINTS: Record<string, string> = {
   searxng_url: 'Internal URL of your SearXNG instance',
   ai_analyst_enabled: 'Enable or disable automated AI triage (true / false)',
   ai_min_severity: 'Only run AI triage for alerts at this severity or above. Lower alerts are created as "Below threshold": not in the New queue, never auto-acknowledged by the AI; an analyst can still pick one up',
-  ai_autonomous_soc_enabled: 'Off by default. On: the AI investigates qualifying alerts on its own and, when its review panel confirms an attack, writes an incident report and proposes containment actions. Proposed actions never run until someone with the right permission approves them. Turning it off cancels autonomous investigations in progress (true / false)',
+  ai_autonomous_soc_enabled: 'Off by default. On: the AI investigates qualifying alerts on its own and, when its review panel confirms an attack, writes an incident report and proposes containment actions. Proposed actions never run until someone with the right permission approves them. Like an investigation an analyst starts, it may collect read-only live-response artifacts from hosts in the case’s group without approval (up to 6 per host). At most 3 run at once. Turning it off cancels autonomous investigations in progress (true / false)',
   ai_autonomous_min_severity: 'Only alerts at this severity or above are investigated autonomously',
   virustotal_api_key: 'Free tier: 500 req/day — virustotal.com/gui/my-apikey',
   malwarebazaar_enabled: 'true / false (default off). Let AI investigations send observed file hashes to MalwareBazaar when relevant. No file upload or sample download. Check your external-intelligence policy and abuse.ch fair-use/commercial terms.',

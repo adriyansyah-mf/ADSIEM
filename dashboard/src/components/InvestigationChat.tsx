@@ -22,10 +22,17 @@ const STATUS_COLOR: Record<string, string> = {
   rejected: 'var(--text-muted)', failed: 'var(--accent-red)', expired: 'var(--text-muted)',
 }
 
+/** An agent id with its hostname, so an analyst knows which host an action hits. */
+function agentText(a: ChatAction, id: string): string {
+  const host = a.hostnames?.[id]
+  return host ? `${host} (${id})` : id
+}
+
 function paramLines(a: ChatAction): string[] {
   const p = a.params ?? {}
   const out: string[] = []
-  const agents = (p.agent_ids as string[] | undefined) ?? (p.agent_id ? [String(p.agent_id)] : [])
+  const ids = (p.agent_ids as string[] | undefined) ?? (p.agent_id ? [String(p.agent_id)] : [])
+  const agents = ids.map(id => agentText(a, id))
   if (a.tool === 'block_ip') {
     out.push(`IP ${p.ip}`, `for ${Number(p.duration_seconds) >= 3600 ? `${Number(p.duration_seconds) / 3600}h` : `${p.duration_seconds}s`}`)
   }
@@ -66,9 +73,12 @@ function ProposalCard({ action, onDecide, busy }: {
   const tip = allowed ? undefined : isCase ? 'Needs the analyst role' : 'Endpoint actions need the admin role'
   const name = TOOL_LABEL[action.tool] ?? action.tool
   const params = paramLines(action)
+  const target = action.target && agentText(action, action.target)
+  const hosts = action.tool === 'block_ip' ? (action.params?.agent_ids as string[] | undefined) ?? [] : []
+  const where = [target, hosts.length ? `on ${hosts.map(id => agentText(action, id)).join(', ')}` : ''].filter(Boolean).join(' ')
   const flow = action.result?.flow_status
   const approve = () => {
-    if (!isCase && !window.confirm(`${name}${action.target ? ` — ${action.target}` : ''}\n\nThis acts on a live endpoint. Approve?`)) return
+    if (!isCase && !window.confirm(`${name}${where ? ` — ${where}` : ''}\n\nThis acts on a live endpoint. Approve?`)) return
     onDecide(true)
   }
   const btn: React.CSSProperties = {
@@ -80,7 +90,7 @@ function ProposalCard({ action, onDecide, busy }: {
     <div style={{ border: `1px solid ${STATUS_COLOR[action.status] ?? 'var(--border)'}`, borderRadius: '4px', padding: '8px 10px', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
         <b style={{ fontSize: '13px' }}>{name}</b>
-        {action.target && <span style={{ ...mono, fontSize: '12px', color: 'var(--text-primary)', wordBreak: 'break-all' }}>{action.target}</span>}
+        {target && <span style={{ ...mono, fontSize: '12px', color: 'var(--text-primary)', wordBreak: 'break-all' }}>{target}</span>}
         <Chip text={action.status} color={STATUS_COLOR[action.status] ?? 'var(--text-muted)'} />
       </div>
       {params.length > 0 && <div style={{ ...mono, fontSize: '11px', color: 'var(--text-muted)', wordBreak: 'break-all' }}>{params.join(' · ')}</div>}
@@ -125,6 +135,30 @@ function Bubble({ m }: { m: ChatMessage }) {
     )
   }
   return null
+}
+
+/** What an autonomous run proposed and nobody has decided yet, with the same cards as the chat. */
+export function PendingProposals({ invId, onOpenChat }: { invId: string; onOpenChat: () => void }) {
+  const { actions, isLoading, decide } = useInvestigationChat(invId, true)
+  const proposed = actions.filter(a => !a.requested_by)
+  const pending = proposed.filter(a => a.status === 'proposed')
+  if (isLoading || proposed.length === 0) return null
+  return (
+    <div style={{ marginTop: '4px' }}>
+      <span style={{ ...label, color: pending.length ? 'var(--accent-orange)' : 'var(--text-muted)' }}>
+        {pending.length ? `Actions awaiting your approval (${pending.length})` : 'No action is awaiting approval'}
+      </span>
+      <div style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+        {pending.length > 0 && 'Nothing runs until someone approves it. A proposal expires 24 hours after it was made. '}
+        Decided proposals and their results are in the{' '}
+        <button onClick={onOpenChat} style={{ color: 'var(--accent-cyan)' }}>Chat tab</button>.
+      </div>
+      {pending.map(a => (
+        <ProposalCard key={a.id} action={a} busy={decide.isPending}
+          onDecide={(approve, note) => decide.mutate({ actionId: a.id, approve, note })} />
+      ))}
+    </div>
+  )
 }
 
 export default function InvestigationChat({ invId }: { invId: string }) {

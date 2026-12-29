@@ -13,7 +13,7 @@ import MarkdownNote from '@/components/MarkdownNote'
 import { HashEnrichmentEvidence } from '@/components/HashEnrichmentEvidence'
 import { ActionApprovals, EvidenceView, HypothesesView, QueueView } from '@/components/InvestigationLedger'
 import MalwareDrafts from '@/components/MalwareDrafts'
-import InvestigationChat from '@/components/InvestigationChat'
+import InvestigationChat, { PendingProposals } from '@/components/InvestigationChat'
 
 interface Step {
   ts: string
@@ -458,9 +458,14 @@ export default function AiInvestigationPanel({ caseId }: { caseId: string }) {
             <div style={{ border: '1px solid var(--border)', borderRadius: '4px', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span style={label}>Autonomous gate</span>
               {!current.gate ? (
-                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Not decided yet</span>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {active ? 'Not decided yet' : `Stopped before the gate: ${current.status}`}
+                </span>
               ) : current.gate.passed ? (
-                <span style={{ fontSize: '13px', color: 'var(--accent-green)' }}>Passed: the review panel confirmed the attack</span>
+                <>
+                  <span style={{ fontSize: '13px', color: 'var(--accent-green)' }}>Passed: the review panel confirmed the attack</span>
+                  {!active && <PendingProposals key={current.id} invId={current.id} onOpenChat={() => setTab('chat')} />}
+                </>
               ) : (
                 <>
                   <span style={{ fontSize: '13px', color: 'var(--accent-yellow)' }}>Not confirmed: no incident report or actions were produced</span>
