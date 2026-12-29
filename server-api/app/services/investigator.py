@@ -1810,6 +1810,29 @@ async def _resume_brief(ctx: Ctx, rounds_done: int) -> str:
     return _clip("\n".join(lines), 24_000)
 
 
+async def _finalize_autonomous(ctx: Ctx, api_key: str, model: str, effort: str | None, report: str,
+                               verdict: str, report_json: dict | None) -> str:
+    """The autonomous run's last step: re-read the switch, then the gate (autonomous_soc). Returns the note
+    prefix: "" when confirmed, "not confirmed: <codes>; " when not. Raises Cancelled if the switch is off."""
+    from app.services import autonomous_soc
+
+    async with AsyncSessionLocal() as db:
+        enabled = (await autonomous_soc.autonomous_settings(db)).enabled
+    if not enabled:
+        raise Cancelled("autonomous SOC switched off")
+    await _set(ctx.inv_id, report=report, report_json=report_json, verdict=verdict, phase="confirming")
+
+    async def ask_model(prompt: str) -> str:
+        reply = await make_chat_model(api_key, model, effort).ainvoke([
+            SystemMessage(content="You propose containment actions for a confirmed investigation, for a human "
+                                  "to approve. Reply with the JSON object only."),
+            HumanMessage(content=prompt)])
+        return str(reply.content or "")
+
+    gate = await autonomous_soc.finalize_autonomous(ctx.inv_id, ask_model)
+    return "" if gate.passed else "not confirmed: " + ", ".join(gate.failures) + "; "
+
+
 async def run_investigation(inv_id: uuid.UUID) -> None:
     """Run one investigation to completion and store the outcome. A run that
     is already `running` was started by another replica and is resumed. When
@@ -1849,9 +1872,12 @@ async def run_investigation(inv_id: uuid.UUID) -> None:
         report, verdict, report_json = await _investigate(ctx, api_key, model, effort, resumed, rounds_done)
         if not report:
             raise RuntimeError("the model returned an empty report")
+        not_confirmed = ""
+        if ctx.mode == "autonomous":
+            not_confirmed = await _finalize_autonomous(ctx, api_key, model, effort, report, verdict, report_json)
         async with AsyncSessionLocal() as db:
             db.add(CaseNote(case_id=ctx.case_id, author_id=None, is_ai_generated=True,
-                            content=f"**AI investigation** ({verdict.replace('_', ' ')}; "
+                            content=f"**AI investigation** ({not_confirmed}{verdict.replace('_', ' ')}; "
                                     f"{ctx.flows} live-response runs, {ctx.commands} commands, "
                                     f"started by {ctx.username})\n\n{report}"))
             await db.execute(update(CaseInvestigation).where(CaseInvestigation.id == inv_id).values(

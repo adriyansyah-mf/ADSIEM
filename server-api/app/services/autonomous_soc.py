@@ -11,10 +11,15 @@ import re
 import uuid
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import Awaitable, Callable
+
+import structlog
 
 from app.services import investigation_debate as debate_mod
 from app.services import investigation_ledger as ledger
 from app.services.investigation_chat_actions import PROPOSAL_TOOLS, ChatCtx, ProposalError, validate_proposal
+
+log = structlog.get_logger()
 
 CONFIDENCE_FLOOR = 90
 
@@ -239,9 +244,91 @@ async def store_proposals(db, inv_id: uuid.UUID, group_id: str, proposals: list[
     """Insert validated proposals as pending rows; an analyst decides them later."""
     from app.models.models import InvestigationChatAction
 
+    allowed = [p for p in proposals if p.get("tool") in AUTONOMOUS_ACTIONS]  # defense in depth: parse_proposals checks too
+    if len(allowed) != len(proposals):
+        log.warning("autonomous_proposal_tool_refused", investigation=str(inv_id),
+                    tools=[str(p.get("tool"))[:60] for p in proposals if p not in allowed])
     rows = [InvestigationChatAction(investigation_id=inv_id, group_id=group_id, tool=p["tool"], target=p["target"],
                                     params=p["params"], reason=p["reason"], status="proposed", requested_by=None)
-            for p in proposals]
+            for p in allowed]
     db.add_all(rows)
     await db.commit()
     return [r.id for r in rows]
+
+
+# ---- after the run ----------------------------------------------------------
+
+async def evidence_facts(db, inv_id: uuid.UUID) -> list[EvidenceFact]:
+    """The ledger's evidence with where each row came from: the case context (no action), the hunter's
+    actions, or the lead's (L2)."""
+    from sqlalchemy import select
+
+    from app.models.models import InvestigationAction, InvestigationEvidence
+    rows = (await db.execute(
+        select(InvestigationEvidence.id, InvestigationEvidence.evidence_type, InvestigationAction.source)
+        .outerjoin(InvestigationAction, InvestigationAction.id == InvestigationEvidence.action_id)
+        .where(InvestigationEvidence.investigation_id == inv_id))).all()
+    return [EvidenceFact(str(eid), etype, "context" if source is None else "hunter" if source == "hunter" else "l2")
+            for eid, etype, source in rows]
+
+
+async def _digest(db, inv, report: dict, index: dict) -> str:
+    """What the model sees when it proposes actions: the confirmed summary, the evidence, the case's hosts
+    with their agent ids. Text from logs is flattened to single lines and is data."""
+    from sqlalchemy import select
+
+    from app.models.models import Agent, Alert, Case
+    case = await db.get(Case, inv.case_id)
+    names: set[str] = set()
+    agent_ids: set[uuid.UUID] = set()
+    alert = await db.get(Alert, case.alert_id) if case and case.alert_id else None
+    if alert is not None:
+        if alert.hostname:
+            names.add(alert.hostname)
+        if alert.agent_id:
+            agent_ids.add(alert.agent_id)
+    for h in ((case.ioc_data or {}).get("hostnames") or []) if case else []:
+        names.add(str(h))
+    agents = [a for a in (await db.execute(select(Agent).where(Agent.group_id == inv.group_id))).scalars()
+              if a.id in agent_ids or a.hostname in names]
+    lines = ["", "Summary of the confirmed report: " + _line(report.get("executive_summary"))[:1500], "",
+             "Hosts in this case (use these agent ids exactly):"]
+    lines += [f"- agent_id {a.id}: {_line(a.hostname)}" for a in agents] or ["- none known"]
+    lines += ["", "Evidence:"]
+    lines += [f"- {_line(ev.title)[:200]}: {_line(ev.summary)[:400]}" for ev in index.values()
+              if ev.evidence_type != ledger.KNOWLEDGE]
+    return "\n".join(lines)
+
+
+async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awaitable[str]]) -> GateResult:
+    """Decide the gate from the stored structured report, the panel and the ledger. A pass publishes the
+    incident report as a case note and stores validated action proposals (status "proposed": an analyst
+    decides); a failure stores the gate and nothing else."""
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import CaseInvestigation, CaseNote
+
+    async with AsyncSessionLocal() as db:
+        inv = await db.get(CaseInvestigation, inv_id)
+        report, debate = inv.report_json, inv.debate
+        gate = evaluate_gate(report, debate, await evidence_facts(db, inv_id))
+        stored = {"passed": gate.passed, "failures": gate.failures, "facts": gate.facts}
+        if not gate.passed:
+            inv.gate = stored
+            await db.commit()
+            return gate
+        index = await ledger.evidence_index(db, inv_id)
+        digest = await _digest(db, inv, report, index)
+        ctx = ChatCtx(inv_id=inv.id, case_id=inv.case_id, group_id=inv.group_id, user_id=None)
+        try:
+            proposals, rejected = parse_proposals(await ask_model(PROPOSE_PROMPT + digest), ctx)
+        except Exception:  # noqa: BLE001 - the confirmed report stands without proposals
+            log.warning("autonomous_proposals_failed", investigation=str(inv_id), exc_info=True)
+            proposals, rejected = [], []
+        if rejected:
+            log.info("autonomous_proposals_dropped", investigation=str(inv_id), dropped=rejected[:10])
+        text = render_incident_report(report, index, debate or {}, gate, proposals)
+        inv.gate, inv.incident_report = stored, text
+        db.add(CaseNote(case_id=inv.case_id, author_id=None, is_ai_generated=True,
+                        content="**AI incident report**\n\n" + text))
+        await store_proposals(db, inv.id, inv.group_id, proposals)  # commits the lot
+    return gate
