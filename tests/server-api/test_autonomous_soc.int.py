@@ -985,6 +985,73 @@ def test_unconfirmed_run_keeps_notes_only(raw_logs, monkeypatch):
     assert "reviewer_not_true_positive" in ai[0].split("\n")[0]
 
 
+class _DraftCritics(_Reviewers):
+    """Every reviewer challenges the draft; on the final report they hold `final` (overrides)."""
+
+    def __init__(self, final=None):
+        super().__init__()
+        self.final, self.asks = final or {}, []
+
+    async def ainvoke(self, messages):
+        import json
+
+        from langchain_core.messages import AIMessage
+        ask = messages[1].content
+        self.asks.append(ask)
+        pos = {"verdict": "true_positive", "confidence": 95, "agrees_with_draft": True, "summary": "holds",
+               "challenges": [], "missing_evidence": [], "responses": []}
+        if "Final check" in ask:
+            pos.update(self.final)
+        else:
+            pos.update(agrees_with_draft=False, challenges=[{"claim": "db01 was reached", "issue": "not shown yet"}])
+        return AIMessage(content=json.dumps(pos))
+
+
+def test_the_panel_rereads_the_final_report_and_settled_challenges_do_not_block(raw_logs, monkeypatch):
+    panel = _DraftCritics()
+    _wire(monkeypatch, _confirming_lead(PROPOSALS), panel)
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    assert inv.status == "finished", inv.error
+    inv, acts, _ = _after(inv_id)
+    assert inv.gate["passed"] is True, inv.gate["failures"]
+    assert inv.gate["facts"]["final_check"] is True
+    assert len(inv.debate["final_check"]) == len(inv.debate["agents"])
+    assert all(not p["challenges"] for p in inv.debate["final_check"])
+    finals = [a for a in panel.asks if "Final check" in a]
+    assert finals and all("final report" in a and "db01 was reached" in a for a in finals)
+    assert any(s["kind"] == "final_check" for s in inv.steps)
+    assert sorted(a.tool for a in acts) == ["block_ip", "isolate_host"]
+
+
+def test_a_challenge_to_the_final_report_still_blocks(raw_logs, monkeypatch):
+    _wire(monkeypatch, _confirming_lead(PROPOSALS),
+          _DraftCritics({"challenges": [{"claim": "db01 was reached", "issue": "still not shown"}]}))
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    inv, acts, _ = _after(inv_id)
+    assert inv.gate["passed"] is False and inv.gate["failures"] == ["open_challenges"]
+    assert acts == []
+
+
+def test_no_final_check_for_a_report_that_is_not_a_true_positive(raw_logs, monkeypatch):
+    import json
+
+    def lead(turn, results, messages):
+        text = "\n".join(str(m.content) for m in messages)
+        if "A review panel of" not in text:
+            return DRAFT
+        return json.dumps({"verdict": "inconclusive", "confidence": 40, "executive_summary": "unclear",
+                           "claims": [], "gaps": [], "recommended_actions": [], "detection_opportunities": []})
+    panel = _DraftCritics()
+    _wire(monkeypatch, lead, panel)
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    inv, _, _ = _after(inv_id)
+    assert inv.gate["passed"] is False and "final_check" not in (inv.debate or {})
+    assert not any("Final check" in a for a in panel.asks)
+
+
 def test_switch_off_before_finalizing_cancels_and_proposes_nothing(raw_logs, monkeypatch):
     def flip(report):
         async def go():

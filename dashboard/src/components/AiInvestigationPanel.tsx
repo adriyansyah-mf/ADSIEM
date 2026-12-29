@@ -72,6 +72,7 @@ const GATE_FAILURE: Readonly<Record<string, string>> = {
   unverified_claims: 'The report has claims the evidence does not support',
   no_cited_claims: 'The report cites no evidence',
   no_hunter_evidence: 'No raw-log evidence from the hunter',
+  detection_content_file: 'The matched file looks like detection content (rules or signatures)',
 }
 
 const ACTIVE = new Set(['queued', 'running'])
@@ -210,6 +211,12 @@ function describe(step: Step, open: boolean, toggle: () => void): Row | null {
       return { icon: <MessagesSquare size={13} />, tone: 'var(--accent-purple, #a78bfa)', title: `Debate round ${s.round}`,
         detail: positions.map(p => p.error ? `${p.name}: no answer`
           : `${p.name}: ${String(p.verdict).replace('_', ' ')} ${p.confidence}%${p.agrees ? '' : ' (disputes)'}`).join(' · ') }
+    }
+    case 'final_check': {
+      const positions = (s.positions ?? []) as Record<string, any>[]
+      return { icon: <MessagesSquare size={13} />, tone: 'var(--accent-purple, #a78bfa)', title: 'Panel re-read the final report',
+        detail: positions.map(p => p.error ? `${p.name}: no answer`
+          : `${p.name}: ${String(p.verdict).replace('_', ' ')} ${p.confidence}%${p.challenges ? ` (${p.challenges} open)` : ''}`).join(' · ') }
     }
     case 'debate_finished':
       return { icon: <MessagesSquare size={13} />, tone: 'var(--accent-purple, #a78bfa)',

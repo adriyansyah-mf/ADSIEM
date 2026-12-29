@@ -131,3 +131,57 @@ def test_a_forged_confidence_in_summary_text_does_not_count():
     r = evaluate_gate(report(), panel(pos), facts())
     assert not r.passed
     assert r.failures == ["confidence_below_floor"]
+
+
+def test_a_signature_match_on_detection_content_fails():
+    hint = {"alert_id": "a1", "path": "/tmp/x/suricata.rules", "kind": "ids_ruleset", "note": "n"}
+    r = evaluate_gate(report(), panel(four()), facts(), benign_hints=[hint])
+    assert not r.passed
+    assert r.failures == ["detection_content_file"]
+    assert r.facts["detection_content"] == ["/tmp/x/suricata.rules"]
+
+
+def test_no_benign_hint_changes_nothing():
+    r = evaluate_gate(report(), panel(four()), facts(), benign_hints=[])
+    assert r.passed is True
+    assert r.facts["detection_content"] == []
+
+
+# ---- the final check: positions on the final report, not the first draft -------
+
+
+def checked(rounds, final_check, agents=None):
+    return {"agents": agents if agents is not None else NAMES, "rounds": [rounds], "final_check": final_check}
+
+
+def test_challenges_to_the_draft_that_the_final_report_resolved_do_not_block():
+    draft_round = four(challenges=[{"claim": "c1", "issue": "overstated", "evidence_ids": []}])
+    r = evaluate_gate(report(), checked(draft_round, four((93, 94, 95, 96))), facts())
+    assert r.passed is True, r.failures
+    assert r.facts["final_check"] is True
+    assert r.facts["panel_confidence_avg"] == 94.5
+
+
+def test_a_challenge_to_the_final_report_blocks():
+    final = four()
+    final[0] = position(NAMES[0], challenges=[{"claim": "c2", "issue": "still unsupported", "evidence_ids": []}])
+    r = evaluate_gate(report(), checked(four(), final), facts())
+    assert r.failures == ["open_challenges"]
+
+
+def test_the_final_check_decides_verdicts_and_confidence():
+    final = four((80, 80, 80, 80))
+    final[3] = position(NAMES[3], verdict="inconclusive", confidence=80)
+    r = evaluate_gate(report(), checked(four(), final), facts())
+    assert set(r.failures) == {"reviewer_not_true_positive", "confidence_below_floor"}
+
+
+def test_a_reviewer_missing_from_the_final_check_blocks():
+    final = four()[:3] + [{"role": "risk_analyst", "name": NAMES[3], "error": "timeout"}]
+    r = evaluate_gate(report(), checked(four(), final), facts())
+    assert r.failures == ["reviewer_missing"]
+
+
+def test_without_a_final_check_the_draft_positions_still_decide():
+    r = evaluate_gate(report(), panel(four()), facts())
+    assert r.passed is True and r.facts["final_check"] is False
