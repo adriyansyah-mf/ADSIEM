@@ -40,7 +40,8 @@ class EvidenceFact:
 class GateResult:
     passed: bool
     failures: list[str]
-    facts: dict  # {"panel_confidence_avg": float, "reviewers": int, "hunter_evidence_ids": list[str]}
+    facts: dict  # {"panel_confidence_avg": float, "reviewers": int, "hunter_evidence_ids": list[str],
+                 #  "detection_content": list[str]}
 
 
 def _confidence(position: dict) -> int:
@@ -61,9 +62,12 @@ def _hunter_evidence_ids(report: dict, evidence: list[EvidenceFact]) -> tuple[li
 
 
 def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[EvidenceFact],
-                  *, min_confidence: int = CONFIDENCE_FLOOR) -> GateResult:
-    """Every failure is collected, not only the first."""
-    facts: dict = {"panel_confidence_avg": 0.0, "reviewers": 0, "hunter_evidence_ids": []}
+                  *, min_confidence: int = CONFIDENCE_FLOOR, benign_hints: list[dict] | None = None) -> GateResult:
+    """Every failure is collected, not only the first. benign_hints come from
+    benign_context.hints_for_case: a case whose alert matched detection content
+    (a ruleset, signatures) is never confirmed without a person, whatever the panel says."""
+    facts: dict = {"panel_confidence_avg": 0.0, "reviewers": 0, "hunter_evidence_ids": [],
+                   "detection_content": list(dict.fromkeys(str(h.get("path")) for h in benign_hints or []))}
     if report is None:
         return GateResult(False, ["no_report"], facts)
 
@@ -97,6 +101,8 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
         failures.append("no_cited_claims")
     if not hunter_ids:
         failures.append("no_hunter_evidence")
+    if facts["detection_content"]:
+        failures.append("detection_content_file")
 
     return GateResult(not failures, failures, facts)
 
@@ -397,7 +403,10 @@ async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awai
             g = inv.gate
             return GateResult(bool(g.get("passed")), list(g.get("failures") or []), dict(g.get("facts") or {}))
         report, debate = inv.report_json, inv.debate
-        gate = evaluate_gate(report, debate, await evidence_facts(db, inv_id))
+        from app.models.models import Case
+        from app.services.benign_context import hints_for_case
+        hints = await hints_for_case(db, await db.get(Case, inv.case_id), inv.trigger_alert_id)
+        gate = evaluate_gate(report, debate, await evidence_facts(db, inv_id), benign_hints=hints)
         stored = {"passed": gate.passed, "failures": gate.failures, "facts": gate.facts}
         if not gate.passed:
             inv.gate = stored

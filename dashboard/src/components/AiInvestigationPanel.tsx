@@ -72,6 +72,7 @@ const GATE_FAILURE: Readonly<Record<string, string>> = {
   unverified_claims: 'The report has claims the evidence does not support',
   no_cited_claims: 'The report cites no evidence',
   no_hunter_evidence: 'No raw-log evidence from the hunter',
+  detection_content_file: 'The matched file looks like detection content (rules or signatures)',
 }
 
 const ACTIVE = new Set(['queued', 'running'])

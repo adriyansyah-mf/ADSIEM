@@ -1693,3 +1693,36 @@ def test_investigation_detail_returns_mode_gate_and_incident_report(env):
     assert got_manual["mode"] == "manual" and got_manual["gate"] is None
     assert got_manual["incident_report"] is None and got_manual["trigger_alert_id"] is None
     assert [(a.status, a.message_id, a.requested_by) for a in listed.actions] == [("proposed", None, None)]
+
+
+def test_case_context_carries_benign_hints_for_detection_content(env, monkeypatch):
+    """A YARA match on a Suricata ruleset reaches the lead and the panel flagged by code, not left to the model."""
+    from sqlalchemy import update
+
+    from app.core import es_client
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import Alert, Case
+    from app.services import investigator
+
+    user_id, _, case_id = _seed()
+    event_id = uuid.uuid4()
+
+    async def fake_get_log(doc_id):
+        assert doc_id == str(event_id)
+        return {"id": doc_id, "decoded_fields": {"file.path": "/tmp/tmpq/suricata-update/backup/suricata.rules"}}
+    monkeypatch.setattr(es_client, "get_log", fake_get_log)
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            case = await db.get(Case, case_id)
+            await db.execute(update(Alert).where(Alert.id == case.alert_id).values(event_id=event_id))
+            await db.commit()
+        ctx = investigator.Ctx(inv_id=uuid.uuid4(), case_id=case_id, group_id="blue", user_id=user_id, username="a")
+        with_hint = await investigator.case_context(ctx)
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(Alert).where(Alert.event_id == event_id).values(event_id=None))
+            await db.commit()
+        return with_hint, await investigator.case_context(ctx)
+    with_hint, without = _run(go())
+    assert [h["kind"] for h in with_hint["benign_hints"]] == ["ids_ruleset"]
+    assert "benign_hints" not in without

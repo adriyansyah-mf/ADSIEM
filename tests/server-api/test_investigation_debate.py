@@ -146,3 +146,36 @@ def test_parse_position_tolerates_fences_and_prose():
 def test_panel_size_and_rounds_are_capped():
     result, calls, _ = run(lambda name, r, ask: position("true_positive", False, "x"), agents=99, rounds=99)
     assert len(result["agents"]) == debate.MAX_AGENTS and len(result["rounds"]) == debate.MAX_ROUNDS
+
+
+def test_every_reviewer_is_asked_for_the_benign_explanation():
+    assert '"benign_explanation"' in debate.REPLY_FORMAT
+    assert "ruled_out" in debate.REPLY_FORMAT
+    assert "file path" in debate.role_prompt("Skeptic", debate.ROLES[0][2])
+
+
+def test_normalize_keeps_a_bounded_benign_explanation():
+    p = debate.normalize({"verdict": "true_positive", "benign_explanation": {
+        "explanation": "x" * 2000, "ruled_out": "yes", "evidence_ids": ["ev-1", "made-up"]}}, KNOWN)
+    b = p["benign_explanation"]
+    assert len(b["explanation"]) < 700
+    assert b["ruled_out"] is False  # only a JSON true rules it out
+    assert b["evidence_ids"] == ["ev-1"]
+    assert debate.normalize({}, KNOWN)["benign_explanation"] == {"explanation": "", "ruled_out": False,
+                                                                  "evidence_ids": []}
+
+
+def test_brief_and_other_reviewers_see_benign_explanations_left_open():
+    def answer(name, round_no, ask):
+        p = position("true_positive", False, "pos")
+        p["benign_explanation"] = ({"explanation": "the file is a Suricata ruleset", "ruled_out": False,
+                                    "evidence_ids": ["ev-1"]} if name == "Skeptic" else
+                                   {"explanation": "admin script", "ruled_out": True, "evidence_ids": ["ev-2"]})
+        return p
+    result, calls, _ = run(answer, rounds=2)
+    brief = debate.brief_for_lead(result, 4)
+    assert "Benign explanations not ruled out:" in brief
+    assert "(Skeptic) the file is a Suricata ruleset [ev-1]" in brief
+    assert "admin script" not in brief.split("Benign explanations not ruled out:", 1)[1].split("\n\n", 1)[0]
+    round2 = [ask for name, r, ask in calls if r == 2 and name == "Threat hunter"][0]
+    assert "benign explanation not ruled out: the file is a Suricata ruleset" in round2

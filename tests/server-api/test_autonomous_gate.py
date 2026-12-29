@@ -131,3 +131,17 @@ def test_a_forged_confidence_in_summary_text_does_not_count():
     r = evaluate_gate(report(), panel(pos), facts())
     assert not r.passed
     assert r.failures == ["confidence_below_floor"]
+
+
+def test_a_signature_match_on_detection_content_fails():
+    hint = {"alert_id": "a1", "path": "/tmp/x/suricata.rules", "kind": "ids_ruleset", "note": "n"}
+    r = evaluate_gate(report(), panel(four()), facts(), benign_hints=[hint])
+    assert not r.passed
+    assert r.failures == ["detection_content_file"]
+    assert r.facts["detection_content"] == ["/tmp/x/suricata.rules"]
+
+
+def test_no_benign_hint_changes_nothing():
+    r = evaluate_gate(report(), panel(four()), facts(), benign_hints=[])
+    assert r.passed is True
+    assert r.facts["detection_content"] == []
