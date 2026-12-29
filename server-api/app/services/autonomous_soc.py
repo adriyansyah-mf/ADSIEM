@@ -192,6 +192,7 @@ async def enforce_switch() -> list[uuid.UUID]:
 
     from app.core.database import AsyncSessionLocal
     from app.models.models import CaseInvestigation as CI
+    from app.services import investigator
     async with AsyncSessionLocal() as db:
         if (await autonomous_settings(db)).enabled:
             return []
@@ -199,13 +200,22 @@ async def enforce_switch() -> list[uuid.UUID]:
             update(CI).where(CI.mode == "autonomous", CI.status == "queued")
             .values(status="cancelled", error=SWITCH_OFF_ERROR, finished_at=func.now())
             .returning(CI.id))).scalars().all()
+        # a running run nobody holds (replica died, lease expired) has no loop to read the flag: finish it here
+        orphaned = (await db.execute(
+            update(CI).where(CI.mode == "autonomous", CI.status == "running", investigator._claimable())
+            .values(status="cancelled", error=SWITCH_OFF_ERROR, finished_at=func.now(),
+                    lease_owner=None, lease_expires_at=None, cancel_requested=True)
+            .returning(CI.id))).scalars().all()
+        # one a replica holds reads cancel_requested in its lead loop
         running = (await db.execute(
             update(CI).where(CI.mode == "autonomous", CI.status == "running", CI.cancel_requested.is_(False))
             .values(cancel_requested=True).returning(CI.id))).scalars().all()
         await db.commit()
-    if queued or running:
-        log.info("autonomous_switch_off_enforced", cancelled=len(queued), flagged=len(running))
-    return [*queued, *running]
+    for inv_id in orphaned:
+        await investigator._expire_pending(inv_id)  # nothing may be approved after the run ended
+    if queued or running or orphaned:
+        log.info("autonomous_switch_off_enforced", cancelled=len(queued) + len(orphaned), flagged=len(running))
+    return [*queued, *orphaned, *running]
 
 
 # ---- action proposals ------------------------------------------------------

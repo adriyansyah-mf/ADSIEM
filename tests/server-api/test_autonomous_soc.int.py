@@ -1207,6 +1207,11 @@ def test_store_proposals_refuses_a_tool_outside_the_autonomous_list():
 
 # ---- switching the feature off cancels autonomous work ----------------------------------------------
 
+def _ago(seconds):
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone.utc) - timedelta(seconds=seconds)
+
+
 def _inv(inv_id):
     return _run(_load(inv_id))[0]
 
@@ -1262,9 +1267,11 @@ def test_a_queued_autonomous_run_is_not_adopted_while_off(monkeypatch):
     spawned = []
     monkeypatch.setattr(investigator, "spawn", spawned.append)
     queued = _new_autonomous(enabled=False, status="queued")
-    orphan = _new_autonomous(enabled=False, status="running")
+    orphan = _new_autonomous(enabled=False, status="running", lease_owner="dead-replica",
+                             lease_expires_at=_ago(3600))
     _run(investigator.adopt_orphans())
     assert queued not in spawned and orphan not in spawned and queued not in investigator._owned
+    # nobody adopts it, so enforce_switch has to finish it (see the orphan test below)
 
 
 def test_a_manual_orphan_is_still_adopted_while_off(monkeypatch):
@@ -1299,3 +1306,43 @@ def test_scheduler_loop_survives_enforce_switch_failing(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         _run(investigator.scheduler_loop())
     assert calls.count("enforce") >= 2 and "adopt" in calls
+
+
+def test_switch_off_finishes_a_running_autonomous_run_nobody_holds_and_flags_a_held_one():
+    from app.services.autonomous_soc import enforce_switch
+    orphan = _new_autonomous(enabled=False, status="running", lease_owner="dead-replica",
+                             lease_expires_at=_ago(3600))
+    held = _new_autonomous(enabled=False, status="running", lease_owner="live-replica",
+                           lease_expires_at=_ago(-3600))
+    manual_orphan = _new_autonomous(mode="manual", enabled=False, status="running", lease_owner="dead-replica",
+                                    lease_expires_at=_ago(3600))
+    hit = _run(enforce_switch())
+    assert orphan in hit and held in hit and manual_orphan not in hit
+    inv = _inv(orphan)
+    assert (inv.status, inv.error) == ("cancelled", "autonomous SOC switched off")
+    assert inv.finished_at is not None and inv.lease_owner is None and inv.lease_expires_at is None
+    inv = _inv(held)
+    assert inv.status == "running" and inv.cancel_requested is True and inv.lease_owner == "live-replica"
+    inv = _inv(manual_orphan)
+    assert inv.status == "running" and not inv.cancel_requested
+
+
+def test_a_run_stopped_after_switch_off_says_so_not_an_analyst(raw_logs, monkeypatch):
+    _use(monkeypatch, _reports, _hunt_once)
+    inv_id = _new_autonomous(enabled=False, cancel_requested=True)
+    inv, _ = _go(inv_id)
+    assert (inv.status, inv.error) == ("cancelled", "autonomous SOC switched off")
+
+
+def test_a_run_cancelled_by_an_analyst_with_the_switch_on_says_analyst(raw_logs, monkeypatch):
+    _use(monkeypatch, _reports, _hunt_once)
+    inv_id = _new_autonomous(enabled=True, cancel_requested=True)
+    inv, _ = _go(inv_id)
+    assert (inv.status, inv.error) == ("cancelled", "cancelled by an analyst")
+
+
+def test_a_row_cancelled_before_its_run_starts_is_not_revived(raw_logs, monkeypatch):
+    _use(monkeypatch, _reports, _hunt_once)
+    inv_id = _new_autonomous(enabled=True, status="cancelled", error="autonomous SOC switched off")
+    inv, _ = _go(inv_id)
+    assert inv.status == "cancelled" and inv.error == "autonomous SOC switched off" and not inv.steps

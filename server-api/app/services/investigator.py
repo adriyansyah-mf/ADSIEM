@@ -292,6 +292,10 @@ async def _check_cancel(ctx: Ctx) -> None:
     async with AsyncSessionLocal() as db:
         inv = await db.get(CaseInvestigation, ctx.inv_id)
         if inv is None or inv.cancel_requested:
+            if inv is not None and inv.mode == "autonomous":
+                from app.services import autonomous_soc
+                if not (await autonomous_soc.autonomous_settings(db)).enabled:
+                    raise Cancelled(autonomous_soc.SWITCH_OFF_ERROR)
             raise Cancelled()
         ctx.max_flows = MAX_FLOWS + int((inv.budget_overrides or {}).get("flows", 0))
     if ctx.seconds_left() <= 0:
@@ -1864,7 +1868,13 @@ async def run_investigation(inv_id: uuid.UUID) -> None:
     if resumed:
         await _step(inv_id, "resumed", replica=REPLICA_ID, after_rounds=rounds_done)
     else:
-        await _set(inv_id, status="running", model=model)
+        async with AsyncSessionLocal() as db:  # only from queued: a row cancelled meanwhile stays cancelled
+            started = (await db.execute(
+                update(CaseInvestigation).where(CaseInvestigation.id == inv_id, CaseInvestigation.status == "queued")
+                .values(status="running", model=model).returning(CaseInvestigation.id))).scalar_one_or_none()
+            await db.commit()
+        if started is None:
+            return
         await _step(inv_id, "started", by=ctx.username, model=model, commands=ctx.commands_enabled,
                     reviewers=ctx.debate_agents)
     ended = False
