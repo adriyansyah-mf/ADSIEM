@@ -1990,8 +1990,12 @@ def spawn(inv_id: uuid.UUID) -> None:
 
 async def adopt_orphans() -> list[uuid.UUID]:
     """Spawn the runs no replica holds (their replica died, restarted or lost its lease)."""
+    from app.services import autonomous_soc
     async with AsyncSessionLocal() as db:
-        ids = (await db.execute(select(CaseInvestigation.id).where(_claimable())
+        claimable = _claimable()
+        if not (await autonomous_soc.autonomous_settings(db)).enabled:
+            claimable = and_(claimable, CaseInvestigation.mode != "autonomous")  # switched off: manual runs only
+        ids = (await db.execute(select(CaseInvestigation.id).where(claimable)
                                 .order_by(CaseInvestigation.created_at).limit(10))).scalars().all()
     for inv_id in ids:
         spawn(inv_id)
@@ -2002,6 +2006,11 @@ async def scheduler_loop() -> None:
     """Runs on every replica for its lifetime."""
     while True:
         await asyncio.sleep(SCHEDULER_SECONDS)
+        try:
+            from app.services import autonomous_soc
+            await autonomous_soc.enforce_switch()
+        except Exception:  # noqa: BLE001 — adoption below still skips autonomous runs while off
+            log.exception("autonomous_switch_enforce_failed")
         try:
             await adopt_orphans()
         except Exception:  # noqa: BLE001 — try again next pass

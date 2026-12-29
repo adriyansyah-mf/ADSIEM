@@ -1203,3 +1203,99 @@ def test_store_proposals_refuses_a_tool_outside_the_autonomous_list():
             return ids, rows
     ids, rows = _run(go())
     assert [r.tool for r in rows] == ["isolate_host"] and ids == [rows[0].id]
+
+
+# ---- switching the feature off cancels autonomous work ----------------------------------------------
+
+def _inv(inv_id):
+    return _run(_load(inv_id))[0]
+
+
+def test_switch_off_cancels_queued_autonomous_runs_and_leaves_manual_ones():
+    from app.services.autonomous_soc import enforce_switch
+    queued = _new_autonomous(enabled=False, status="queued")
+    manual = _new_autonomous(mode="manual", enabled=False, status="queued")
+    manual_running = _new_autonomous(mode="manual", enabled=False, status="running")
+    done = _new_autonomous(enabled=False, status="finished")
+    hit = _run(enforce_switch())
+    assert queued in hit and not {manual, manual_running, done} & set(hit)
+    inv = _inv(queued)
+    assert inv.status == "cancelled" and inv.error == "autonomous SOC switched off" and inv.finished_at is not None
+    assert _inv(manual).status == "queued" and not _inv(manual).cancel_requested
+    assert _inv(manual_running).status == "running" and not _inv(manual_running).cancel_requested
+    assert _inv(done).status == "finished" and _inv(done).error is None
+
+
+def test_switch_off_flags_a_running_autonomous_run_for_cancel():
+    from app.services.autonomous_soc import enforce_switch
+    running = _new_autonomous(enabled=False, status="running")
+    assert running in _run(enforce_switch())
+    inv = _inv(running)
+    assert inv.status == "running" and inv.cancel_requested is True
+
+
+def test_switch_on_changes_nothing():
+    from app.services.autonomous_soc import enforce_switch
+    queued = _new_autonomous(enabled=True, status="queued")
+    running = _new_autonomous(enabled=True, status="running")
+    assert not {queued, running} & set(_run(enforce_switch()))
+    assert _inv(queued).status == "queued" and _inv(running).cancel_requested is False
+
+
+def _cancel_all_open():
+    from sqlalchemy import update
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import CaseInvestigation
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(CaseInvestigation).where(CaseInvestigation.status.in_(("queued", "running")))
+                             .values(status="cancelled"))
+            await db.commit()
+    _run(go())
+
+
+def test_a_queued_autonomous_run_is_not_adopted_while_off(monkeypatch):
+    from app.services import investigator
+    _cancel_all_open()
+    spawned = []
+    monkeypatch.setattr(investigator, "spawn", spawned.append)
+    queued = _new_autonomous(enabled=False, status="queued")
+    orphan = _new_autonomous(enabled=False, status="running")
+    _run(investigator.adopt_orphans())
+    assert queued not in spawned and orphan not in spawned and queued not in investigator._owned
+
+
+def test_a_manual_orphan_is_still_adopted_while_off(monkeypatch):
+    from app.services import investigator
+    _cancel_all_open()
+    spawned = []
+    monkeypatch.setattr(investigator, "spawn", spawned.append)
+    manual = _new_autonomous(mode="manual", enabled=False, status="queued")
+    auto = _new_autonomous(enabled=False, status="queued")
+    _run(investigator.adopt_orphans())
+    assert manual in spawned and auto not in spawned
+
+
+def test_scheduler_loop_survives_enforce_switch_failing(monkeypatch):
+    from app.services import autonomous_soc, investigator
+    calls = []
+
+    async def boom():
+        calls.append("enforce")
+        raise RuntimeError("db hiccup")
+
+    async def adopt():
+        calls.append("adopt")
+        return []
+
+    async def sleep(_s):
+        if len(calls) >= 4:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(autonomous_soc, "enforce_switch", boom)
+    monkeypatch.setattr(investigator, "adopt_orphans", adopt)
+    monkeypatch.setattr(investigator.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        _run(investigator.scheduler_loop())
+    assert calls.count("enforce") >= 2 and "adopt" in calls

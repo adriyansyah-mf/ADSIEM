@@ -181,6 +181,33 @@ async def autonomous_settings(db) -> AutoSettings:
                         floor if floor in SEVERITY_RANK else "high")
 
 
+SWITCH_OFF_ERROR = "autonomous SOC switched off"
+
+
+async def enforce_switch() -> list[uuid.UUID]:
+    """With the switch off: cancel queued autonomous runs and ask running ones to stop (their lead loop
+    reads cancel_requested). Manual runs and finished ones are never touched. One UPDATE per status, so
+    replicas can run it at the same time. Returns the ids it changed."""
+    from sqlalchemy import func, update
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import CaseInvestigation as CI
+    async with AsyncSessionLocal() as db:
+        if (await autonomous_settings(db)).enabled:
+            return []
+        queued = (await db.execute(
+            update(CI).where(CI.mode == "autonomous", CI.status == "queued")
+            .values(status="cancelled", error=SWITCH_OFF_ERROR, finished_at=func.now())
+            .returning(CI.id))).scalars().all()
+        running = (await db.execute(
+            update(CI).where(CI.mode == "autonomous", CI.status == "running", CI.cancel_requested.is_(False))
+            .values(cancel_requested=True).returning(CI.id))).scalars().all()
+        await db.commit()
+    if queued or running:
+        log.info("autonomous_switch_off_enforced", cancelled=len(queued), flagged=len(running))
+    return [*queued, *running]
+
+
 # ---- action proposals ------------------------------------------------------
 # Nothing here executes anything. A passed gate yields proposals: rows with
 # status "proposed" and no requester, each checked by validate_proposal(). The
