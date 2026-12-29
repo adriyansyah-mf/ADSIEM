@@ -170,7 +170,7 @@ export default function AgentsPage() {
                         <td />
                         <td colSpan={7}>
                           <div className="cv-agentpanel">
-                            <AgentActions agent={agent} />
+                            <AgentActions agent={agent} canDelete={canManage} />
                             {canManage && <AssetTierEditor agentId={agent.id} tier={agent.asset_tier} role={agent.asset_role} />}
                             <EvidenceHealthPanel agent={agent} canManage={canManage} />
                             {canManage && <div className="cv-row"><Link to={`/agents/${agent.id}/sources`}>Log sources</Link><Link to={`/agents/${agent.id}/firewall`}>Firewall & blocked IPs</Link></div>}
