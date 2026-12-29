@@ -179,6 +179,7 @@ async def test_turn_reads_evidence_proposes_isolation_and_keeps_history(chat):
     assert action["target"] == agent
     assert action["reason"] == "reverse shell to 203.0.113.9"
     assert action["message_id"] == reply["id"]
+    assert action["hostnames"] == {agent: "blue-host"}  # an analyst can't recognise a bare agent id
     assert action["requested_by"] == str(chat.users["blue"])
     datetime.fromisoformat(action["created_at"])
 
@@ -202,6 +203,24 @@ async def test_turn_reads_evidence_proposes_isolation_and_keeps_history(chat):
     got = r.json()
     assert [m["role"] for m in got["messages"]] == ["user", "assistant", "user", "assistant"]
     assert [a["id"] for a in got["actions"]] == [action["id"]]
+    assert got["actions"][0]["hostnames"] == {agent: "blue-host"}
+
+
+async def test_hostnames_cover_only_agents_of_the_investigations_group(chat):
+    from app.models.models import InvestigationChatAction
+    blue, red, gone = str(chat.agents["blue"]), str(chat.agents["red"]), str(uuid4())
+    async with chat.sessions() as db:
+        db.add(InvestigationChatAction(
+            investigation_id=chat.invs[("blue", "finished")], group_id="blue", tool="block_ip", target="203.0.113.9",
+            params={"ip": "203.0.113.9", "agent_ids": [blue, red, gone], "duration_seconds": 3600}, status="proposed"))
+        db.add(InvestigationChatAction(
+            investigation_id=chat.invs[("blue", "finished")], group_id="blue", tool="block_domain", target="c2.example",
+            params={"domain": "c2.example", "days": None}, status="proposed"))
+        await db.commit()
+    r = await chat.client.get(_url(chat))
+    assert r.status_code == 200, r.text
+    assert {a["tool"]: a["hostnames"] for a in r.json()["actions"]} == {
+        "block_ip": {blue: "blue-host"}, "block_domain": {}}
 
 
 async def test_turn_limits_tool_calls_and_proposals(chat):

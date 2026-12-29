@@ -103,7 +103,7 @@ _DEFAULT_SETTINGS = [
     ("knowledge_pat_url", "https://codeload.github.com/swisskyrepo/PayloadsAllTheThings/zip/refs/heads/master", False, "Where the PayloadsAllTheThings zip is downloaded from — point it at an internal mirror if the server has no GitHub access"),
     ("ninerouter_search_provider", "searxng",            False, "9router /v1/search provider/combo for AI research queries (searxng, tavily, or a dashboard search-combo for multi-provider auto-fallback)"),
     ("ai_analyst_enabled", "true",                      False, "Enable automatic AI triage on every alert (true/false)"),
-    ("ai_autonomous_soc_enabled", "false",             False, "Let the AI investigate qualifying alerts on its own and, when its review panel confirms an attack, contain it and write an incident report (true/false). Off: the AI only investigates when an analyst starts it"),
+    ("ai_autonomous_soc_enabled", "false",             False, "Let the AI investigate qualifying alerts on its own and, when its review panel confirms an attack, write an incident report and propose response actions; no action runs until an operator approves it (true/false). Off: the AI only investigates when an analyst starts it"),
     ("ai_autonomous_min_severity", "high",             False, "Minimum alert severity the autonomous AI SOC investigates on its own (info/low/medium/high/critical)"),
     ("ai_confidence_threshold","0.0",                    False, "Minimum AI confidence (0.0-1.0) to create/escalate a case — notes always written regardless"),
     ("ueba_alerts_enabled", "false",                    False, "Raise an alert (and through AI triage, a case) for UEBA anomalies (true/false). Off: anomalies and entity risk scores are still recorded on the UEBA page"),

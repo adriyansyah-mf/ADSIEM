@@ -165,6 +165,21 @@ def _ioc(args: dict) -> tuple[str, dict]:
     return f"{kind}:{value}", {"type": kind, "value": value}
 
 
+def action_agent_ids(params: dict) -> list[str]:
+    """The agents a proposal's params name (block_ip lists several, block_domain and case actions none)."""
+    return list(params.get("agent_ids") or ([params["agent_id"]] if params.get("agent_id") else []))
+
+
+async def host_names(db: AsyncSession, actions: list[InvestigationChatAction]) -> dict[str, str]:
+    """agent id -> hostname for the agents these actions name, each within its action's group."""
+    wanted = {(uuid.UUID(i), a.group_id) for a in actions for i in action_agent_ids(a.params or {})}
+    if not wanted:
+        return {}
+    rows = await db.execute(select(Agent.id, Agent.hostname, Agent.group_id).where(
+        Agent.id.in_({i for i, _ in wanted})))
+    return {str(i): hostname for i, hostname, group in rows if (i, group) in wanted}
+
+
 def validate_proposal(tool: str, args: dict, ctx: ChatCtx) -> tuple[str, dict]:
     """(target, params) for a proposal row, or ProposalError. `reason` is not in params."""
     if tool not in PROPOSAL_TOOLS:

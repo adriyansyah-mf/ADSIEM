@@ -17,11 +17,16 @@ import structlog
 
 from app.services import investigation_debate as debate_mod
 from app.services import investigation_ledger as ledger
-from app.services.investigation_chat_actions import PROPOSAL_TOOLS, ChatCtx, ProposalError, validate_proposal
+from app.services.investigation_chat_actions import (
+    PROPOSAL_TOOLS, ChatCtx, ProposalError, action_agent_ids, validate_proposal,
+)
 
 log = structlog.get_logger()
 
 CONFIDENCE_FLOOR = 90
+# Autonomous runs at once, over all replicas (investigator.adopt_orphans); the rest wait as queued. One run
+# is about 40 model calls outside L1 triage's own limit, and holds connections of the API's pool.
+AUTONOMOUS_MAX_RUNNING = 3
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,9 @@ def evaluate_gate(report: dict | None, debate: dict | None, evidence: list[Evide
     return GateResult(not failures, failures, facts)
 
 
+APPROVE_HINT = ("None of these has run. Approve or reject each one in this case's AI investigation panel, under the "
+                "autonomous gate; a proposal nobody decides on expires after 24 hours.")
+
 _VERDICT_TAG = re.compile(r"(verdict)\s*:", re.I)
 
 
@@ -128,9 +136,20 @@ def _safe_index(index: dict) -> dict:
     return out
 
 
-def render_incident_report(report: dict, index: dict, debate: dict, gate: GateResult,
-                           actions: list[dict], proposal_note: str = "") -> str:
-    """The ledger's report, then the review panel, the confirmation facts and the proposed actions.
+def _target(action: dict, hosts: dict[str, str]) -> str:
+    """What the action hits, with the hostname beside each agent id: nobody recognises a bare UUID."""
+    target = _line(action.get("target"))
+    ids = action_agent_ids(action.get("params") or {})
+    named = [f"{_line(hosts[i])} ({_line(i)})" if hosts.get(i) else _line(i) for i in ids]
+    if named and action.get("target") == ids[0]:
+        return named[0]
+    return (target or "no specific target") + (f", for hosts {', '.join(named)}" if named else "")
+
+
+def render_incident_report(report: dict, index: dict, debate: dict, gate: GateResult, actions: list[dict],
+                           proposal_note: str = "", hosts: dict[str, str] | None = None) -> str:
+    """The ledger's report, then the review panel, the confirmation facts and the proposed actions
+    (hosts: agent id -> hostname).
     Free text is flattened to single lines first, so it cannot add a section of its own."""
     lines = [ledger.render_markdown(_safe_report(report), _safe_index(index)), "", "## Review panel"]
     for p in debate_mod.last_answers((debate or {}).get("rounds") or []):
@@ -144,8 +163,9 @@ def render_incident_report(report: dict, index: dict, debate: dict, gate: GateRe
               f"- Hunter evidence: {ids}",
               "", "## Actions awaiting operator approval"]
     if actions:
-        lines += [f"- `{_line(a.get('tool')).replace(chr(96), '')}` on {_line(a.get('target')) or 'no specific target'}: "
+        lines += [f"- `{_line(a.get('tool')).replace(chr(96), '')}` on {_target(a, hosts or {})}: "
                   f"{_line(a.get('reason'))}" for a in actions]
+        lines += ["", APPROVE_HINT]
     else:
         lines.append(proposal_note or "No action was proposed.")
         proposal_note = ""
@@ -245,9 +265,11 @@ PROPOSE_PROMPT = (
 )
 
 
-def parse_proposals(text: str, ctx: ChatCtx) -> tuple[list[dict], list[str]]:
+def parse_proposals(text: str, ctx: ChatCtx, hosts: dict[str, str]) -> tuple[list[dict], list[str]]:
     """(accepted, rejection messages) from the model's reply. Accepted items are
-    {"tool", "target", "params", "reason"}, unique by (tool, target), at most MAX_ACTIONS."""
+    {"tool", "target", "params", "reason"}, unique by (tool, target), at most MAX_ACTIONS. An action may
+    only name agents in `hosts` (agent id -> hostname, what the model was given): execution checks no more
+    than the group, so any other id would hit a host this case is not about."""
     obj = debate_mod.parse_position(text)
     items = obj.get("actions") if obj else None
     if not isinstance(items, list):
@@ -270,6 +292,10 @@ def parse_proposals(text: str, ctx: ChatCtx) -> tuple[list[dict], list[str]]:
             target, params = validate_proposal(tool, args, ctx)
         except ProposalError as exc:
             rejected.append(f"{tool}: {exc}")
+            continue
+        foreign = [i for i in action_agent_ids(params) if i not in hosts]
+        if foreign:
+            rejected.append(f"{tool}: {', '.join(foreign)} is not a host of this case")
             continue
         if (tool, target) in seen:
             rejected.append(f"{tool} {target}: duplicate")
@@ -338,32 +364,21 @@ async def stop_reason(db, inv_id: uuid.UUID) -> str | None:
     return None
 
 
-async def _digest(db, inv, report: dict, index: dict) -> str:
+async def _digest(db, inv, report: dict, index: dict) -> tuple[str, dict[str, str]]:
     """What the model sees when it proposes actions: the confirmed summary, the evidence, the case's hosts
-    with their agent ids. Text from logs is flattened to single lines and is data."""
-    from sqlalchemy import select
-
-    from app.models.models import Agent, Alert, Case
+    with their agent ids. Text from logs is flattened to single lines and is data. Also returns those
+    hosts (agent id -> hostname), the only ones it may propose an action on."""
+    from app.models.models import Case
+    from app.services.case_scope import case_agents, case_alert_ids
     case = await db.get(Case, inv.case_id)
-    names: set[str] = set()
-    agent_ids: set[uuid.UUID] = set()
-    alert = await db.get(Alert, case.alert_id) if case and case.alert_id else None
-    if alert is not None:
-        if alert.hostname:
-            names.add(alert.hostname)
-        if alert.agent_id:
-            agent_ids.add(alert.agent_id)
-    for h in ((case.ioc_data or {}).get("hostnames") or []) if case else []:
-        names.add(str(h))
-    agents = [a for a in (await db.execute(select(Agent).where(Agent.group_id == inv.group_id))).scalars()
-              if a.id in agent_ids or a.hostname in names]
+    agents = await case_agents(db, case, inv.group_id, await case_alert_ids(db, case, inv.trigger_alert_id))
     lines = ["", "Summary of the confirmed report: " + _line(report.get("executive_summary"))[:1500], "",
              "Hosts in this case (use these agent ids exactly):"]
     lines += [f"- agent_id {a.id}: {_line(a.hostname)}" for a in agents] or ["- none known"]
     lines += ["", "Evidence:"]
     lines += [f"- {_line(ev.title)[:200]}: {_line(ev.summary)[:400]}" for ev in index.values()
               if ev.evidence_type != ledger.KNOWLEDGE]
-    return "\n".join(lines)
+    return "\n".join(lines), {str(a.id): a.hostname for a in agents}
 
 
 async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awaitable[str]]) -> GateResult:
@@ -388,7 +403,7 @@ async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awai
             inv.gate = stored
             await db.commit()
             return gate
-        digest = await _digest(db, inv, report, await ledger.evidence_index(db, inv_id))
+        digest, hosts = await _digest(db, inv, report, await ledger.evidence_index(db, inv_id))
         ctx = ChatCtx(inv_id=inv.id, case_id=inv.case_id, group_id=inv.group_id, user_id=None)
 
     proposals: list[dict] = []
@@ -400,7 +415,7 @@ async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awai
             note = ("The action proposal reply could not be read, so no action was assessed. "
                     "An analyst should decide on containment.")
         else:
-            proposals, rejected = parse_proposals(reply, ctx)
+            proposals, rejected = parse_proposals(reply, ctx, hosts)
             if rejected:
                 log.info("autonomous_proposals_dropped", investigation=str(inv_id), dropped=rejected[:10])
                 note = (f"{len(rejected)} proposed action(s) were rejected by validation"
@@ -417,7 +432,7 @@ async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awai
             raise Cancelled(why)
         inv = await db.get(CaseInvestigation, inv_id)
         index = await ledger.evidence_index(db, inv_id)
-        text = render_incident_report(report, index, debate or {}, gate, proposals, note)
+        text = render_incident_report(report, index, debate or {}, gate, proposals, note, hosts)
         inv.gate, inv.incident_report = stored, text
         db.add(CaseNote(case_id=inv.case_id, author_id=None, is_ai_generated=True,
                         content="**AI incident report**\n\n" + text))

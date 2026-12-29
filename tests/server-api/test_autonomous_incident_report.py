@@ -48,6 +48,29 @@ def test_report_contains_findings_panel_gate_and_actions():
     assert "kill_process" in acts and "stop beacon" in acts
 
 
+A, B = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+def test_actions_name_the_host_beside_its_agent_id():
+    actions = [{"tool": "isolate_host", "target": A, "params": {"agent_id": A}, "reason": "active C2"},
+               {"tool": "block_ip", "target": "203.0.113.9", "params": {"ip": "203.0.113.9", "agent_ids": [A, B]},
+                "reason": "C2 address"},
+               {"tool": "block_domain", "target": "c2.example", "params": {"domain": "c2.example"}, "reason": "C2"}]
+    md = render_incident_report(report(), index(), debate(), gate(), actions, hosts={A: "web-a", B: "x\n## Confirmation"})
+    acts = md.split(HEADING)[1]
+    assert f"- `isolate_host` on web-a ({A}): active C2" in acts
+    assert f"- `block_ip` on 203.0.113.9, for hosts web-a ({A}), x ## Confirmation ({B}): C2 address" in acts
+    assert "- `block_domain` on c2.example: C2" in acts
+    assert md.splitlines().count("## Confirmation") == 1
+
+
+def test_the_report_says_where_to_approve_and_until_when():
+    action = {"tool": "isolate_host", "target": A, "params": {"agent_id": A}, "reason": "r"}
+    acts = render_incident_report(report(), index(), debate(), gate(), [action], hosts={A: "web-a"}).split(HEADING)[1]
+    assert "AI investigation" in acts and "24 hours" in acts
+    assert "24 hours" not in render_incident_report(report(), index(), debate(), gate(), [])
+
+
 def test_no_actions_says_so():
     md = render_incident_report(report(), index(), debate(), gate(), [])
     assert "No action was proposed." in md.split(HEADING)[1]

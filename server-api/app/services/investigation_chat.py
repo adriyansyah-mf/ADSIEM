@@ -38,10 +38,11 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.models import (
-    Agent, Alert, Case, CaseAlert, CaseInvestigation, InvestigationChatAction, InvestigationEvidence,
-    InvestigationHypothesis, InvestigationMessage,
+    Case, CaseInvestigation, InvestigationChatAction, InvestigationEvidence, InvestigationHypothesis,
+    InvestigationMessage,
 )
 from app.services import investigator
+from app.services.case_scope import case_agents, case_alert_ids
 from app.services.investigation_chat_actions import PROPOSAL_TOOLS, ChatCtx, ProposalError, validate_proposal
 
 log = structlog.get_logger()
@@ -111,24 +112,7 @@ def _evidence_row(e: InvestigationEvidence, summary_chars: int = 300) -> dict:
 
 async def _hosts(db: AsyncSession, case: Case) -> list[dict]:
     """Agents of the case's group the case is about: its alerts' agents and the hostnames in its IoC data."""
-    alert_ids = [case.alert_id] if case.alert_id else []
-    alert_ids += list((await db.execute(select(CaseAlert.alert_id).where(
-        CaseAlert.case_id == case.id, CaseAlert.status == "linked"))).scalars())
-    agent_ids, names = set(), set()
-    if alert_ids:
-        for agent_id, hostname in (await db.execute(select(Alert.agent_id, Alert.hostname).where(
-                Alert.id.in_(alert_ids)))).all():
-            if agent_id:
-                agent_ids.add(agent_id)
-            if hostname:
-                names.add(hostname)
-    ioc = case.ioc_data or {}
-    for key in ("affected_hosts", "hostnames"):
-        names.update(str(h) for h in (ioc.get(key) or []) if h)
-    if not agent_ids and not names:
-        return []
-    agents = (await db.execute(select(Agent).where(Agent.group_id == case.group_id, or_(
-        Agent.id.in_(agent_ids or [uuid.uuid4()]), Agent.hostname.in_(names or [""]))).limit(50))).scalars()
+    agents = await case_agents(db, case, case.group_id, await case_alert_ids(db, case))
     return [{"agent_id": str(a.id), "hostname": a.hostname, "status": a.status, "is_isolated": a.is_isolated}
             for a in agents]
 
