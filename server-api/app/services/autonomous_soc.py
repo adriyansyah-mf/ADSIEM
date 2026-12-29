@@ -28,7 +28,7 @@ CONFIDENCE_FLOOR = 90
 class EvidenceFact:
     id: str
     evidence_type: str  # as InvestigationEvidence.evidence_type
-    origin: str         # "hunter" | "l2" | "context"
+    origin: str         # "hunter" | "l2" | "context"; "hunter" only for a raw-log search with hits (see evidence_facts)
 
 
 @dataclass(frozen=True)
@@ -129,7 +129,7 @@ def _safe_index(index: dict) -> dict:
 
 
 def render_incident_report(report: dict, index: dict, debate: dict, gate: GateResult,
-                           actions: list[dict]) -> str:
+                           actions: list[dict], proposal_note: str = "") -> str:
     """The ledger's report, then the review panel, the confirmation facts and the proposed actions.
     Free text is flattened to single lines first, so it cannot add a section of its own."""
     lines = [ledger.render_markdown(_safe_report(report), _safe_index(index)), "", "## Review panel"]
@@ -147,7 +147,10 @@ def render_incident_report(report: dict, index: dict, debate: dict, gate: GateRe
         lines += [f"- `{_line(a.get('tool')).replace(chr(96), '')}` on {_line(a.get('target')) or 'no specific target'}: "
                   f"{_line(a.get('reason'))}" for a in actions]
     else:
-        lines.append("No action was proposed.")
+        lines.append(proposal_note or "No action was proposed.")
+        proposal_note = ""
+    if proposal_note:
+        lines.append(proposal_note)
     return "\n".join(lines)
 
 
@@ -260,16 +263,42 @@ async def store_proposals(db, inv_id: uuid.UUID, group_id: str, proposals: list[
 
 async def evidence_facts(db, inv_id: uuid.UUID) -> list[EvidenceFact]:
     """The ledger's evidence with where each row came from: the case context (no action), the hunter's
-    actions, or the lead's (L2)."""
+    actions, or the lead's (L2). Condition 5 wants raw logs the hunter gathered, so a hunter row is
+    "hunter" only when it is a search_events result with at least one event; any other hunter result
+    (an empty search, UEBA, hygiene, aggregates) is "hunter_other" and cannot satisfy the gate."""
     from sqlalchemy import select
 
     from app.models.models import InvestigationAction, InvestigationEvidence
     rows = (await db.execute(
-        select(InvestigationEvidence.id, InvestigationEvidence.evidence_type, InvestigationAction.source)
+        select(InvestigationEvidence.id, InvestigationEvidence.evidence_type, InvestigationEvidence.source_type,
+               InvestigationEvidence.source_id, InvestigationEvidence.entities, InvestigationAction.source)
         .outerjoin(InvestigationAction, InvestigationAction.id == InvestigationEvidence.action_id)
         .where(InvestigationEvidence.investigation_id == inv_id))).all()
-    return [EvidenceFact(str(eid), etype, "context" if source is None else "hunter" if source == "hunter" else "l2")
-            for eid, etype, source in rows]
+    facts = []
+    for eid, etype, stype, sid, entities, source in rows:
+        if source is None:
+            origin = "context"
+        elif source == "hunter":
+            raw_hit = (etype == "event" and stype == "siem_query" and str(sid).startswith("search_events:")
+                       and isinstance((entities or {}).get("raw_log_hits"), int)
+                       and (entities or {})["raw_log_hits"] >= 1)
+            origin = "hunter" if raw_hit else "hunter_other"
+        else:
+            origin = "l2"
+        facts.append(EvidenceFact(str(eid), etype, origin))
+    return facts
+
+
+async def stop_reason(db, inv_id: uuid.UUID) -> str | None:
+    """Why the run must not publish: the switch is off (read fresh) or an analyst or the switch
+    enforcement asked to cancel. None when it may go on."""
+    from app.models.models import CaseInvestigation
+    if not (await autonomous_settings(db)).enabled:
+        return "autonomous SOC switched off"
+    inv = await db.get(CaseInvestigation, inv_id, populate_existing=True)
+    if inv is None or inv.cancel_requested:
+        return "cancelled by an analyst"
+    return None
 
 
 async def _digest(db, inv, report: dict, index: dict) -> str:
@@ -303,12 +332,18 @@ async def _digest(db, inv, report: dict, index: dict) -> str:
 async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awaitable[str]]) -> GateResult:
     """Decide the gate from the stored structured report, the panel and the ledger. A pass publishes the
     incident report as a case note and stores validated action proposals (status "proposed": an analyst
-    decides); a failure stores the gate and nothing else."""
+    decides); a failure stores the gate and nothing else. Already decided (an adopted run): the stored
+    gate is returned and nothing is written again. No database session is held during the model call;
+    the switch and the cancel flag are read again just before anything is published (raises Cancelled)."""
     from app.core.database import AsyncSessionLocal
     from app.models.models import CaseInvestigation, CaseNote
+    from app.services.investigator import Cancelled, _step
 
     async with AsyncSessionLocal() as db:
         inv = await db.get(CaseInvestigation, inv_id)
+        if inv.gate is not None:
+            g = inv.gate
+            return GateResult(bool(g.get("passed")), list(g.get("failures") or []), dict(g.get("facts") or {}))
         report, debate = inv.report_json, inv.debate
         gate = evaluate_gate(report, debate, await evidence_facts(db, inv_id))
         stored = {"passed": gate.passed, "failures": gate.failures, "facts": gate.facts}
@@ -316,17 +351,36 @@ async def finalize_autonomous(inv_id: uuid.UUID, ask_model: Callable[[str], Awai
             inv.gate = stored
             await db.commit()
             return gate
-        index = await ledger.evidence_index(db, inv_id)
-        digest = await _digest(db, inv, report, index)
+        digest = await _digest(db, inv, report, await ledger.evidence_index(db, inv_id))
         ctx = ChatCtx(inv_id=inv.id, case_id=inv.case_id, group_id=inv.group_id, user_id=None)
-        try:
-            proposals, rejected = parse_proposals(await ask_model(PROPOSE_PROMPT + digest), ctx)
-        except Exception:  # noqa: BLE001 - the confirmed report stands without proposals
-            log.warning("autonomous_proposals_failed", investigation=str(inv_id), exc_info=True)
-            proposals, rejected = [], []
-        if rejected:
-            log.info("autonomous_proposals_dropped", investigation=str(inv_id), dropped=rejected[:10])
-        text = render_incident_report(report, index, debate or {}, gate, proposals)
+
+    proposals: list[dict] = []
+    note = ""
+    try:
+        reply = await ask_model(PROPOSE_PROMPT + digest)
+        parsed = debate_mod.parse_position(reply)
+        if not parsed or not isinstance(parsed.get("actions"), list):
+            note = ("The action proposal reply could not be read, so no action was assessed. "
+                    "An analyst should decide on containment.")
+        else:
+            proposals, rejected = parse_proposals(reply, ctx)
+            if rejected:
+                log.info("autonomous_proposals_dropped", investigation=str(inv_id), dropped=rejected[:10])
+                note = (f"{len(rejected)} proposed action(s) were rejected by validation"
+                        + (" and none was kept; an analyst should decide on containment." if not proposals else "."))
+    except Exception:  # noqa: BLE001 - the confirmed report stands without proposals
+        log.warning("autonomous_proposals_failed", investigation=str(inv_id), exc_info=True)
+        note = "The action proposal request failed, so no action was assessed. An analyst should decide on containment."
+    if note:
+        await _step(inv_id, "warning", text=note)
+
+    async with AsyncSessionLocal() as db:
+        why = await stop_reason(db, inv_id)
+        if why:
+            raise Cancelled(why)
+        inv = await db.get(CaseInvestigation, inv_id)
+        index = await ledger.evidence_index(db, inv_id)
+        text = render_incident_report(report, index, debate or {}, gate, proposals, note)
         inv.gate, inv.incident_report = stored, text
         db.add(CaseNote(case_id=inv.case_id, author_id=None, is_ai_generated=True,
                         content="**AI incident report**\n\n" + text))

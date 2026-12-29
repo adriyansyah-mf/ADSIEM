@@ -294,8 +294,9 @@ def evidence_specs(tool: str, args: dict, result: Any) -> list[EvidenceSpec]:
         etype = "alert" if tool in ("get_alert", "search_alerts") else "event"
         source_id = str(result.get("id")) if tool == "get_alert" and result.get("id") else \
             f"{tool}:{idempotency_key(tool, None, args)[:16]}"
+        entities = {"raw_log_hits": len(result.get("events") or [])} if tool == "search_events" else {}
         return [EvidenceSpec(etype, "alert" if tool == "get_alert" else "siem_query", source_id,
-                             _clip(f"{tool} {_clip(args, 200)}", 300), _clip(result, 1500), result)]
+                             _clip(f"{tool} {_clip(args, 200)}", 300), _clip(result, 1500), result, entities)]
     return []
 
 

@@ -1817,9 +1817,9 @@ async def _finalize_autonomous(ctx: Ctx, api_key: str, model: str, effort: str |
     from app.services import autonomous_soc
 
     async with AsyncSessionLocal() as db:
-        enabled = (await autonomous_soc.autonomous_settings(db)).enabled
-    if not enabled:
-        raise Cancelled("autonomous SOC switched off")
+        why = await autonomous_soc.stop_reason(db, ctx.inv_id)
+    if why:
+        raise Cancelled(why)
     await _set(ctx.inv_id, report=report, report_json=report_json, verdict=verdict, phase="confirming")
 
     async def ask_model(prompt: str) -> str:

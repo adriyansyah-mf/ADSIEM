@@ -1015,6 +1015,142 @@ def test_a_failing_proposal_request_leaves_the_report_standing(raw_logs, monkeyp
     assert inv.status == "finished", inv.error
     inv, acts, notes = _after(inv_id)
     assert inv.gate["passed"] is True and inv.incident_report and acts == []
+    assert "No action was proposed." not in inv.incident_report
+    assert "proposal request failed" in inv.incident_report
+    assert any(s["kind"] == "warning" and "proposal request failed" in s["text"] for s in inv.steps)
+
+
+def test_an_unreadable_proposal_reply_is_not_reported_as_no_action_needed(raw_logs, monkeypatch):
+    _wire(monkeypatch, _confirming_lead("I think we should isolate it."), _Reviewers())
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    inv, acts, _ = _after(inv_id)
+    assert acts == [] and "could not be read" in inv.incident_report and "No action was proposed." not in inv.incident_report
+    assert any(s["kind"] == "warning" for s in inv.steps)
+
+
+def test_all_rejected_proposals_are_reported_as_rejected(raw_logs, monkeypatch):
+    bad = _actions({"tool": "format_disk", "reason": "x", "args": {"reason": "x"}})
+    _wire(monkeypatch, _confirming_lead(bad), _Reviewers())
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    inv, acts, _ = _after(inv_id)
+    assert acts == [] and "rejected by validation and none was kept" in inv.incident_report
+    assert any(s["kind"] == "warning" for s in inv.steps)
+
+
+def test_nothing_warranted_still_says_no_action_was_proposed(raw_logs, monkeypatch):
+    _wire(monkeypatch, _confirming_lead(), _Reviewers())
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    inv, acts, _ = _after(inv_id)
+    assert acts == [] and "No action was proposed." in inv.incident_report
+    assert not any(s["kind"] == "warning" for s in inv.steps)
+
+
+@pytest.mark.parametrize("how", ["switch", "cancel"])
+def test_stopping_during_the_proposal_request_publishes_nothing(raw_logs, monkeypatch, how):
+    inv_id = _new_autonomous()
+
+    def lead(turn, results, messages):
+        text = "\n".join(str(m.content) for m in messages)
+        if "The investigation is confirmed" in text:
+            async def stop():
+                from app.core.database import AsyncSessionLocal
+                from app.models.models import CaseInvestigation, PlatformSetting
+                async with AsyncSessionLocal() as db:
+                    if how == "switch":
+                        await db.merge(PlatformSetting(key="ai_autonomous_soc_enabled", value="false"))
+                    else:
+                        (await db.get(CaseInvestigation, inv_id)).cancel_requested = True
+                    await db.commit()
+                return PROPOSALS
+            return stop()
+        return _confirming_lead(PROPOSALS)(turn, results, messages)
+    _wire(monkeypatch, lead, _Reviewers())
+    inv, _ = _go(inv_id)
+    assert inv.status == "cancelled"
+    inv, acts, notes = _after(inv_id)
+    assert acts == [] and inv.incident_report is None and inv.gate is None
+    assert not any(n.content.startswith("**AI incident report**") for n in notes)
+
+
+def test_a_cancel_requested_before_finalizing_cancels(raw_logs, monkeypatch):
+    def flip(report):
+        async def go():
+            from app.core.database import AsyncSessionLocal
+            from app.models.models import CaseInvestigation
+            async with AsyncSessionLocal() as db:
+                (await db.get(CaseInvestigation, inv_id)).cancel_requested = True
+                await db.commit()
+            return report
+        return go()
+    inv_id = _new_autonomous()
+    _wire(monkeypatch, _confirming_lead(PROPOSALS, on_final=flip), _Reviewers())
+    inv, _ = _go(inv_id)
+    assert inv.status == "cancelled"
+    inv, acts, _ = _after(inv_id)
+    assert acts == [] and inv.incident_report is None
+
+
+def test_finalizing_twice_returns_the_stored_gate_and_writes_nothing_more(raw_logs, monkeypatch):
+    from app.services.autonomous_soc import finalize_autonomous
+    _wire(monkeypatch, _confirming_lead(PROPOSALS), _Reviewers())
+    inv_id = _new_autonomous()
+    _go(inv_id)
+
+    async def never(prompt):
+        raise AssertionError("asked the model again")
+    gate = _run(finalize_autonomous(inv_id, never))
+    assert gate.passed is True
+    inv, acts, notes = _after(inv_id)
+    assert len(acts) == 2 and sum(n.content.startswith("**AI incident report**") for n in notes) == 1
+
+
+def _hunter_logs(monkeypatch, searches, other=None):
+    """The log store for the hunter: search_events answers `searches`, any other tool `other`."""
+    from app.services import assistant_tools, netflow_activity
+
+    async def no_flows(*a, **k):
+        raise ConnectionError
+    monkeypatch.setattr(netflow_activity, "ip_activity", no_flows)
+
+    async def run_tool(name, args, db, group):
+        return searches if name == "search_events" else other
+    monkeypatch.setattr(assistant_tools, "run_tool", run_tool)
+
+
+def _gate_after(monkeypatch, hunter):
+    _use(monkeypatch, _confirming_lead(), hunter)
+    monkeypatch.setattr(__import__("app.services.investigator", fromlist=["x"]), "make_debate_model", _Reviewers())
+    inv_id = _new_autonomous()
+    inv, _ = _go(inv_id)
+    assert inv.status == "finished", inv.error
+    return _after(inv_id)[0]
+
+
+def test_an_empty_hunter_search_does_not_satisfy_the_raw_log_condition(monkeypatch):
+    _hunter_logs(monkeypatch, {"window_hours": 72, "total_matching": 0, "returned": 0, "events": []})
+    inv = _gate_after(monkeypatch, _hunt_cited)
+    assert inv.gate["passed"] is False and "no_hunter_evidence" in inv.gate["failures"]
+    assert inv.incident_report is None
+
+
+def test_ueba_or_hygiene_hunter_evidence_does_not_satisfy_the_raw_log_condition(monkeypatch):
+    _hunter_logs(monkeypatch, {"events": []}, other={"entities": [{"entity": "user:bob", "risk": 90}]})
+
+    def hunter(turn, results, messages):
+        if turn == 1:
+            return ("ueba_top_risky_entities", {})
+        return f"{FINDINGS} evidence {results[-1]['evidence_id']}"
+    inv = _gate_after(monkeypatch, hunter)
+    assert inv.gate["passed"] is False and "no_hunter_evidence" in inv.gate["failures"]
+
+
+def test_a_hunter_search_with_hits_satisfies_the_raw_log_condition(monkeypatch):
+    _hunter_logs(monkeypatch, {"window_hours": 72, "returned": 1, "events": [{"host": "db01"}]})
+    inv = _gate_after(monkeypatch, _hunt_cited)
+    assert inv.gate["passed"] is True and inv.gate["facts"]["hunter_evidence_ids"]
 
 
 def test_a_manual_run_has_no_gate_no_report_and_no_proposals(raw_logs, monkeypatch):
