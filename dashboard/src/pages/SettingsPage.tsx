@@ -28,6 +28,8 @@ const SETTING_LABELS: Record<string, string> = {
   searxng_url: 'SearXNG URL',
   ai_analyst_enabled: 'AI Analyst',
   ai_min_severity: 'Minimum Alert Severity for AI',
+  ai_autonomous_soc_enabled: 'Autonomous AI SOC',
+  ai_autonomous_min_severity: 'Minimum Alert Severity for Autonomous AI SOC',
   virustotal_api_key: 'VirusTotal API Key',
   malwarebazaar_enabled: 'MalwareBazaar Hash Enrichment',
   malwarebazaar_api_key: 'MalwareBazaar Auth-Key',
@@ -100,6 +102,8 @@ const SETTING_HINTS: Record<string, string> = {
   searxng_url: 'Internal URL of your SearXNG instance',
   ai_analyst_enabled: 'Enable or disable automated AI triage (true / false)',
   ai_min_severity: 'Only run AI triage for alerts at this severity or above. Lower alerts are created as "Below threshold": not in the New queue, never auto-acknowledged by the AI; an analyst can still pick one up',
+  ai_autonomous_soc_enabled: 'Off by default. On: the AI investigates qualifying alerts on its own and, when its review panel confirms an attack, writes an incident report and proposes containment actions. Proposed actions never run until someone with the right permission approves them. Like an investigation an analyst starts, it may collect read-only live-response artifacts from hosts in the case’s group without approval (up to 6 per host). At most 3 run at once. Turning it off cancels autonomous investigations in progress (true / false)',
+  ai_autonomous_min_severity: 'Only alerts at this severity or above are investigated autonomously',
   virustotal_api_key: 'Free tier: 500 req/day — virustotal.com/gui/my-apikey',
   malwarebazaar_enabled: 'true / false (default off). Let AI investigations send observed file hashes to MalwareBazaar when relevant. No file upload or sample download. Check your external-intelligence policy and abuse.ch fair-use/commercial terms.',
   malwarebazaar_api_key: 'Auth-Key from auth.abuse.ch (free). Stored server-side and masked. Used to download new malware hashes for the known-malware set (only downloads) and, with MalwareBazaar Hash Enrichment on, for AI investigation lookups.',
@@ -150,6 +154,8 @@ const MODEL_KEYS = new Set(['ninerouter_model', 'investigation_model', 'investig
 // settings with a fixed set of values: a select instead of free text
 const CHOICE_KEYS: Readonly<Record<string, readonly string[]>> = {
   ai_min_severity: ['info', 'low', 'medium', 'high', 'critical'],
+  ai_autonomous_soc_enabled: ['false', 'true'],
+  ai_autonomous_min_severity: ['info', 'low', 'medium', 'high', 'critical'],
   investigation_debate_agents: ['0', '1', '2', '3', '4', '5', '6'],
   investigation_debate_rounds: ['1', '2', '3'],
   case_auto_assign: ['false', 'true'],

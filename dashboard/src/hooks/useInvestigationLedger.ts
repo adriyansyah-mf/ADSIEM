@@ -18,7 +18,7 @@ export interface InvestigationAction {
   risk_tier: number
   approval_reason: string | null
   status: ActionStatus
-  source: 'planner' | 'replanner' | 'analyst'
+  source: 'planner' | 'replanner' | 'analyst' | 'hunter'
   dependencies: string[]
   result_ref: { flow_id?: string; command_id?: string; evidence_ids?: string[] }
   error: string | null
@@ -53,7 +53,7 @@ export interface InvestigationHypothesis {
   supporting_evidence_ids: string[]
   contradicting_evidence_ids: string[]
   open_questions: string[]
-  source: 'planner' | 'replanner' | 'analyst'
+  source: 'planner' | 'replanner' | 'analyst' | 'hunter'
   history: { at: string; actor: string; state: string; confidence: number; reason?: string; proposed_state?: string }[]
   created_at: string
 }

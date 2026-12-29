@@ -39,7 +39,7 @@ SIEM_TOOLS = {
     "network_flows", "network_overview",
 }
 TIER0_TOOLS = SIEM_TOOLS | {"list_hosts", "list_artifacts", "get_flow_rows", "lookup_malwarebazaar",
-                            "create_artifact", "record_hypothesis", "load_skill"}
+                            "create_artifact", "record_hypothesis", "load_skill", "draft_knowledge", "draft_playbook"}
 ENDPOINT_TOOLS = {"run_artifact", "run_command"}
 # what an analyst may add to a running investigation's queue (commands keep their own approval flow)
 ANALYST_TOOLS = SIEM_TOOLS | {"run_artifact"}
@@ -68,6 +68,7 @@ def _clip(value: Any, n: int) -> str:
 
 def action_kind(tool: str) -> str:
     return {"run_artifact": "artifact", "run_command": "command", "create_artifact": "authoring",
+            "draft_knowledge": "authoring", "draft_playbook": "authoring",
             "record_hypothesis": "analysis", "load_skill": "analysis"}.get(tool, "siem_query")
 
 
@@ -293,8 +294,9 @@ def evidence_specs(tool: str, args: dict, result: Any) -> list[EvidenceSpec]:
         etype = "alert" if tool in ("get_alert", "search_alerts") else "event"
         source_id = str(result.get("id")) if tool == "get_alert" and result.get("id") else \
             f"{tool}:{idempotency_key(tool, None, args)[:16]}"
+        entities = {"raw_log_hits": len(result.get("events") or [])} if tool == "search_events" else {}
         return [EvidenceSpec(etype, "alert" if tool == "get_alert" else "siem_query", source_id,
-                             _clip(f"{tool} {_clip(args, 200)}", 300), _clip(result, 1500), result)]
+                             _clip(f"{tool} {_clip(args, 200)}", 300), _clip(result, 1500), result, entities)]
     return []
 
 

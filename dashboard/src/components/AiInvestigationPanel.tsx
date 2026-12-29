@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { format, formatDistanceStrict } from 'date-fns'
 import {
   AlertTriangle, Ban, BookOpen, CheckCircle2, ChevronDown, ChevronRight, CircleStop, Clock, FileCode2, FileText,
-  Lightbulb, MessagesSquare, Play, Search, Server, ShieldQuestion, Terminal, XCircle,
+  Crosshair, Lightbulb, MessagesSquare, Play, Search, Server, ShieldQuestion, Terminal, XCircle,
 } from 'lucide-react'
 import DebateView, { type Debate } from '@/components/InvestigationDebate'
 import { api } from '@/api/client'
@@ -13,7 +13,7 @@ import MarkdownNote from '@/components/MarkdownNote'
 import { HashEnrichmentEvidence } from '@/components/HashEnrichmentEvidence'
 import { ActionApprovals, EvidenceView, HypothesesView, QueueView } from '@/components/InvestigationLedger'
 import MalwareDrafts from '@/components/MalwareDrafts'
-import InvestigationChat from '@/components/InvestigationChat'
+import InvestigationChat, { PendingProposals } from '@/components/InvestigationChat'
 
 interface Step {
   ts: string
@@ -45,6 +45,10 @@ interface Investigation {
   report_json: { citations_unchecked?: boolean; unverified_claims?: number; confidence?: number; verdict_downgraded_from?: string } | null
   debate: Debate | null
   budget_overrides: { flows?: number; raised_by?: string }
+  mode: 'manual' | 'autonomous'
+  trigger_alert_id: string | null
+  gate: { passed: boolean; failures: string[]; facts?: Record<string, unknown> } | null
+  incident_report: string | null
   error: string | null
   steps: Step[]
   commands: Command[]
@@ -54,6 +58,20 @@ interface Investigation {
 
 function commandLine(c: Pick<Command, 'command' | 'args'>): string {
   return [c.command, ...c.args.map(a => (a === '' || /[\s"]/.test(a) ? JSON.stringify(a) : a))].join(' ')
+}
+
+// Gate failure codes of the autonomous run (server-api services/autonomous_soc.py evaluate_gate) in plain words
+const GATE_FAILURE: Readonly<Record<string, string>> = {
+  no_report: 'The investigation produced no structured report',
+  report_not_true_positive: 'The lead did not conclude true positive',
+  no_panel: 'No review panel ran',
+  reviewer_missing: 'A reviewer gave no final answer',
+  reviewer_not_true_positive: 'A reviewer did not confirm a true positive',
+  confidence_below_floor: 'Panel confidence is below the required level',
+  open_challenges: 'Reviewers left challenges open',
+  unverified_claims: 'The report has claims the evidence does not support',
+  no_cited_claims: 'The report cites no evidence',
+  no_hunter_evidence: 'No raw-log evidence from the hunter',
 }
 
 const ACTIVE = new Set(['queued', 'running'])
@@ -135,7 +153,7 @@ function describe(step: Step, open: boolean, toggle: () => void): Row | null {
       return { icon: <FileText size={13} />, title: 'Read the case',
         detail: s.hosts?.length ? `hosts: ${s.hosts.join(', ')}` : 'no linked hosts' }
     case 'tool':
-      return { icon: <Search size={13} />, title: TOOL_LABEL[s.tool] ?? s.tool, detail: argsText(s.args) }
+      return { icon: <Search size={13} />, title: <>{s.source === 'hunter' && <Pill text="Hunter" color="var(--accent-orange)" />} {TOOL_LABEL[s.tool] ?? s.tool}</>, detail: argsText(s.args) }
     case 'enrichment':
       return { icon: <Search size={13} />, title: 'MalwareBazaar enrichment',
         extra: <HashEnrichmentEvidence result={step.result} reason={step.reason} /> }
@@ -197,6 +215,15 @@ function describe(step: Step, open: boolean, toggle: () => void): Row | null {
       return { icon: <MessagesSquare size={13} />, tone: 'var(--accent-purple, #a78bfa)',
         title: s.consensus ? `Panel agreed: ${String(s.consensus).replace('_', ' ')}` : 'Panel split; the lead weighs the evidence',
         detail: Object.entries(s.tally ?? {}).map(([v, n]) => `${n}× ${v.replace('_', ' ')}`).join(' · ') }
+    case 'hunter_started':
+      return { icon: <Crosshair size={13} />, tone: 'var(--accent-orange)', title: 'Hunter started',
+        detail: `searching raw logs around the case${s.window_hours ? ` · last ${s.window_hours} h` : ''}` }
+    case 'hunter_finished':
+      return { icon: <Crosshair size={13} />, tone: 'var(--accent-orange)', title: 'Hunter finished', detail: s.findings }
+    case 'knowledge_draft':
+      return { icon: <BookOpen size={13} />, tone: 'var(--accent-cyan)',
+        title: <>Saved a {String(s.draft ?? 'knowledge')} draft: <b>{s.title}</b></>,
+        detail: `${s.reason ? `${s.reason} · ` : ''}a person reviews it before anyone uses it` }
     case 'warning':
       return { icon: <AlertTriangle size={13} />, tone: 'var(--accent-yellow)', title: 'Warning', detail: s.text }
     case 'finished':
@@ -351,6 +378,7 @@ export default function AiInvestigationPanel({ caseId }: { caseId: string }) {
           <>
             <Pill text={current.status} color={STATUS_COLOR[current.status] ?? 'var(--text-muted)'} />
             {active && current.phase && <Pill text={current.phase} color="var(--accent-cyan)" />}
+            {current.mode === 'autonomous' && <Pill text="autonomous" color="var(--accent-orange)" />}
             {verdict && <Pill text={verdict.label} color={verdict.color} />}
             {current.report_json?.verdict_downgraded_from && <Pill text="downgraded: unverified" color="var(--accent-yellow)" />}
             {current.report_json?.citations_unchecked && <Pill text="citations unchecked" color="var(--accent-yellow)" />}
@@ -426,6 +454,37 @@ export default function AiInvestigationPanel({ caseId }: { caseId: string }) {
           )}
           {tab === 'debate' && <DebateView debate={current.debate ?? null} steps={current.steps} />}
           {tab === 'chat' && !active && <InvestigationChat key={current.id} invId={current.id} />}
+          {current.mode === 'autonomous' && (
+            <div style={{ border: '1px solid var(--border)', borderRadius: '4px', padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={label}>Autonomous gate</span>
+              {!current.gate ? (
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {active ? 'Not decided yet' : `Stopped before the gate: ${current.status}`}
+                </span>
+              ) : current.gate.passed ? (
+                <>
+                  <span style={{ fontSize: '13px', color: 'var(--accent-green)' }}>Passed: the review panel confirmed the attack</span>
+                  {!active && <PendingProposals key={current.id} invId={current.id} onOpenChat={() => setTab('chat')} />}
+                </>
+              ) : (
+                <>
+                  <span style={{ fontSize: '13px', color: 'var(--accent-yellow)' }}>Not confirmed: no incident report or actions were produced</span>
+                  <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                    {current.gate.failures.map(code => <li key={code}>{GATE_FAILURE[code] ?? code}</li>)}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
+          {current.incident_report && (
+            <>
+              <span style={label}>Incident report</span>
+              <div style={{ border: '1px solid var(--border)', borderRadius: '4px', padding: '12px 14px' }}>
+                <MarkdownNote content={current.incident_report}
+                  style={{ fontFamily: 'Exo 2, sans-serif', fontSize: '13px', color: 'var(--text-primary)' }} />
+              </div>
+            </>
+          )}
           {current.report && (
             <>
               <span style={label}>Report</span>

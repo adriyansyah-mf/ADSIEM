@@ -154,6 +154,7 @@ export function QueueView({ caseId, invId, actions, active, artifactsToPromote }
               <Tag text={a.status} color={ACTION_COLOR[a.status] ?? 'var(--text-muted)'} />
               <Tag text={TIER_LABEL[a.risk_tier] ?? `T${a.risk_tier}`} color="var(--text-muted)" />
               {a.source === 'analyst' && <Tag text="analyst" color="var(--accent-purple, #a78bfa)" />}
+              {a.source === 'hunter' && <Tag text="Hunter" color="var(--accent-orange)" />}
               <span style={{ fontSize: '13px', color: 'var(--text-primary)', wordBreak: 'break-word' }}>{actionTitle(a)}</span>
             </div>
             <div style={{ ...mono, fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', wordBreak: 'break-word' }}>

@@ -1655,3 +1655,41 @@ def test_the_investigator_sees_the_skills_and_loads_the_one_that_fits(env, monke
     assert inv.status == "finished", inv.error
     loaded = [s for s in inv.steps if s["kind"] == "skill_loaded"]
     assert [s["name"] for s in loaded] == ["webshell-investigation"]
+
+
+def test_investigation_detail_returns_mode_gate_and_incident_report(env):
+    from app.api.routes import investigation_chat as chat_routes
+    from app.api.routes import investigations as routes
+    from app.core.database import AsyncSessionLocal
+    from app.models.models import CaseInvestigation, InvestigationChatAction
+
+    user_id, _, case_id = _seed(f"mode-{uuid.uuid4().hex[:8]}")
+    user = _analyst(user_id)
+    gate = {"passed": True, "failures": [], "facts": {"reviewers": 4}}
+    alert_id = uuid.uuid4()
+
+    async def go():
+        async with AsyncSessionLocal() as db:
+            auto = CaseInvestigation(case_id=case_id, group_id="blue", status="finished", steps=[], mode="autonomous",
+                                     trigger_alert_id=alert_id, gate=gate, incident_report="## Incident\nConfirmed.",
+                                     verdict="true_positive")
+            manual = CaseInvestigation(case_id=case_id, group_id="blue", started_by=user_id, status="finished", steps=[])
+            db.add_all([auto, manual])
+            await db.flush()
+            db.add(InvestigationChatAction(investigation_id=auto.id, group_id="blue", tool="block_ip", target="203.0.113.9",
+                                           params={}, reason="C2", status="proposed", requested_by=None))
+            await db.commit()
+        async with AsyncSessionLocal() as db:  # fresh session: the rows load as a request would load them
+            # the route's response_model is not applied when the function is called directly: serialise as FastAPI does
+            got_auto = routes.InvestigationOut.model_validate(
+                await routes.get_investigation(auto.id, db=db, _=user, group_filter="blue")).model_dump()
+            got_manual = routes.InvestigationOut.model_validate(
+                await routes.get_investigation(manual.id, db=db, _=user, group_filter="blue")).model_dump()
+            listed = await chat_routes.get_chat(auto.id, db=db, _=user, group_filter="blue")
+        return got_auto, got_manual, listed
+    got_auto, got_manual, listed = _run(go())
+    assert got_auto["mode"] == "autonomous" and got_auto["trigger_alert_id"] == alert_id
+    assert got_auto["gate"] == gate and got_auto["incident_report"] == "## Incident\nConfirmed."
+    assert got_manual["mode"] == "manual" and got_manual["gate"] is None
+    assert got_manual["incident_report"] is None and got_manual["trigger_alert_id"] is None
+    assert [(a.status, a.message_id, a.requested_by) for a in listed.actions] == [("proposed", None, None)]

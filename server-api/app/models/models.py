@@ -510,6 +510,11 @@ class CaseInvestigation(Base):
     verdict          = Column(String(30))  # true_positive / false_positive / inconclusive
     error            = Column(Text)
     cancel_requested = Column(Boolean, nullable=False, default=False)
+    # manual (an analyst started it) | autonomous (the defensive AI SOC, services/autonomous_soc.py)
+    mode             = Column(String(20), nullable=False, default="manual", server_default="manual")
+    trigger_alert_id = Column(UUID(as_uuid=True))  # the alert that started an autonomous run
+    gate             = Column(JSONB)               # autonomous_soc.GateResult as a dict
+    incident_report  = Column(Text)                # the rendered incident report of a confirmed run
     created_at       = Column(DateTime(timezone=True), default=now_utc)
     updated_at       = Column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
     finished_at      = Column(DateTime(timezone=True))
@@ -562,7 +567,7 @@ class InvestigationAction(Base):
     approval_reason   = Column(Text)                         # why the policy wants a person
     # queued → running → completed | failed | cancelled; queued → awaiting_approval → queued | skipped
     status            = Column(String(20), nullable=False, default="queued", index=True)
-    source            = Column(String(20), nullable=False, default="planner")  # planner / replanner / analyst
+    source            = Column(String(20), nullable=False, default="planner")  # planner / replanner / analyst / hunter
     dependencies      = Column(JSONB, nullable=False, default=list)
     idempotency_key   = Column(String(64), nullable=False)
     result_ref        = Column(JSONB, nullable=False, default=dict)  # flow_id, command_id, evidence_ids

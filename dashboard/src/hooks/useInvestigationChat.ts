@@ -22,6 +22,8 @@ export interface ChatAction {
   tool: string
   target: string | null
   params: Record<string, unknown>
+  hostnames?: Record<string, string> // agent id -> hostname for the agents in params
+  requested_by: string | null // null: proposed by an autonomous investigation
   reason: string | null
   status: ChatActionStatus
   result: {

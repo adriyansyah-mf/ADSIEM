@@ -16,7 +16,7 @@ from datetime import date, datetime
 
 import yaml
 
-CONTENT_TYPES = ("environment", "dfir_article", "sop", "detection", "incident_lesson", "external_reference")
+CONTENT_TYPES = ("environment", "dfir_article", "sop", "detection", "incident_lesson", "external_reference", "playbook")
 TRUST_LEVELS = ("draft", "reviewed", "verified", "external")
 STATUSES = ("draft", "published", "archived")
 SCOPE_KEYS = ("ips", "hosts", "users", "rules")
